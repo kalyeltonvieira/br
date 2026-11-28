@@ -545,6 +545,7 @@ private:
     std::unique_ptr<NoAST> parseFuncao();
     std::unique_ptr<NoAST> parseClasse();
     std::unique_ptr<NoAST> parseImportacao();
+    std::unique_ptr<NoAST> parseImportacaoSeletiva();
     std::unique_ptr<NoAST> parseConstante();
     std::unique_ptr<NoAST> parseSe();
     std::unique_ptr<NoAST> parseEnquanto();
@@ -942,6 +943,7 @@ std::unique_ptr<NoAST> ParserBR::declaracao() {
     }
     if (verificarPalavra("classe")) return parseClasse();
     if (verificarPalavra("importar")) return parseImportacao();
+    if (verificarPalavra("de")) return parseImportacaoSeletiva();
     if (verificarPalavra("constante")) return parseConstante();
     if (verificarPalavra("se")) return parseSe();
     if (verificarPalavra("enquanto")) return parseEnquanto();
@@ -1002,7 +1004,37 @@ std::unique_ptr<NoAST> ParserBR::parseClasse() {
 std::unique_ptr<NoAST> ParserBR::parseImportacao() {
     avancarToken(); auto no = criarNo(NO_IMPORTAR);
     if (verificar(TEXTO) || verificar(IDENTIFICADOR)) no->valTexto = avancarToken().valor;
-    if (verificarPalavra("como")) { avancarToken(); no->nome = avancarToken().valor; }
+    else ErroSintaxe("Esperava caminho do módulo após 'importar'");
+    if (verificarPalavra("como")) { avancarToken(); no->nome = consumir(IDENTIFICADOR, "Esperava alias do módulo").valor; }
+    return no;
+}
+
+std::unique_ptr<NoAST> ParserBR::parseImportacaoSeletiva() {
+    avancarToken();
+    auto no = criarNo(NO_IMPORTAR);
+    no->operador = "seletivo";
+    if (verificar(TEXTO) || verificar(IDENTIFICADOR)) no->valTexto = avancarToken().valor;
+    else ErroSintaxe("Esperava caminho do módulo após 'de'");
+    consumirPalavra("importe", "Esperava 'importe' após o caminho do módulo");
+    do {
+        std::string nome;
+        if (verificar(IDENTIFICADOR) || verificar(TEXTO) || verificar(PALAVRA_RESERVADA))
+            nome = avancarToken().valor;
+        else {
+            ErroSintaxe("Esperava nome de símbolo a importar");
+            break;
+        }
+        auto simbolo = criarNo(NO_IDENTIFICADOR);
+        simbolo->nome = nome;
+        if (verificarPalavra("como")) {
+            avancarToken();
+            simbolo->valTexto = consumir(IDENTIFICADOR, "Esperava alias do símbolo").valor;
+        }
+        no->filhos.push_back(std::move(simbolo));
+        if (verificarPalavra("e") || verificar(VIRGULA)) avancarToken();
+        else break;
+    } while (!fimInstrucao());
+    if (no->filhos.empty()) ErroSintaxe("A importação seletiva exige ao menos um símbolo");
     return no;
 }
 
