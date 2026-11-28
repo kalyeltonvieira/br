@@ -2733,8 +2733,8 @@ class VMBRC1 {
             switch(o){
                 case BC_LINE:(void)a();break;
                 case BC_CONST:case BC_LOAD:case BC_STORE:case BC_PROPERTY:case BC_SET_PROPERTY:case BC_CLASS:{if(a()>=nc)throw std::runtime_error("BRC1: constante referenciada não existe");break;}
-                case BC_SET_PROPERTY_ROOT:{if(a()>=nc||a()>=nc)throw std::runtime_error("BRC1: constante de atribuição inválida");uint32_t root=a();if(root>=nc)throw std::runtime_error("BRC1: variável raiz inválida");break;}
-                case BC_CONTEXT_ENTER:{if(a()>=nc||a()>=nc)throw std::runtime_error("BRC1: metadado de contexto inválido");break;}
+                case BC_SET_PROPERTY_ROOT:{uint32_t prop=a(),root=a();if(prop>=nc||root>=nc)throw std::runtime_error("BRC1: constante de atribuição inválida");break;}
+                case BC_CONTEXT_ENTER:{uint32_t recurso=a(),variavel=a();if(recurso>=nc||variavel>=nc)throw std::runtime_error("BRC1: metadado de contexto inválido");break;}
                 case BC_CONTEXT_EXIT:{if(a()>=nc)throw std::runtime_error("BRC1: receptor de contexto inválido");break;}
                 case BC_CALL:case BC_METHOD:{uint32_t i=a();(void)a();if(i>=nc)throw std::runtime_error("BRC1: nome de função/método inválido");break;}
                 case BC_JUMP:case BC_JUMP_FALSE:saltos.push_back(a());break;
