@@ -416,7 +416,9 @@ public:
                 int esp = 0;
                 while (pos < codigo.size() && codigo[pos] == ' ') { esp++; avancar(); }
                 char c = codigo[pos];
-                if (c != '\n' && c != '\0' && c != '#') {
+                // Linhas vazias CRLF também devem ser ignoradas: o '\r'
+                // anterior ao '\n' não pode reduzir o nível de indentação.
+                if (c != '\n' && c != '\r' && c != '\0' && c != '#') {
                     int nivel = niveis.back();
                     if (esp > nivel) { niveis.push_back(esp); tokens.push_back(Token(INDENTAR, "INDENTAR", linha, coluna)); }
                     else if (esp < nivel) {
