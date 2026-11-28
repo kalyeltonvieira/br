@@ -43,43 +43,46 @@ A compilação BRC1 reutiliza o mesmo lexer e parser C++:
 fonte .br → LexerBR → ParserBR → AST → CompiladorBRC1 → arquivo .brc → VMBRC1
 ```
 
-## Bytecode BRC1 v1.3
+## Bytecode BRC1 v1.6
 
-O formato v1.3 possui assinatura, versão, tamanho do payload e checksum FNV-1a.
+O formato v1.6 possui assinatura, versão, tamanho do payload e checksum FNV-1a.
 Campos numéricos são serializados em big-endian. Antes da execução, o leitor
 valida limites, constantes, opcodes, destinos de salto e referências a módulos.
-O leitor mantém compatibilidade com arquivos BRC1 v1.0, v1.1 e v1.2.
+O leitor mantém compatibilidade com arquivos BRC1 v1.0 a v1.5.
 
 ### Recursos compilados e validados
 
-- Variáveis e constantes, operações, comparações, chamadas, retorno e escopos lexicais. A atribuição atualiza a variável existente mais próxima; uma declaração cria uma variável no escopo atual.
+- Variáveis e constantes, operações, comparações, chamadas, retorno e escopos lexicais. Atribuições atualizam a variável existente mais próxima; declarações criam nomes no escopo atual.
 - Condicionais, `enquanto`, `repita`, `para cada` sobre listas e `conte` em intervalos numéricos.
-- Listas, registros, indexação, leitura de propriedades e atualização de campos de registros e instâncias.
+- Listas e registros literais, indexação, leitura de propriedades e mutação.
+- Métodos de lista: `adicionar`, `definir`, `inserir`, `remover`, `limpar`, `contem`, `obter`, `primeiro`, `ultimo`, `tamanho` e `comprimento`.
+- Atribuição por índice (`itens[0] é valor`) e atribuição de campos em registros e instâncias.
 - Classes, construtores, métodos de instância, campos dinâmicos via `isto` e herança.
-- Módulos embutidos no `.brc`, dependências transitivas, imports relativos ao módulo importador, aliases e cache de inicialização.
-- Imports seletivos com `de "modulo" importe simbolo`, inclusive dentro de blocos e funções.
-- Detecção de importações circulares.
+- Módulos embutidos no `.brc`, dependências transitivas, imports relativos ao módulo importador, aliases, imports seletivos e cache de inicialização.
+- Imports seletivos com `de "modulo" importe simbolo`, inclusive dentro de blocos e funções; detecção de ciclos.
 - Tarefas declaradas com `tarefa`, executadas em thread de trabalho, e sincronização com `aguarde`.
-- Generators com `yield`, coletados como uma lista ordenada.
+- `execute em paralelo`: compila cada instrução do bloco como uma unidade independente, executa em threads com snapshot dos escopos e coleta os resultados em ordem de declaração.
+- Generators com `yield`, coletados como lista ordenada.
 - List comprehensions com filtro: `[expressao para item em colecao se condicao]`.
-- `tente/capture` para falhas de execução e `contexto` com protocolo `entrar()` / `sair()`, incluindo encerramento quando ocorre erro.
+- `tente/capture` e lançamento explícito com `lance`.
+- `contexto` com protocolo `entrar()` / `sair()`, incluindo encerramento quando ocorre erro.
 
 ### Limitações atuais do BRC1
 
-O BRC1 ainda é um subconjunto deliberado da linguagem. Os pontos abaixo não devem
-ser confundidos com recursos completos do runtime interpretado:
+O BRC1 continua sendo um subconjunto deliberado da linguagem. Os pontos abaixo
+não devem ser confundidos com suporte integral do runtime interpretado:
 
 - Generators são avaliados imediatamente e retornam uma lista. Ainda não são iteradores preguiçosos que suspendem e retomam a função.
-- `aguarde` bloqueia até a tarefa terminar; ainda não existe um scheduler cooperativo, cancelamento ou integração com I/O assíncrono.
-- Atribuição mutável de elementos de listas e operações completas de coleção não estão implementadas; a mutação coberta atualmente é de campos de registros e instâncias.
-- Tarefas aninhadas e declarações de tarefa dentro de classes não são suportadas pelo compilador.
-- O compilador não oferece ainda decorators, f-strings, generators lazy, execução paralela `execute em paralelo`, pattern matching, break/continue ou lançamento explícito de exceções.
-- O protocolo `contexto` reconhece os métodos `entrar` e `sair`; não implementa a supressão de exceções pelo retorno do método de saída.
-- Campos tipados declarados diretamente no corpo da classe ainda não fazem parte do subconjunto compilado; campos dinâmicos podem ser criados com `isto.campo é valor`.
+- `aguarde` bloqueia até a tarefa terminar; ainda não existe scheduler cooperativo, cancelamento ou integração com I/O assíncrono.
+- Tarefas aninhadas e declarações de tarefa dentro de classes ainda não são suportadas.
+- `execute em paralelo` usa snapshots isolados: mutações realizadas pelas threads não são mescladas de volta ao escopo original. A ordem de escrita concorrente no terminal pode variar. O bloco continua sendo uma instrução, não uma expressão que expõe a lista de resultados.
+- Decorators, f-strings, pattern matching, break/continue, generators lazy e outras construções da gramática ainda não fazem parte do subconjunto compilado.
+- O protocolo `contexto` reconhece `entrar` e `sair`; ainda não implementa supressão de exceções pelo retorno do método de saída.
+- Campos tipados declarados diretamente no corpo da classe ainda não fazem parte do subconjunto; campos dinâmicos podem ser criados com `isto.campo é valor`.
 
 Recursos não suportados são rejeitados com diagnóstico quando o compilador
-consegue identificá-los. O compilador não deve ser tratado como cobertura integral
-da gramática BR.
+consegue identificá-los. O BRC1 não deve ser tratado como cobertura integral da
+gramática BR.
 
 ## Testes
 
@@ -91,7 +94,7 @@ a saída:
 - `runtime/tests/fase4_modulos.br`: módulos e dependências transitivas.
 - `runtime/tests/fase4_ciclo.br`: rejeição de importação circular.
 - `runtime/tests/fase4_recursos_adicionais.br`: imports seletivos/aninhados, async,
-  generators, comprehensions, laços, registros mutáveis, captura e contexto.
+  paralelo, generators, comprehensions, mutação de listas/registros, captura e contexto.
 - `runtime/tests/fase1_nativa.br`: runtime nativo e serviços.
 
 O workflow `BR CI` valida o build e a equivalência BRC1 em Linux e Windows/MinGW,
