@@ -594,7 +594,9 @@ public:
                 auto decl = declaracao();
                 if (decl) programa->filhos.push_back(std::move(decl));
             } catch (const std::exception& e) {
-                std::cerr << e.what() << std::endl;
+                std::cerr << "DBG parse error: " << e.what() << " token='" << atual().valor
+                          << "' type=" << static_cast<int>(atual().tipo)
+                          << " line=" << atual().linha << " col=" << atual().coluna << std::endl;
                 while (!verificar(NOVA_LINHA) && !verificar(FIM_DE_ARQUIVO)) avancarToken();
                 if (verificar(NOVA_LINHA)) avancarToken();
             }
