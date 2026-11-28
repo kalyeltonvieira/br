@@ -2300,7 +2300,7 @@ enum OpBRC : uint8_t {
     BC_LIST, BC_RECORD, BC_PROPERTY, BC_INDEX, BC_SET_PROPERTY, BC_METHOD, BC_CLASS, BC_IMPORT,
     BC_LIST_NEW, BC_LIST_APPEND, BC_SET_PROPERTY_ROOT, BC_AWAIT, BC_YIELD,
     BC_TRY_BEGIN, BC_TRY_END, BC_RETHROW, BC_CONTEXT_ENTER, BC_CONTEXT_EXIT, BC_DEFINE,
-    BC_SET_INDEX_ROOT, BC_METHOD_ROOT, BC_THROW
+    BC_SET_INDEX_ROOT, BC_METHOD_ROOT, BC_THROW, BC_PARALLEL
 };
 static void bc8(std::vector<uint8_t>& b,uint8_t v){b.push_back(v);}
 static void bc16(std::vector<uint8_t>& b,uint16_t v){b.push_back(v>>8);b.push_back(v);}
@@ -2550,7 +2550,7 @@ public:
             for(const auto& nome:m.globais){bcstr(p,nome);bcstr(p,m.prefixo+nome);}
         }
         bc32(p,static_cast<uint32_t>(principal.size()));p.insert(p.end(),principal.begin(),principal.end());
-        std::vector<uint8_t>b={'B','R','C','1'};bc16(b,1);bc16(b,5);bc32(b,static_cast<uint32_t>(p.size()));bc32(b,bcHash(p));b.insert(b.end(),p.begin(),p.end());
+        std::vector<uint8_t>b={'B','R','C','1'};bc16(b,1);bc16(b,6);bc32(b,static_cast<uint32_t>(p.size()));bc32(b,bcHash(p));b.insert(b.end(),p.begin(),p.end());
         std::ofstream f(path,std::ios::binary|std::ios::trunc);if(!f)throw std::runtime_error("Não foi possível criar "+path);
         f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));if(!f)throw std::runtime_error("Falha ao gravar "+path);
     }
@@ -2769,6 +2769,30 @@ void CompiladorBRC1::stmt(const NoAST*n){
             opArg(BC_IMPORT,it->second);return;
         }
         case NO_TAREFA:falha(n,"tarefa aninhada deve ser declarada no nível do módulo");
+        case NO_EXECUTE_PARALELO: {
+            if(n->filhos.empty()||!n->filhos[0])falha(n,"bloco paralelo ausente");
+            const auto& instrucoes=n->filhos[0]->filhos;
+            if(instrucoes.size()>1024)falha(n,"limite de 1024 instruções paralelas excedido");
+            std::vector<std::string> nomesParalelos;
+            nomesParalelos.reserve(instrucoes.size());
+            for(const auto& instrucao:instrucoes) {
+                if(!instrucao)continue;
+                const std::string nome="__br_paralelo_"+std::to_string(temp++);
+                if(!nomes.insert(nome).second)falha(n,"nome interno de execução paralela duplicado");
+                FuncaoBC unidade;unidade.nome=nome;
+                auto* saidaAnterior=out;const bool funcaoAnterior=emFuncao;
+                out=&unidade.codigo;emFuncao=false;
+                stmt(instrucao.get());
+                op(BC_HALT);
+                out=saidaAnterior;emFuncao=funcaoAnterior;
+                funcoes.push_back(std::move(unidade));
+                nomesParalelos.push_back(nome);
+            }
+            op(BC_PARALLEL);arg(static_cast<uint32_t>(nomesParalelos.size()));
+            for(const auto& nome:nomesParalelos)
+                arg(static_cast<uint32_t>(texto(nome)));
+            return;
+        }
         case NO_YIELD:
             if(!emFuncao)falha(n,"yield fora de função");
             if(n->filhos.empty())opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));
@@ -2887,6 +2911,7 @@ class VMBRC1 {
                 case BC_SET_INDEX_ROOT:{if(a()>=nc)throw std::runtime_error("BRC1: variável de lista inválida");break;}
                 case BC_CALL:case BC_METHOD:{uint32_t i=a();(void)a();if(i>=nc)throw std::runtime_error("BRC1: nome de função/método inválido");break;}
                 case BC_METHOD_ROOT:{uint32_t metodo=a();(void)a();uint32_t raiz=a();if(metodo>=nc||raiz>=nc)throw std::runtime_error("BRC1: metadados de método mutável inválidos");break;}
+                case BC_PARALLEL:{uint32_t total=a();if(total>1024)throw std::runtime_error("BRC1: instruções paralelas demais");for(uint32_t i=0;i<total;++i)if(a()>=nc)throw std::runtime_error("BRC1: função paralela inválida");break;}
                 case BC_JUMP:case BC_JUMP_FALSE:saltos.push_back(a());break;
                 case BC_TRY_BEGIN:{saltos.push_back(a());if(a()>=nc)throw std::runtime_error("BRC1: variável de captura inválida");break;}
                 case BC_IMPORT:{uint32_t id=a();if(nmods!=static_cast<size_t>(-1)&&id>=nmods)throw std::runtime_error("BRC1: índice de módulo inválido");break;}
@@ -3051,6 +3076,39 @@ class VMBRC1 {
             case BC_JUMP:ip=read32(code,ip);break;
             case BC_JUMP_FALSE:{uint32_t d=read32(code,ip);if(!pop(s).paraBooleano())ip=d;break;}
             case BC_CALL:{const Valor&n=cst(read32(code,ip));uint32_t count=read32(code,ip);if(n.tipo!=VAL_TEXTO||count>s.size())throw ErroRuntime("Chamada inválida no BRC1",line);std::vector<Valor>a(count);for(size_t i=count;i>0;--i)a[i-1]=pop(s);push(chamar(n.texto,a,globals));break;}
+            case BC_PARALLEL: {
+                uint32_t total=read32(code,ip);
+                if(total>1024)throw ErroRuntime("Muitas instruções em paralelo",line);
+                std::vector<std::string> nomesParalelos(total);
+                for(uint32_t i=0;i<total;++i) {
+                    const Valor& nome=cst(read32(code,ip));
+                    if(nome.tipo!=VAL_TEXTO)throw ErroRuntime("Nome de função paralela inválido",line);
+                    nomesParalelos[i]=nome.texto;
+                    if(!funcoes.count(nome.texto))throw ErroRuntime("Código de instrução paralela ausente",line);
+                }
+                std::map<std::string,Valor> ambiente;
+                for(const auto& escopo:scopes)
+                    for(const auto& item:escopo)ambiente[item.first]=item.second;
+                auto copiaGlobais=globals;
+                std::vector<std::future<Valor>> futuros;
+                futuros.reserve(total);
+                for(const auto& nome:nomesParalelos) {
+                    const auto codigoParalelo=funcoes.at(nome).codigo;
+                    VMBRC1 trabalhador=*this;
+                    futuros.push_back(std::async(std::launch::async,
+                        [trabalhador=std::move(trabalhador),codigoParalelo,
+                         ambiente,copiaGlobais]() mutable {
+                            auto globaisThread=copiaGlobais;
+                            auto locaisThread=ambiente;
+                            return trabalhador.executar(codigoParalelo,globaisThread,
+                                                         &locaisThread,true);
+                        }));
+                }
+                Valor resultados=Valor::criarLista();
+                for(auto& futuro:futuros)resultados.lista.push_back(futuro.get());
+                push(resultados);
+                break;
+            }
             case BC_THROW:
                 throw ErroRuntime(pop(s).paraTexto(),line);
             case BC_AWAIT: {
@@ -3261,7 +3319,7 @@ public:
         std::vector<uint8_t>b((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>());
         if(b.size()<16||b.size()>64u*1024u*1024u)throw std::runtime_error("BRC1: tamanho de arquivo inválido");
         if(b[0]!='B'||b[1]!='R'||b[2]!='C'||b[3]!='1')throw std::runtime_error("Assinatura BRC1 ausente");
-        std::vector<uint8_t>hb(b.begin()+4,b.begin()+16);BCReader h(hb);uint16_t major=h.u16(),minor=h.u16();if(major!=1||minor>5)throw std::runtime_error("Versão BRC1 não suportada");
+        std::vector<uint8_t>hb(b.begin()+4,b.begin()+16);BCReader h(hb);uint16_t major=h.u16(),minor=h.u16();if(major!=1||minor>6)throw std::runtime_error("Versão BRC1 não suportada");
         uint32_t size=h.u32(),hash=h.u32();if(size!=b.size()-16)throw std::runtime_error("Tamanho BRC1 inconsistente");
         std::vector<uint8_t>p(b.begin()+16,b.end());if(bcHash(p)!=hash)throw std::runtime_error("Checksum BRC1 inválido");
         BCReader r(p);uint32_t nc=r.u32();if(nc>1000000)throw std::runtime_error("Tabela de constantes BRC1 muito grande");
