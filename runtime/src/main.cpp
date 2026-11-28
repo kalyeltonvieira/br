@@ -850,14 +850,35 @@ std::unique_ptr<NoAST> ParserBR::primario() {
 }
 
 std::unique_ptr<NoAST> ParserBR::parseListaInline() {
-    avancarToken(); auto no = criarNo(NO_LISTA_LITERAL);
-    if (!verificar(COLCHETE_DIR)) {
-        while (!verificar(FIM_DE_ARQUIVO) && !verificar(COLCHETE_DIR)) {
+    avancarToken();
+    auto no = criarNo(NO_LISTA_LITERAL);
+    if (!verificar(COLCHETE_DIR) && !verificar(FIM_DE_ARQUIVO)) {
+        auto primeiro=expressao();
+        if(verificarPalavra("para")) {
+            auto compreensao=criarNo(NO_LISTA_COMPREHENSION);
+            compreensao->filhos.push_back(std::move(primeiro));
+            consumirPalavra("para","Esperava 'para' na comprehension");
+            compreensao->nome=consumir(IDENTIFICADOR,"Esperava variável da comprehension").valor;
+            consumirPalavra("em","Esperava 'em' na comprehension");
+            compreensao->filhos.push_back(expressao());
+            if(verificarPalavra("se")) {
+                avancarToken();
+                auto condicao=criarNo(NO_SE);
+                condicao->filhos.push_back(expressao());
+                compreensao->filhos.push_back(std::move(condicao));
+            }
+            consumir(COLCHETE_DIR,"Esperava ']' após comprehension");
+            return compreensao;
+        }
+        no->filhos.push_back(std::move(primeiro));
+        while(verificar(VIRGULA)) {
+            avancarToken();
+            if(verificar(COLCHETE_DIR))break;
             no->filhos.push_back(expressao());
-            if (verificar(VIRGULA)) avancarToken(); else break;
         }
     }
-    consumir(COLCHETE_DIR, "Esperava ']'"); return no;
+    consumir(COLCHETE_DIR,"Esperava ']'");
+    return no;
 }
 
 std::unique_ptr<NoAST> ParserBR::parseRegistroInline() {
