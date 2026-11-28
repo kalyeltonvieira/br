@@ -2143,7 +2143,9 @@ enum OpBRC : uint8_t {
     BC_LINE=1, BC_CONST, BC_LOAD, BC_STORE, BC_POP, BC_ADD, BC_SUB, BC_MUL,
     BC_DIV, BC_EQ, BC_NE, BC_GT, BC_LT, BC_GE, BC_LE, BC_NEG, BC_NOT,
     BC_PRINT, BC_JUMP, BC_JUMP_FALSE, BC_CALL, BC_RETURN, BC_ASSERT, BC_HALT, BC_SCOPE_IN, BC_SCOPE_OUT,
-    BC_LIST, BC_RECORD, BC_PROPERTY, BC_INDEX, BC_SET_PROPERTY, BC_METHOD, BC_CLASS, BC_IMPORT
+    BC_LIST, BC_RECORD, BC_PROPERTY, BC_INDEX, BC_SET_PROPERTY, BC_METHOD, BC_CLASS, BC_IMPORT,
+    BC_LIST_NEW, BC_LIST_APPEND, BC_SET_PROPERTY_ROOT, BC_AWAIT, BC_YIELD,
+    BC_TRY_BEGIN, BC_TRY_END, BC_RETHROW, BC_CONTEXT_ENTER, BC_CONTEXT_EXIT
 };
 static void bc8(std::vector<uint8_t>& b,uint8_t v){b.push_back(v);}
 static void bc16(std::vector<uint8_t>& b,uint16_t v){b.push_back(v>>8);b.push_back(v);}
@@ -2168,7 +2170,13 @@ public:
     std::string str(){uint32_t n=u32();if(n>1024u*1024u||left()<n)throw std::runtime_error("String BRC1 fora dos limites");std::string x(b.begin()+p,b.begin()+p+n);p+=n;return x;}
     std::vector<uint8_t> bytes(uint32_t n){if(left()<n)throw std::runtime_error("Seção BRC1 incompleta");std::vector<uint8_t>x(b.begin()+p,b.begin()+p+n);p+=n;return x;}
 };
-struct FuncaoBC {std::string nome;std::vector<std::string> params;std::vector<uint8_t> codigo;};
+struct FuncaoBC {
+    std::string nome;
+    std::vector<std::string> params;
+    std::vector<uint8_t> codigo;
+    bool tarefa=false;
+    bool geradora=false;
+};
 struct ClasseBC {std::string nome;std::string classeMae;std::vector<std::string> campos;std::map<std::string,std::string> metodos;};
 struct ModuloBC {
     std::string caminho, initFunction, prefixo;
@@ -2203,7 +2211,9 @@ class CompiladorBRC1 {
     size_t salto(uint8_t x){op(x);size_t p=out->size();arg(0);return p;}
     void corrigir(size_t p){uint32_t d=static_cast<uint32_t>(out->size());(*out)[p]=d>>24;(*out)[p+1]=d>>16;(*out)[p+2]=d>>8;(*out)[p+3]=d;}
     [[noreturn]] void falha(const NoAST*n,const std::string& m)const{throw std::runtime_error("BRC1 linha "+std::to_string(n?n->linha:0)+": "+m);}
-    void expr(const NoAST*n);void stmt(const NoAST*n);void func(const NoAST*n,const std::string& nomeCodigo);void classe(const NoAST*n);
+    void expr(const NoAST*n);void stmt(const NoAST*n);
+    void func(const NoAST*n,const std::string& nomeCodigo,bool tarefa=false);
+    void classe(const NoAST*n);
     std::string nomeGlobal(const std::string& nome) const {
         if(!locaisAtuais.count(nome)) {
             auto selecionado=simbolosAtuais.find(nome);
@@ -2335,10 +2345,10 @@ public:
         out=&principal;emFuncao=false;temp=0;diretorioRaiz=caminhoFonte;
         if(!ast||ast->tipo!=NO_PROGRAMA)throw std::runtime_error("AST inválida para BRC1");
         prepararImportsRaiz(ast,diretorioRaiz);
-        auto importsRaiz=importsAtuais;auto aliasesRaiz=aliasesAtuais;
+        auto importsRaiz=importsAtuais;auto aliasesRaiz=aliasesAtuais;auto simbolosRaiz=simbolosAtuais;
         compilarModulos();
         prefixoAtual.clear();globaisAtuais.clear();locaisAtuais.clear();
-        importsAtuais=std::move(importsRaiz);aliasesAtuais=std::move(aliasesRaiz);
+        importsAtuais=std::move(importsRaiz);aliasesAtuais=std::move(aliasesRaiz);simbolosAtuais=std::move(simbolosRaiz);
         for(const auto& n:ast->filhos)if(n) {
             if(n->tipo==NO_FUNCAO)func(n.get(),n->nome);
             else if(n->tipo==NO_CLASSE)classe(n.get());
