@@ -7,9 +7,9 @@ se verdadeiro entao
     importar "modulos/constantes" como constanteLocal
     fim
 
-função usarModuloLocal recebendo numero
+função usarModuloLocal recebendo valor
     importar "modulos/constantes" como constanteDaFuncao
-    devolva constanteDaFuncao.duplicar(numero)
+    devolva constanteDaFuncao.duplicar(valor)
 fim
 
 de "modulos/constantes" importe "multiplicador" e "duplicar"
