@@ -1,5 +1,5 @@
 # Linguagem BR - Programação em Português Brasileiro
-**Versão 2.0.0** | **Runtime C++ Nativo** | **100% Completo**
+**Runtime C++ nativo — Fase 1** | **Em desenvolvimento e validação**
 
 ---
 
@@ -872,8 +872,11 @@ Sem chaves `{}` ou ponto e vírgula `;`. A indentação define o escopo.
 
 ## 🗺️ Roadmap
 
-### ✅ Implementado (100%)
-- [x] Runtime C++ estável (2700+ linhas)
+### Recursos e ferramentas presentes no repositório
+
+> Esta lista descreve funcionalidades já iniciadas ou implementadas em algum backend. Ela não significa que todos os itens estejam completos, integrados ao runtime C++ ou validados em produção. O estado do runtime nativo está documentado em [runtime/README.md](runtime/README.md).
+
+- [x] Runtime C++ com Lexer, Parser, AST e VMBR
 - [x] Sintaxe em português brasileiro
 - [x] F-strings modernas
 - [x] List Comprehensions
@@ -953,6 +956,6 @@ Criado com ❤️ para a comunidade brasileira de programação.
 
 ---
 
-**Última atualização**: 06/08/2026  
-**Versão**: 2.0.0  
-**Status**: Completo (100% funcionalidades implementadas)
+**Última atualização**: 28/11/2026  
+**Runtime**: C++17 nativo, Fase 1  
+**Status**: Em desenvolvimento; execução e suíte nativas validadas no Linux. Windows em validação pelo CI.

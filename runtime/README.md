@@ -6,19 +6,20 @@ para compatibilidade, diagnóstico e ferramentas legadas durante a migração.
 
 ## Construção
 
-Na raiz do repositório:
-
+Linux:
 ```sh
 make build
 make test
 ```
 
-Ou diretamente:
-
-```sh
-make -C runtime build
-./bin/br runtime/tests/fase1_nativa.br
+Windows (MinGW-w64/MSYS2):
+```bat
+build.bat
+bin\br.exe runtime\tests\fase1_nativa.br
 ```
+
+Também é possível usar `python build.py` apenas como ferramenta de compilação.
+O executável gerado não importa nem inicia Python.
 
 No Windows, o executável é gerado em `bin/br.exe`. O lançador `br.bat` não
 recorre mais ao interpretador Python quando o executável nativo está ausente:

@@ -1,7 +1,10 @@
-# 🏆 Status Final do Projeto - Linguagem BR
-**Versão**: 2.0.0  
-**Data**: 22/06/2026  
-**Status**: 85% Completo - FUNCIONAL
+# Relatório histórico de status - Linguagem BR
+
+> **Nota de atualização (28/11/2026):** este documento foi escrito em 22/06/2026 e suas porcentagens e afirmações de completude são históricas. O estado atual confirmado do runtime C++ está em [runtime/README.md](../runtime/README.md). A Fase 1 consolidou o caminho de execução C++, mas a linguagem ainda não deve ser anunciada como 100% nativa ou completa.
+
+**Versão do relatório original**: 2.0.0  
+**Data do relatório original**: 22/06/2026  
+**Status deste documento**: Histórico — não usar como medição atual
 
 ---
 
@@ -308,7 +311,6 @@ fim
 
 **"Juntos, vamos fazer a melhor linguagem de programação do mundo!"** 🇧🇷
 
-**Última atualização**: 22/06/2026  
-**Versão**: 2.0.0  
-**Status**: 85% Completo - FUNCIONAL  
+**Última atualização deste relatório**: 22/06/2026  
+**Estado atual do runtime**: consultar [runtime/README.md](../runtime/README.md)  
 **Próximo milestone**: HTTP Server + SQLite + IA (2 semanas)

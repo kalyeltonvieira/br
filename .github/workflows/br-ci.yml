@@ -26,7 +26,7 @@ jobs:
           python br.py testes\controle_classe.br
           python br.py testes\contrato_exemplo.br
 
-  runtime-nativo:
+  runtime-nativo-linux:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -36,3 +36,20 @@ jobs:
         run: make -C runtime build
       - name: Executar suíte nativa da Fase 1
         run: ./bin/br runtime/tests/fase1_nativa.br
+
+  runtime-nativo-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preparar GCC MinGW
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: mingw-w64-x86_64-gcc
+      - name: Compilar runtime C++ nativo
+        shell: pwsh
+        run: cmd /c build.bat
+      - name: Executar suíte nativa da Fase 1
+        shell: pwsh
+        run: .\bin\br.exe runtime\tests\fase1_nativa.br
