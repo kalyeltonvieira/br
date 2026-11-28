@@ -1,5 +1,5 @@
 # Linguagem BR - Programação em Português Brasileiro
-**Runtime C++ nativo — Fase 4 (BRC1 v1.2)** | **Em desenvolvimento e validação**
+**Runtime C++ nativo — Fase 4 ampliada (BRC1 v1.3)** | **Validado em Linux e Windows**
 
 ---
 
@@ -253,16 +253,16 @@ Idade: ${idade}
 numeros é [1, 2, 3, 4, 5]
 
 # Comprehension com transformação
-quadrados é [x * x para cada x em numeros]
+quadrados é [x * x para x em numeros]
 mostre quadrados  # [1, 4, 9, 16, 25]
 
 # Comprehension com filtro
-pares é [x para cada x em numeros se x % 2 == 0]
-mostre pares  # [2, 4]
+maiores é [x para x em numeros se x maior que 2]
+mostre maiores  # [3, 4, 5]
 
-# Comprehension com transformação + filtro
-quadrados_pares é [x * x para cada x em numeros se x % 2 == 0]
-mostre quadrados_pares  # [4, 16]
+# Transformação + filtro
+dobrados é [x * 2 para x em numeros se x maior que 2]
+mostre dobrados  # [6, 8, 10]
 ```
 
 ### Decorators
@@ -905,8 +905,9 @@ Sem chaves `{}` ou ponto e vírgula `;`. A indentação define o escopo.
 - [x] 10 exemplos executáveis
 - [x] **SQLite nativo no runtime C++** (`runtime/src/sqlite_servico.cpp`)
 - [x] **GUI nativa (Qt)** (`runtime/include/servico_gui_qt.h/cpp`)
-- [ ] **Bytecode BRC1 v1 no runtime oficial** (`CompiladorBRC1`/`VMBRC1` em `runtime/src/main.cpp`): subconjunto AST validado; classes, módulos e async ainda fora do alvo.
-- [ ] **Compilador BRC1 CLI** (`br compilar arquivo.br -o arquivo.brc`): integrado ao parser C++ oficial, com suporte parcial documentado em `runtime/README.md`.
+- [x] **Compilador e VM BRC1 v1.3 no runtime oficial** (`CompiladorBRC1`/`VMBRC1` em `runtime/src/main.cpp`): subconjunto validado em Linux e Windows; veja os limites em `runtime/README.md`.
+- [x] **Compilador BRC1 CLI** (`br compilar arquivo.br -o arquivo.brc`): integrado ao lexer/parser C++ oficial, com imports recursivos, seletivos, async/await e outros recursos documentados.
+- [ ] **Cobertura integral da linguagem no BRC1**: decorators, execução paralela, generators lazy, operações mutáveis completas de listas, scheduler cooperativo e recursos restantes ainda não estão no subconjunto compilado.
 - [x] **IA de execução nativa** (`runtime/include/servico_ia.h/cpp`)
 - [x] **Agentes autônomos persistentes** (integrado no serviço IA)
 - [x] **Geração de código por IA** (funções no serviço IA)
@@ -958,4 +959,4 @@ Criado com ❤️ para a comunidade brasileira de programação.
 
 **Última atualização**: 28/11/2026  
 **Runtime**: C++17 nativo, Fases 1 a 4  
-**Status**: Fase 1 validada em Linux e Windows. A Fase 2 trouxe BRC1; a Fase 3 adicionou classes e coleções; a Fase 4 incorporou módulos e dependências ao BRC1 v1.2. A equivalência `.br`/`.brc` é validada no CI.
+**Status**: BRC1 v1.3 validado em Linux e Windows. A versão adiciona imports seletivos/aninhados, tarefas, generators eager, comprehensions, captura de exceções, contexto e registros mutáveis. A equivalência `.br`/`.brc` passou no CI; o compilador continua sendo um subconjunto documentado da linguagem.
