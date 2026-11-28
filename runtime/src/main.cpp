@@ -2279,7 +2279,8 @@ enum OpBRC : uint8_t {
     BC_PRINT, BC_JUMP, BC_JUMP_FALSE, BC_CALL, BC_RETURN, BC_ASSERT, BC_HALT, BC_SCOPE_IN, BC_SCOPE_OUT,
     BC_LIST, BC_RECORD, BC_PROPERTY, BC_INDEX, BC_SET_PROPERTY, BC_METHOD, BC_CLASS, BC_IMPORT,
     BC_LIST_NEW, BC_LIST_APPEND, BC_SET_PROPERTY_ROOT, BC_AWAIT, BC_YIELD,
-    BC_TRY_BEGIN, BC_TRY_END, BC_RETHROW, BC_CONTEXT_ENTER, BC_CONTEXT_EXIT, BC_DEFINE
+    BC_TRY_BEGIN, BC_TRY_END, BC_RETHROW, BC_CONTEXT_ENTER, BC_CONTEXT_EXIT, BC_DEFINE,
+    BC_SET_INDEX_ROOT, BC_METHOD_ROOT
 };
 static void bc8(std::vector<uint8_t>& b,uint8_t v){b.push_back(v);}
 static void bc16(std::vector<uint8_t>& b,uint16_t v){b.push_back(v>>8);b.push_back(v);}
@@ -2529,7 +2530,7 @@ public:
             for(const auto& nome:m.globais){bcstr(p,nome);bcstr(p,m.prefixo+nome);}
         }
         bc32(p,static_cast<uint32_t>(principal.size()));p.insert(p.end(),principal.begin(),principal.end());
-        std::vector<uint8_t>b={'B','R','C','1'};bc16(b,1);bc16(b,3);bc32(b,static_cast<uint32_t>(p.size()));bc32(b,bcHash(p));b.insert(b.end(),p.begin(),p.end());
+        std::vector<uint8_t>b={'B','R','C','1'};bc16(b,1);bc16(b,4);bc32(b,static_cast<uint32_t>(p.size()));bc32(b,bcHash(p));b.insert(b.end(),p.begin(),p.end());
         std::ofstream f(path,std::ios::binary|std::ios::trunc);if(!f)throw std::runtime_error("Não foi possível criar "+path);
         f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));if(!f)throw std::runtime_error("Falha ao gravar "+path);
     }
@@ -2650,7 +2651,15 @@ void CompiladorBRC1::expr(const NoAST*n){
         case NO_CHAMADA_METODO:
             if(n->filhos.empty())falha(n,"chamada de método sem receptor");
             expr(n->filhos[0].get());for(size_t i=1;i<n->filhos.size();++i)expr(n->filhos[i].get());
-            op(BC_METHOD);arg(static_cast<uint32_t>(texto(n->nome)));arg(static_cast<uint32_t>(n->filhos.size()-1));return;
+            if(n->filhos[0]->tipo==NO_IDENTIFICADOR) {
+                op(BC_METHOD_ROOT);arg(static_cast<uint32_t>(texto(n->nome)));
+                arg(static_cast<uint32_t>(n->filhos.size()-1));
+                arg(static_cast<uint32_t>(texto(nomeGlobal(n->filhos[0]->nome))));
+            } else {
+                op(BC_METHOD);arg(static_cast<uint32_t>(texto(n->nome)));
+                arg(static_cast<uint32_t>(n->filhos.size()-1));
+            }
+            return;
         case NO_CHAMADA_FUNCAO:{
             if(n->nome=="__parenteses__"){
                 if(n->filhos.empty())falha(n,"chamada sem destino");
@@ -2693,6 +2702,16 @@ void CompiladorBRC1::stmt(const NoAST*n){
                 if(n->filhos.size()!=2||!n->filhos[0]||n->filhos[0]->tipo!=NO_ACESSO_PROPRIEDADE||n->filhos[0]->filhos.empty())
                     falha(n,"atribuição de propriedade inválida");
                 const NoAST* receptor=n->filhos[0]->filhos[0].get();
+                if(n->nome=="__indice__") {
+                    if(n->filhos[0]->tipo!=NO_ACESSO_INDICE||n->filhos[0]->filhos.size()!=2)
+                        falha(n,"atribuição por índice inválida");
+                    const NoAST* indice=n->filhos[0].get();
+                    if(indice->filhos[0]->tipo!=NO_IDENTIFICADOR)
+                        falha(n,"atribuição por índice exige variável de lista");
+                    expr(indice->filhos[0].get());expr(indice->filhos[1].get());expr(n->filhos[1].get());
+                    op(BC_SET_INDEX_ROOT);
+                    arg(static_cast<uint32_t>(texto(nomeGlobal(indice->filhos[0]->nome))));return;
+                }
                 if(receptor->tipo==NO_IDENTIFICADOR) {
                     expr(receptor);expr(n->filhos[1].get());
                     op(BC_SET_PROPERTY_ROOT);
@@ -2829,7 +2848,9 @@ class VMBRC1 {
                 case BC_CONTEXT_ENTER:{uint32_t recurso=a(),variavel=a();if(recurso>=nc||variavel>=nc)throw std::runtime_error("BRC1: metadado de contexto inválido");break;}
                 case BC_CONTEXT_EXIT:{if(a()>=nc)throw std::runtime_error("BRC1: receptor de contexto inválido");break;}
                 case BC_DEFINE:{if(a()>=nc)throw std::runtime_error("BRC1: variável declarada inválida");break;}
+                case BC_SET_INDEX_ROOT:{if(a()>=nc)throw std::runtime_error("BRC1: variável de lista inválida");break;}
                 case BC_CALL:case BC_METHOD:{uint32_t i=a();(void)a();if(i>=nc)throw std::runtime_error("BRC1: nome de função/método inválido");break;}
+                case BC_METHOD_ROOT:{uint32_t metodo=a();(void)a();uint32_t raiz=a();if(metodo>=nc||raiz>=nc)throw std::runtime_error("BRC1: metadados de método mutável inválidos");break;}
                 case BC_JUMP:case BC_JUMP_FALSE:saltos.push_back(a());break;
                 case BC_TRY_BEGIN:{saltos.push_back(a());if(a()>=nc)throw std::runtime_error("BRC1: variável de captura inválida");break;}
                 case BC_IMPORT:{uint32_t id=a();if(nmods!=static_cast<size_t>(-1)&&id>=nmods)throw std::runtime_error("BRC1: índice de módulo inválido");break;}
@@ -2879,6 +2900,12 @@ class VMBRC1 {
         }
         if(obj.tipo==VAL_LISTA) {
             if((nome=="tamanho"||nome=="comprimento")&&args.empty())return Valor::criarInteiro(static_cast<int64_t>(obj.lista.size()));
+            if((nome=="adicionar"||nome=="adicione")&&args.size()==1){obj.lista.push_back(args[0]);return obj;}
+            if(nome=="definir"&&args.size()==2){int i=static_cast<int>(args[0].paraNumero());if(i<0||i>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista");obj.lista[static_cast<size_t>(i)]=args[1];return args[1];}
+            if(nome=="inserir"&&args.size()==2){int i=static_cast<int>(args[0].paraNumero());if(i<0||i>static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista");obj.lista.insert(obj.lista.begin()+i,args[1]);return obj;}
+            if(nome=="remover"&&args.size()==1){int i=static_cast<int>(args[0].paraNumero());if(i<0||i>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista");Valor removido=obj.lista[static_cast<size_t>(i)];obj.lista.erase(obj.lista.begin()+i);return removido;}
+            if(nome=="limpar"&&args.empty()){obj.lista.clear();return Valor::criarNulo();}
+            if(nome=="contem"&&args.size()==1)return Valor::criarBooleano(std::any_of(obj.lista.begin(),obj.lista.end(),[&](const Valor& item){return item.paraTexto()==args[0].paraTexto();}));
             if(nome=="obter"&&args.size()==1){int i=static_cast<int>(args[0].paraNumero());if(i<0||i>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista");return obj.lista[static_cast<size_t>(i)];}
             if(nome=="primeiro"&&args.empty())return obj.lista.empty()?Valor::criarNulo():obj.lista.front();
             if(nome=="ultimo"&&args.empty())return obj.lista.empty()?Valor::criarNulo():obj.lista.back();
@@ -3153,7 +3180,7 @@ public:
         std::vector<uint8_t>b((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>());
         if(b.size()<16||b.size()>64u*1024u*1024u)throw std::runtime_error("BRC1: tamanho de arquivo inválido");
         if(b[0]!='B'||b[1]!='R'||b[2]!='C'||b[3]!='1')throw std::runtime_error("Assinatura BRC1 ausente");
-        std::vector<uint8_t>hb(b.begin()+4,b.begin()+16);BCReader h(hb);uint16_t major=h.u16(),minor=h.u16();if(major!=1||minor>3)throw std::runtime_error("Versão BRC1 não suportada");
+        std::vector<uint8_t>hb(b.begin()+4,b.begin()+16);BCReader h(hb);uint16_t major=h.u16(),minor=h.u16();if(major!=1||minor>4)throw std::runtime_error("Versão BRC1 não suportada");
         uint32_t size=h.u32(),hash=h.u32();if(size!=b.size()-16)throw std::runtime_error("Tamanho BRC1 inconsistente");
         std::vector<uint8_t>p(b.begin()+16,b.end());if(bcHash(p)!=hash)throw std::runtime_error("Checksum BRC1 inválido");
         BCReader r(p);uint32_t nc=r.u32();if(nc>1000000)throw std::runtime_error("Tabela de constantes BRC1 muito grande");
