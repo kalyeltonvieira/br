@@ -40,8 +40,8 @@ importar "modulo_fase1" como modulo
 valor_importado é modulo.dobrar_modulo(9)
 espere valor_importado igual a 18
 
-tarefa multiplicar_assincrono recebendo a e b
-    devolva a * b
+tarefa multiplicar_assincrono recebendo primeiro e segundo
+    devolva primeiro * segundo
 fim
 
 promessa é multiplicar_assincrono(6, 7)
