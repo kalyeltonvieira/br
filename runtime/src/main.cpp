@@ -82,10 +82,11 @@ struct FuncaoBR {
     std::vector<std::string> parametros;
     NoAST* corpoAST;
     bool eTarefa;
+    bool eGeradora;
     std::shared_ptr<NoAST> donoAST;
     std::weak_ptr<ModuloBR> modulo;
     FuncaoBR(const std::string& n)
-        : nome(n), corpoAST(nullptr), eTarefa(false) {}
+        : nome(n), corpoAST(nullptr), eTarefa(false), eGeradora(false) {}
 };
 
 struct ClasseBR {
@@ -275,6 +276,15 @@ struct NoAST {
     NoAST(TipoNo t, int l = 0, int c = 0) 
         : tipo(t), linha(l), coluna(c), valInteiro(0), valDecimal(0.0), valBooleano(false) {}
 };
+
+static bool ASTContemYield(const NoAST* no,bool raiz=true) {
+    if(!no)return false;
+    if(no->tipo==NO_YIELD)return true;
+    if(!raiz&&(no->tipo==NO_FUNCAO||no->tipo==NO_TAREFA))return false;
+    for(const auto& f:no->filhos)if(f&&ASTContemYield(f.get(),false))return true;
+    for(const auto& kv:no->propriedades)if(kv.second&&ASTContemYield(kv.second.get(),false))return true;
+    return false;
+}
 
 // ===================== LEXER =====================
 class LexerBR {
@@ -1284,6 +1294,7 @@ private:
     std::vector<Valor> bancoDados;
     std::map<std::string, std::shared_ptr<ModuloBR>> modulos;
     std::vector<Valor> pilhaReceptores;
+    std::vector<std::vector<Valor>*> pilhasGeradores;
     int callDepth;
     std::string diretorioBase;
     
@@ -1454,14 +1465,12 @@ private:
                 return Valor::criarNulo();
             }
             case NO_YIELD: {
-                // Yield pausa a função e retorna um valor
-                if (!no->filhos.empty()) {
-                    auto val = executarNo(no->filhos[0].get());
-                    // Em um generator real, isso pausaria a execução
-                    // Por agora, retornamos o valor
-                    return val;
+                Valor val=no->filhos.empty()?Valor::criarNulo():executarNo(no->filhos[0].get());
+                if(!pilhasGeradores.empty()) {
+                    pilhasGeradores.back()->push_back(val);
+                    return Valor::criarNulo();
                 }
-                return Valor::criarNulo();
+                return val;
             }
             case NO_DEVOLVA: {
                 // O sinal de retorno sobe até executarCorpoFuncao. Se não houver
@@ -1612,6 +1621,7 @@ private:
             case NO_FUNCAO: case NO_TAREFA: {
                 auto fn = std::make_shared<FuncaoBR>(no->nome);
                 fn->eTarefa = (no->tipo == NO_TAREFA);
+                fn->eGeradora = ASTContemYield(no);
                 for (auto& f : no->filhos) if (f->tipo == NO_IDENTIFICADOR) fn->parametros.push_back(f->nome);
                 fn->corpoAST = no;
                 definirVariavel(no->nome, Valor::criarFuncao(fn));
@@ -1635,6 +1645,7 @@ private:
                     if (f->tipo == NO_IDENTIFICADOR) cls->campos.push_back(f->nome);
                     if (f->tipo == NO_FUNCAO) {
                         auto fn = std::make_shared<FuncaoBR>(f->nome);
+                        fn->eGeradora = ASTContemYield(f.get());
                         for (auto& p : f->filhos) if (p->tipo == NO_IDENTIFICADOR) fn->parametros.push_back(p->nome);
                         fn->corpoAST = f.get();
                         cls->metodos[f->nome] = fn;
@@ -1754,6 +1765,12 @@ private:
             definirVariavel(fn->parametros[i], argumentos[i]);
 
         Valor resultado;
+        std::vector<Valor> valoresGerados;
+        if(fn->eGeradora)pilhasGeradores.push_back(&valoresGerados);
+        struct GuardaGeradorBR {
+            std::vector<std::vector<Valor>*>& pilha; bool ativo;
+            ~GuardaGeradorBR(){if(ativo&&!pilha.empty())pilha.pop_back();}
+        } guardaGerador{pilhasGeradores,fn->eGeradora};
         NoAST* corpo = fn->corpoAST;
         try {
             for (size_t i = 0; i < corpo->propriedades.size(); ++i) {
@@ -1767,6 +1784,11 @@ private:
             }
         } catch (const RetornoBR& retorno) {
             resultado = retorno.valor;
+        }
+        if(fn->eGeradora) {
+            Valor lista=Valor::criarLista();
+            lista.lista=std::move(valoresGerados);
+            return lista;
         }
         return resultado;
     }
