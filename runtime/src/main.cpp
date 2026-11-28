@@ -594,9 +594,7 @@ public:
                 auto decl = declaracao();
                 if (decl) programa->filhos.push_back(std::move(decl));
             } catch (const std::exception& e) {
-                std::cerr << "DBG parse error: " << e.what() << " token='" << atual().valor
-                          << "' type=" << static_cast<int>(atual().tipo)
-                          << " line=" << atual().linha << " col=" << atual().coluna << std::endl;
+                std::cerr << e.what() << std::endl;
                 while (!verificar(NOVA_LINHA) && !verificar(FIM_DE_ARQUIVO)) avancarToken();
                 if (verificar(NOVA_LINHA)) avancarToken();
             }
@@ -1699,13 +1697,7 @@ private:
                 return Valor::criarNulo();
             }
             case NO_IMPORTAR: {
-                std::cerr << "DBG import path=" << no->valTexto << " alias=" << no->nome
-                          << " scopes=" << escopos.size() << std::endl;
-                if(no->operador!="seletivo") {
-                    auto resultado=importarModulo(no->valTexto,no->nome);
-                    for(const auto& item:escopos.back())std::cerr << "DBG after import " << item.first << std::endl;
-                    return resultado;
-                }
+                if(no->operador!="seletivo")return importarModulo(no->valTexto,no->nome);
                 const std::string oculto="$br_import_seletivo_"+std::to_string(no->linha)+"_"+no->valTexto;
                 (void)importarModulo(no->valTexto,oculto);
                 std::shared_ptr<ModuloBR> modulo;
@@ -1828,11 +1820,8 @@ private:
         if (auto modulo = fn->modulo.lock()) escopos.push_back(modulo->ambiente);
         escopos.emplace_back();
         if (receptor) definirVariavel("isto", *receptor);
-        std::cerr << "DBG funcao=" << fn->nome << " params=" << fn->parametros.size()
-                  << " args=" << argumentos.size() << " scopes=" << escopos.size() << std::endl;
         for (size_t i = 0; i < fn->parametros.size(); ++i)
             definirVariavel(fn->parametros[i], argumentos[i]);
-        for(const auto& item:escopos.back())std::cerr << "DBG local " << item.first << std::endl;
 
         Valor resultado;
         std::vector<Valor> valoresGerados;
