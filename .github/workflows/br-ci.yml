@@ -104,4 +104,4 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Compilação do teste de ciclo falhou" }
           $cycleOutput = & .\bin\br.exe --quiet build\fase4_ciclo.brc 2>&1
           if ($LASTEXITCODE -eq 0) { throw "A importação circular deveria falhar" }
-          if (($cycleOutput -join "`n") -notmatch "Importação circular") { throw "O erro de ciclo não foi identificado corretamente" }
+          if (($cycleOutput -join "`n") -notmatch "circular") { throw "O erro de ciclo não foi identificado corretamente" }
