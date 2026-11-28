@@ -2175,6 +2175,7 @@ struct ModuloBC {
     std::shared_ptr<NoAST> ast;
     std::set<std::string> globais;
     std::map<std::string,uint32_t> imports, aliases;
+    std::map<std::string,std::string> simbolos;
 };
 struct ModuloRuntimeBC {
     std::string caminho, initFunction;
@@ -2185,6 +2186,7 @@ class CompiladorBRC1 {
     std::vector<Valor> constantes;std::vector<FuncaoBC> funcoes;std::set<std::string> nomes;std::map<std::string,ClasseBC> classes;
     std::vector<ModuloBC> modulos;std::map<std::string,uint32_t> indiceModulos;
     std::map<std::string,uint32_t> importsAtuais,aliasesAtuais;
+    std::map<std::string,std::string> simbolosAtuais;
     std::set<std::string> globaisAtuais,locaisAtuais;
     std::string prefixoAtual,diretorioRaiz;
     std::vector<uint8_t> principal;std::vector<uint8_t>* out=&principal;bool emFuncao=false;unsigned temp=0;
@@ -2203,6 +2205,10 @@ class CompiladorBRC1 {
     [[noreturn]] void falha(const NoAST*n,const std::string& m)const{throw std::runtime_error("BRC1 linha "+std::to_string(n?n->linha:0)+": "+m);}
     void expr(const NoAST*n);void stmt(const NoAST*n);void func(const NoAST*n,const std::string& nomeCodigo);void classe(const NoAST*n);
     std::string nomeGlobal(const std::string& nome) const {
+        if(!locaisAtuais.count(nome)) {
+            auto selecionado=simbolosAtuais.find(nome);
+            if(selecionado!=simbolosAtuais.end())return selecionado->second;
+        }
         return (!prefixoAtual.empty() && globaisAtuais.count(nome) && !locaisAtuais.count(nome))
             ? prefixoAtual+nome : nome;
     }
@@ -2255,42 +2261,59 @@ class CompiladorBRC1 {
         modulos[id].ast=std::shared_ptr<NoAST>(arvore.release());
         coletarGlobais(modulos[id].ast.get(),modulos[id].globais);
         const std::string dir=path.parent_path().generic_string();
-        for(const auto& n:modulos[id].ast->filhos)if(n&&n->tipo==NO_IMPORTAR) {
-            if(n->valTexto.empty())falha(n.get(),"importação sem caminho");
-            uint32_t dep=descobrirModulo(n->valTexto,dir);
-            modulos[id].imports[n->valTexto]=dep;
-            std::string alias=n->nome;
-            if(alias.empty()) {
-                std::filesystem::path apelido(n->valTexto);
-                if(apelido.extension()==".br")apelido.replace_extension();
-                alias=apelido.filename().string();
-            }
-            auto it=modulos[id].aliases.emplace(alias,dep);
-            if(!it.second&&it.first->second!=dep)falha(n.get(),"alias de módulo duplicado: "+alias);
-        }
+        std::map<std::string,uint32_t> imports,aliases;
+        std::map<std::string,std::string> simbolos;
+        coletarImportsRec(modulos[id].ast.get(),dir,imports,aliases,simbolos);
+        modulos[id].imports=std::move(imports);
+        modulos[id].aliases=std::move(aliases);
+        modulos[id].simbolos=std::move(simbolos);
         return id;
     }
-    void prepararImportsRaiz(NoAST* ast,const std::string& diretorioFonte) {
-        importsAtuais.clear();aliasesAtuais.clear();globaisAtuais.clear();locaisAtuais.clear();prefixoAtual.clear();
-        for(const auto& n:ast->filhos)if(n&&n->tipo==NO_IMPORTAR) {
-            if(n->valTexto.empty())falha(n.get(),"importação sem caminho");
-            uint32_t id=descobrirModulo(n->valTexto,diretorioFonte);
-            importsAtuais[n->valTexto]=id;
-            std::string alias=n->nome;
-            if(alias.empty()) {
-                std::filesystem::path apelido(n->valTexto);
-                if(apelido.extension()==".br")apelido.replace_extension();
-                alias=apelido.filename().string();
+    void coletarImportsRec(NoAST* no,const std::string& diretorio,
+                           std::map<std::string,uint32_t>& imports,
+                           std::map<std::string,uint32_t>& aliases,
+                           std::map<std::string,std::string>& simbolos) {
+        if(!no)return;
+        if(no->tipo==NO_IMPORTAR) {
+            if(no->valTexto.empty())falha(no,"importação sem caminho");
+            uint32_t id=descobrirModulo(no->valTexto,diretorio);
+            imports[no->valTexto]=id;
+            if(no->operador=="seletivo") {
+                for(const auto& item:no->filhos)if(item) {
+                    const std::string origem=item->nome;
+                    const std::string destino=item->valTexto.empty()?origem:item->valTexto;
+                    const auto& modulo=modulos.at(id);
+                    if(!modulo.globais.count(origem))
+                        falha(item.get(),"símbolo '"+origem+"' não exportado pelo módulo '"+no->valTexto+"'");
+                    auto inserido=simbolos.emplace(destino,modulo.prefixo+origem);
+                    if(!inserido.second&&inserido.first->second!=modulo.prefixo+origem)
+                        falha(item.get(),"símbolo importado duplicado: "+destino);
+                }
+            } else {
+                std::string alias=no->nome;
+                if(alias.empty()) {
+                    std::filesystem::path apelido(no->valTexto);
+                    if(apelido.extension()==".br")apelido.replace_extension();
+                    alias=apelido.filename().string();
+                }
+                auto it=aliases.emplace(alias,id);
+                if(!it.second&&it.first->second!=id)
+                    falha(no,"alias de módulo duplicado: "+alias);
             }
-            auto it=aliasesAtuais.emplace(alias,id);
-            if(!it.second&&it.first->second!=id)falha(n.get(),"alias de módulo duplicado: "+alias);
         }
+        for(const auto& filho:no->filhos)if(filho)coletarImportsRec(filho.get(),diretorio,imports,aliases,simbolos);
+        for(const auto& item:no->propriedades)if(item.second)coletarImportsRec(item.second.get(),diretorio,imports,aliases,simbolos);
+    }
+    void prepararImportsRaiz(NoAST* ast,const std::string& diretorioFonte) {
+        importsAtuais.clear();aliasesAtuais.clear();simbolosAtuais.clear();
+        globaisAtuais.clear();locaisAtuais.clear();prefixoAtual.clear();
+        coletarImportsRec(ast,diretorioFonte,importsAtuais,aliasesAtuais,simbolosAtuais);
     }
     void compilarModulos() {
         for(size_t indice=0;indice<modulos.size();++indice) {
             auto& modulo=modulos[indice];
             prefixoAtual=modulo.prefixo;globaisAtuais=modulo.globais;
-            aliasesAtuais=modulo.aliases;importsAtuais=modulo.imports;locaisAtuais.clear();
+            aliasesAtuais=modulo.aliases;importsAtuais=modulo.imports;simbolosAtuais=modulo.simbolos;locaisAtuais.clear();
             for(const auto& n:modulo.ast->filhos)if(n) {
                 if(n->tipo==NO_FUNCAO)func(n.get(),nomeGlobal(n->nome));
                 else if(n->tipo==NO_CLASSE)classe(n.get());
@@ -2304,7 +2327,7 @@ class CompiladorBRC1 {
             if(!nomes.insert(inicializador.nome).second)throw std::runtime_error("BRC1: inicializador duplicado");
             funcoes.push_back(std::move(inicializador));
         }
-        prefixoAtual.clear();globaisAtuais.clear();locaisAtuais.clear();importsAtuais.clear();aliasesAtuais.clear();
+        prefixoAtual.clear();globaisAtuais.clear();locaisAtuais.clear();importsAtuais.clear();aliasesAtuais.clear();simbolosAtuais.clear();
     }
 public:
     void compilar(NoAST* ast,const std::string& caminhoFonte="."){
