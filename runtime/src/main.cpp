@@ -2685,14 +2685,46 @@ class VMBRC1 {
             switch(o){
                 case BC_LINE:(void)a();break;
                 case BC_CONST:case BC_LOAD:case BC_STORE:case BC_PROPERTY:case BC_SET_PROPERTY:case BC_CLASS:{if(a()>=nc)throw std::runtime_error("BRC1: constante referenciada não existe");break;}
+                case BC_SET_PROPERTY_ROOT:{if(a()>=nc||a()>=nc)throw std::runtime_error("BRC1: constante de atribuição inválida");uint32_t root=a();if(root>=nc)throw std::runtime_error("BRC1: variável raiz inválida");break;}
+                case BC_CONTEXT_ENTER:{if(a()>=nc||a()>=nc)throw std::runtime_error("BRC1: metadado de contexto inválido");break;}
+                case BC_CONTEXT_EXIT:{if(a()>=nc)throw std::runtime_error("BRC1: receptor de contexto inválido");break;}
                 case BC_CALL:case BC_METHOD:{uint32_t i=a();(void)a();if(i>=nc)throw std::runtime_error("BRC1: nome de função/método inválido");break;}
                 case BC_JUMP:case BC_JUMP_FALSE:saltos.push_back(a());break;
+                case BC_TRY_BEGIN:{saltos.push_back(a());if(a()>=nc)throw std::runtime_error("BRC1: variável de captura inválida");break;}
                 case BC_IMPORT:{uint32_t id=a();if(nmods!=static_cast<size_t>(-1)&&id>=nmods)throw std::runtime_error("BRC1: índice de módulo inválido");break;}
                 case BC_LIST:case BC_RECORD:{uint32_t total=a();if(total>100000)throw std::runtime_error("BRC1: coleção grande demais");if(o==BC_RECORD)for(uint32_t i=0;i<total;++i)if(a()>=nc)throw std::runtime_error("BRC1: chave de registro inválida");break;}
-                case BC_INDEX:case BC_POP:case BC_ADD:case BC_SUB:case BC_MUL:case BC_DIV:case BC_EQ:case BC_NE:case BC_GT:case BC_LT:case BC_GE:case BC_LE:case BC_NEG:case BC_NOT:case BC_PRINT:case BC_RETURN:case BC_ASSERT:case BC_HALT:case BC_SCOPE_IN:case BC_SCOPE_OUT:break;
+                case BC_INDEX:case BC_POP:case BC_ADD:case BC_SUB:case BC_MUL:case BC_DIV:case BC_EQ:case BC_NE:case BC_GT:case BC_LT:case BC_GE:case BC_LE:case BC_NEG:case BC_NOT:case BC_PRINT:case BC_RETURN:case BC_ASSERT:case BC_HALT:case BC_SCOPE_IN:case BC_SCOPE_OUT:
+                case BC_LIST_NEW:case BC_LIST_APPEND:case BC_AWAIT:case BC_YIELD:case BC_TRY_END:case BC_RETHROW:break;
                 default:throw std::runtime_error("BRC1: opcode inválido "+std::to_string(o));
             }}
         limites.insert(c.size());for(uint32_t d:saltos)if(d>c.size()||!limites.count(d))throw std::runtime_error("BRC1: destino de salto inválido");
+    }
+    Valor executarFuncaoBC(const FuncaoBC& funcao,std::map<std::string,Valor>& globals,
+                           std::map<std::string,Valor> local) {
+        if(funcao.tarefa) {
+            auto tarefa=std::make_shared<TarefaBR>();
+            VMBRC1 trabalhador=*this;
+            const auto codigo=funcao.codigo;
+            const bool geradora=funcao.geradora;
+            auto copiaGlobais=globals;
+            tarefa->futuro=std::async(std::launch::async,
+                [trabalhador=std::move(trabalhador),codigo,copiaGlobais=std::move(copiaGlobais),
+                 local=std::move(local),geradora]() mutable {
+                    if(geradora) {
+                        std::vector<Valor> valores;
+                        (void)trabalhador.executar(codigo,copiaGlobais,&local,true,&valores);
+                        Valor lista=Valor::criarLista();lista.lista=std::move(valores);return lista;
+                    }
+                    return trabalhador.executar(codigo,copiaGlobais,&local,true);
+                }).share();
+            return Valor::criarTarefa(tarefa);
+        }
+        if(funcao.geradora) {
+            std::vector<Valor> valores;
+            (void)executar(funcao.codigo,globals,&local,true,&valores);
+            Valor lista=Valor::criarLista();lista.lista=std::move(valores);return lista;
+        }
+        return executar(funcao.codigo,globals,&local,true);
     }
     Valor chamarMetodo(Valor&obj,const std::string&nome,const std::vector<Valor>&args,std::map<std::string,Valor>&globals) {
         if(obj.tipo==VAL_INSTANCIA&&obj.classe) {
@@ -2702,7 +2734,7 @@ class VMBRC1 {
             if(args.size()!=f->second.params.size())throw ErroRuntime("Quantidade incorreta de argumentos para "+nome);
             std::map<std::string,Valor> local;local["isto"]=obj;
             for(size_t i=0;i<args.size();++i)local[f->second.params[i]]=args[i];
-            return executar(f->second.codigo,globals,&local,true);
+            return executarFuncaoBC(f->second,globals,std::move(local));
         }
         if(obj.tipo==VAL_LISTA) {
             if((nome=="tamanho"||nome=="comprimento")&&args.empty())return Valor::criarInteiro(static_cast<int64_t>(obj.lista.size()));
@@ -2742,7 +2774,7 @@ class VMBRC1 {
                 return executar(f->second.codigo,globals,nullptr,true);
             std::map<std::string,Valor>local;
             for(size_t i=0;i<args.size();++i)local[f->second.params[i]]=args[i];
-            return executar(f->second.codigo,globals,&local,true);
+            return executarFuncaoBC(f->second,globals,std::move(local));
         }
         auto x=globals.find(name);
         if(x!=globals.end()&&x->second.tipo==VAL_CLASSE&&x->second.classe)return instanciar(x->second.classe,args,globals);
@@ -2751,7 +2783,9 @@ class VMBRC1 {
         if(name=="tipo_de"&&args.size()==1){static const std::map<TipoValor,std::string>m={{VAL_INTEIRO,"inteiro"},{VAL_DECIMAL,"decimal"},{VAL_TEXTO,"texto"},{VAL_BOOLEANO,"booleano"},{VAL_NULO,"nulo"},{VAL_LISTA,"lista"},{VAL_REGISTRO,"registro"},{VAL_INSTANCIA,"instancia"}};auto i=m.find(args[0].tipo);return Valor::criarTexto(i==m.end()?"desconhecido":i->second);}
         throw ErroRuntime("Função '"+name+"' não encontrada no BRC1");
     }
-    Valor executar(const std::vector<uint8_t>&code,std::map<std::string,Valor>&globals,std::map<std::string,Valor>*locals,bool inFunction){
+    Valor executar(const std::vector<uint8_t>&code,std::map<std::string,Valor>&globals,
+                    std::map<std::string,Valor>*locals,bool inFunction,
+                    std::vector<Valor>* valoresYield=nullptr){
         std::vector<Valor>s;std::vector<std::map<std::string,Valor>> scopes;if(locals)scopes.push_back(*locals);size_t ip=0;int line=0;
         auto push=[&](const Valor&v){if(s.size()>=MAX_PILHA)throw ErroRuntime("Pilha BRC1 excedida",line);s.push_back(v);};
         auto get=[&](const std::string&n)->Valor{for(auto i=scopes.rbegin();i!=scopes.rend();++i){auto x=i->find(n);if(x!=i->end())return x->second;}auto g=globals.find(n);if(g!=globals.end())return g->second;throw ErroRuntime("Variável '"+n+"' não definida no BRC1",line);};
