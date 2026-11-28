@@ -1,6 +1,5 @@
-// Runtime Nativo BR v3.0 - Pipeline Completo: Lexer → Parser → AST → VM
-// Compilador e executor nativo da linguagem BR em C++17
-// COM MELHORIAS DE PERFORMANCE: JIT, GC, Memory Pool, String Pool
+// Runtime Nativo BR - Lexer → Parser → AST → VMBR
+// Executor C++17 oficial da linguagem BR.
 #include <iostream>
 #include <string>
 #include <vector>
@@ -26,91 +25,6 @@
 #include "servico_rede.h"
 #include "servico_gui.h"
 #include "sqlite_servico.cpp"
-
-// Performance v3.0 - Novos sistemas
-#include "jit_compiler.h"
-#include "garbage_collector.h"
-#include "memory_pool.h"
-#include "string_pool.h"
-
-// Performance v3.0 Fase 2 - Otimizações avançadas
-#include "jit_optimizing.h"
-#include "inline_cache.h"
-#include "type_specialization.h"
-#include "compilation_cache.h"
-
-// SQLite para banco de dados nativo (implementação embutida)
-
-// HTTP Server
-#ifdef _WIN32
-    #include <winsock2.h>
-    #include <ws2tcpip.h>
-    #pragma comment(lib, "ws2_32.lib")
-#else
-    #include <sys/socket.h>
-    #include <netinet/in.h>
-    #include <arpa/inet.h>
-    #include <unistd.h>
-#endif
-
-#define VERSAO_BR "3.0.0"
-#define MAX_PILHA 10000
-#define MAX_CALL_DEPTH 1000
-
-// Sistemas de Performance v3.0 (globais)
-static JITCompiler* g_jit_compiler = nullptr;
-static GarbageCollector* g_gc = nullptr;
-static MemoryPool* g_memory_pool = nullptr;
-static StringPool* g_string_pool = nullptr;
-
-// Sistemas de Performance v3.0 Fase 2 (globais)
-static JITOptimizing* g_jit_optimizing = nullptr;
-static InlineCacheManager* g_inline_cache_manager = nullptr;
-static TypeSpecializer* g_type_specializer = nullptr;
-static CompilationCache* g_compilation_cache = nullptr;
-
-// Inicialização dos sistemas de performance
-void inicializar_sistemas_performance() {
-    // Fase 1
-    if (!g_jit_compiler) g_jit_compiler = new JITCompiler();
-    if (!g_gc) g_gc = new GarbageCollector();
-    if (!g_memory_pool) g_memory_pool = new MemoryPool();
-    if (!g_string_pool) g_string_pool = new StringPool();
-    
-    // Fase 2
-    if (!g_jit_optimizing) g_jit_optimizing = new JITOptimizing();
-    if (!g_inline_cache_manager) g_inline_cache_manager = new InlineCacheManager();
-    if (!g_type_specializer) g_type_specializer = new TypeSpecializer();
-    if (!g_compilation_cache) g_compilation_cache = new CompilationCache();
-    
-    std::cout << "[Performance v3.0] Sistemas Fase 1 inicializados: JIT, GC, Memory Pool, String Pool" << std::endl;
-    std::cout << "[Performance v3.0] Sistemas Fase 2 inicializados: JIT Optimizing, Inline Cache, Type Specialization, Compilation Cache" << std::endl;
-}
-
-// Limpeza dos sistemas de performance
-void limpar_sistemas_performance() {
-    // Fase 1
-    delete g_jit_compiler;
-    delete g_gc;
-    delete g_memory_pool;
-    delete g_string_pool;
-    
-    g_jit_compiler = nullptr;
-    g_gc = nullptr;
-    g_memory_pool = nullptr;
-    g_string_pool = nullptr;
-    
-    // Fase 2
-    delete g_jit_optimizing;
-    delete g_inline_cache_manager;
-    delete g_type_specializer;
-    delete g_compilation_cache;
-    
-    g_jit_optimizing = nullptr;
-    g_inline_cache_manager = nullptr;
-    g_type_specializer = nullptr;
-    g_compilation_cache = nullptr;
-}
 
 enum TipoToken {
     PALAVRA_RESERVADA, IDENTIFICADOR, TEXTO, FSTRING, INTEIRO, NUMERO, OPERADOR,
@@ -1529,12 +1443,22 @@ private:
             case NO_TENTE_CAPTURE: {
                 try { return executarBloco(no->filhos[0].get()); }
                 catch (const std::exception& e) {
-                    escopos.push_back({}); definirVariavel(no->nome, Valor::criarTexto(e.what()));
-                    auto r = executarBloco(no->filhos[1].get()); escopos.pop_back(); return r;
+                    GuardaPilhaEscoposBR guarda(escopos);
+                    escopos.emplace_back();
+                    definirVariavel(no->nome, Valor::criarTexto(e.what()));
+                    return executarBloco(no->filhos[1].get());
                 }
             }
             case NO_ESPERE: return executarNo(no->filhos[0].get());
-            case NO_AGUARDE: return executarNo(no->filhos[0].get());
+            case NO_AGUARDE: {
+                auto aguardado = executarNo(no->filhos[0].get());
+                if (aguardado.tipo == VAL_TAREFA && aguardado.tarefa) {
+                    if (!aguardado.tarefa->futuro.valid())
+                        throw ErroRuntime("Tarefa inválida ou já consumida", no->linha, no->coluna);
+                    return aguardado.tarefa->futuro.get();
+                }
+                return aguardado;
+            }
             case NO_IA_PERGUNTE: return chamarServicoNativo("IA", "PERGUNTAR", {executarNo(no->filhos[0].get())});
             case NO_DECORATOR: {
                 // Executar a função decorada
@@ -1737,8 +1661,7 @@ private:
         else if (classe->metodos.count("inicializar")) construtor = "inicializar";
         else if (classe->metodos.count("__init__")) construtor = "__init__";
         if (!construtor.empty()) {
-            chamarMetodoObjeto(instancia, construtor,
-                const_cast<std::vector<Valor>&>(argumentos), linha);
+            chamarMetodoObjeto(instancia, construtor, argumentos, linha);
         } else if (!argumentos.empty()) {
             throw ErroRuntime("A classe '" + classe->nome + "' não possui construtor que aceite argumentos", linha);
         }
@@ -1750,7 +1673,8 @@ private:
         if (nome == "tipo_de" && args.size() >= 1) {
             static const std::map<TipoValor, std::string> nomes = {
                 {VAL_INTEIRO, "inteiro"}, {VAL_DECIMAL, "decimal"}, {VAL_TEXTO, "texto"},
-                {VAL_BOOLEANO, "booleano"}, {VAL_NULO, "nulo"}, {VAL_LISTA, "lista"}, {VAL_REGISTRO, "registro"}
+                {VAL_BOOLEANO, "booleano"}, {VAL_NULO, "nulo"}, {VAL_LISTA, "lista"}, {VAL_REGISTRO, "registro"},
+                {VAL_INSTANCIA, "instancia"}, {VAL_TAREFA, "tarefa"}
             };
             auto it = nomes.find(args[0].tipo);
             return Valor::criarTexto(it != nomes.end() ? it->second : "desconhecido");
@@ -1894,7 +1818,7 @@ private:
         throw ErroRuntime("Função ou classe '" + nome + "' não encontrada", linha);
     }
     
-    Valor chamarMetodoObjeto(Valor& obj, const std::string& metodo, std::vector<Valor>& args, int linha) {
+    Valor chamarMetodoObjeto(Valor& obj, const std::string& metodo, const std::vector<Valor>& args, int linha) {
         if (obj.tipo == VAL_TEXTO) {
             if (metodo == "tamanho" || metodo == "comprimento") return Valor::criarInteiro((int64_t)obj.texto.size());
             if (metodo == "contem" && args.size() >= 1) return Valor::criarBooleano(obj.texto.find(args[0].paraTexto()) != std::string::npos);
@@ -2238,17 +2162,13 @@ void executarREPL() {
 
 int main(int argc, char* argv[]) {
     try {
-        // Inicializa sistemas de performance v3.0
-        inicializar_sistemas_performance();
-        
         if (argc < 2) {
-            std::cout << "Runtime BR Nativo v" << VERSAO_BR << " (Performance v3.0)" << std::endl;
+            std::cout << "Runtime BR Nativo v" << VERSAO_BR << std::endl;
             std::cout << "\nUso: br <arquivo.br> [argumentos...]" << std::endl;
             std::cout << "  br -i                Modo interativo (REPL)" << std::endl;
             std::cout << "  br -c \"código\"      Executar código de uma linha" << std::endl;
             std::cout << "  br --help            Exibir ajuda" << std::endl;
             std::cout << "  br --version         Exibir versão" << std::endl;
-            std::cout << "  br --stats           Exibir estatísticas de performance" << std::endl;
             return 1;
         }
         
@@ -2261,94 +2181,16 @@ int main(int argc, char* argv[]) {
             std::cout << "  br -c \"código\"      Executa código de uma linha" << std::endl;
             std::cout << "  br --help            Exibe ajuda" << std::endl;
             std::cout << "  br --version         Exibe versão" << std::endl;
+            std::cout << "  br --stats           Exibe o estado das otimizações (em desenvolvimento)" << std::endl;
             return 0;
         }
         if (comando == "--version" || comando == "-v") { 
-            std::cout << "BR " << VERSAO_BR << " (Runtime Nativo C++ com Performance v3.0)" << std::endl;
+            std::cout << "BR " << VERSAO_BR << " (Runtime Nativo C++)" << std::endl;
             return 0; 
         }
         if (comando == "--stats") {
-            std::cout << "=== Estatísticas de Performance v3.0 ===" << std::endl;
-            
-            std::cout << "\n--- FASE 1 ---" << std::endl;
-            
-            if (g_jit_compiler) {
-                std::cout << "\n[JIT Compiler (Tier 0-1)]" << std::endl;
-                std::cout << "  Funções compiladas: " << g_jit_compiler->codigo_compilado_count() << std::endl;
-                std::cout << "  Hotspots detectados: " << g_jit_compiler->funcoes_hotspot() << std::endl;
-                std::cout << "  Taxa de hit cache: " << g_jit_compiler->taxa_hit_cache() << "%" << std::endl;
-            }
-            
-            if (g_gc) {
-                EstatisticasGC stats = g_gc->obter_estatisticas();
-                std::cout << "\n[Garbage Collector]" << std::endl;
-                std::cout << "  Objetos ativos: " << g_gc->obter_contagem_objetos() << std::endl;
-                std::cout << "  Memória usada: " << (g_gc->obter_memoria_usada() / 1024) << " KB" << std::endl;
-                std::cout << "  Coleções executadas: " << stats.colecoes_executadas << std::endl;
-                std::cout << "  Tempo total de coleta: " << stats.tempo_total_ms << " ms" << std::endl;
-            }
-            
-            if (g_memory_pool) {
-                std::cout << "\n[Memory Pool]" << std::endl;
-                std::cout << "  Total alocado: " << (g_memory_pool->obter_total_alocado() / 1024) << " KB" << std::endl;
-                std::cout << "  Total liberado: " << (g_memory_pool->obter_total_liberado() / 1024) << " KB" << std::endl;
-                std::cout << "  Falhas de alocação: " << g_memory_pool->obter_total_falhas() << std::endl;
-                std::cout << "  Taxa de falha: " << g_memory_pool->obter_taxa_falha() << "%" << std::endl;
-            }
-            
-            if (g_string_pool) {
-                std::cout << "\n[String Pool]" << std::endl;
-                std::cout << "  Strings internadas: " << g_string_pool->obter_contagem() << std::endl;
-                std::cout << "  Hits de cache: " << g_string_pool->obter_hits() << std::endl;
-                std::cout << "  Misses de cache: " << g_string_pool->obter_misses() << std::endl;
-                std::cout << "  Taxa de hit: " << g_string_pool->obter_taxa_hit() << "%" << std::endl;
-                std::cout << "  Memória economizada: " << (g_string_pool->obter_memoria_economizada() / 1024) << " KB" << std::endl;
-            }
-            
-            std::cout << "\n--- FASE 2 ---" << std::endl;
-            
-            if (g_jit_optimizing) {
-                JITOptimizing::EstatisticasOtimizacao stats_opt = g_jit_optimizing->obter_estatisticas();
-                std::cout << "\n[JIT Optimizing (Tier 2)]" << std::endl;
-                std::cout << "  Funções otimizadas: " << stats_opt.funcoes_otimizadas << std::endl;
-                std::cout << "  Loops unrolled: " << stats_opt.loops_unrolled << std::endl;
-                std::cout << "  Funções inlined: " << stats_opt.funcoes_inlined << std::endl;
-                std::cout << "  Caches inline criados: " << stats_opt.caches_inline_criados << std::endl;
-                std::cout << "  Tipos especializados: " << stats_opt.tipos_specializados << std::endl;
-                std::cout << "  Constantes folded: " << stats_opt.constantes_folded << std::endl;
-                std::cout << "  Dead code removido: " << stats_opt.dead_code_removido << std::endl;
-                std::cout << "  Tail calls otimizadas: " << stats_opt.tail_calls_otimizadas << std::endl;
-            }
-            
-            if (g_inline_cache_manager) {
-                std::cout << "\n[Inline Cache Manager]" << std::endl;
-                std::cout << "  Total de caches: " << g_inline_cache_manager->obter_total_caches() << std::endl;
-                std::cout << "  Caches criados: " << g_inline_cache_manager->obter_caches_criados() << std::endl;
-                std::cout << "  Promoções polimórfico: " << g_inline_cache_manager->obter_promocoes_polimorfico() << std::endl;
-                std::cout << "  Promoções megamórfico: " << g_inline_cache_manager->obter_promocoes_megamorfico() << std::endl;
-                std::cout << "  Hit rate médio: " << g_inline_cache_manager->hit_rate_medio() << "%" << std::endl;
-            }
-            
-            if (g_type_specializer) {
-                std::cout << "\n[Type Specializer]" << std::endl;
-                std::cout << "  Total de especializações: " << g_type_specializer->obter_total_specializations() << std::endl;
-                std::cout << "  Total de deoptimizações: " << g_type_specializer->obter_total_deoptimizations() << std::endl;
-                std::cout << "  Funções especializadas ativas: " << g_type_specializer->obter_total_funcoes_especializadas() << std::endl;
-                std::cout << "  Verificações de guard: " << g_type_specializer->obter_total_guard_checks() << std::endl;
-                std::cout << "  Falhas de guard: " << g_type_specializer->obter_total_guard_failures() << std::endl;
-                std::cout << "  Taxa de sucesso guards: " << g_type_specializer->taxa_sucesso_guards() << "%" << std::endl;
-            }
-            
-            if (g_compilation_cache) {
-                std::cout << "\n[Compilation Cache]" << std::endl;
-                std::cout << "  Entradas no cache: " << g_compilation_cache->obter_tamanho_cache() << std::endl;
-                std::cout << "  Memória usada: " << (g_compilation_cache->obter_memoria_usada() / 1024) << " KB" << std::endl;
-                std::cout << "  Hits: " << g_compilation_cache->obter_hits() << std::endl;
-                std::cout << "  Misses: " << g_compilation_cache->obter_misses() << std::endl;
-                std::cout << "  Taxa de hit: " << g_compilation_cache->obter_taxa_hit() << "%" << std::endl;
-                std::cout << "  Habilitado: " << (g_compilation_cache->esta_habilitado() ? "sim" : "não") << std::endl;
-            }
-            
+            std::cout << "Runtime BR: execução C++ nativa ativa." << std::endl;
+            std::cout << "JIT, GC e especialização permanecem desativados até integração e testes próprios." << std::endl;
             return 0;
         }
         if (comando == "-i") { executarREPL(); return 0; }
@@ -2379,20 +2221,13 @@ int main(int argc, char* argv[]) {
         std::cout << "----------------------------------------" << std::endl;
         std::cout << "Execução concluída com sucesso!" << std::endl;
         
-        // Limpa sistemas de performance antes de sair
-        limpar_sistemas_performance();
-        
     } catch (const ErroRuntime& e) {
         std::cerr << "Erro [Linha " << e.linha << "]: " << e.mensagem << std::endl;
-        limpar_sistemas_performance();
         return 1;
     } catch (const std::exception& e) {
         std::cerr << "Erro: " << e.what() << std::endl;
-        limpar_sistemas_performance();
         return 1;
     }
     
-    // Limpa sistemas de performance antes de sair
-    limpar_sistemas_performance();
     return 0;
 }

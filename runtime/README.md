@@ -43,6 +43,11 @@ controle de fluxo, acesso a arquivos e rede. A Fase 1 também consolida:
 - Blocos `contexto` com protocolo opcional `entrar()` / `sair()`.
 - Execução paralela com escopos isolados e coleta dos resultados.
 
+JIT, GC, memory pool, inline cache e especialização de tipos **não são carregados
+pelo executável oficial nesta fase**: os headers e interfaces existentes ainda
+não formam um conjunto compilável e integrado. Eles permanecem fora do alvo do
+runtime até serem corrigidos e validados separadamente.
+
 ## Sem promessas de recursos incompletos
 
 O compilador BRC1, JIT, generators com suspensão/retomada real, GUI

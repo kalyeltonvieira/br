@@ -18,21 +18,14 @@ else
     LDLIBS += -pthread
 endif
 
-# sqlite_servico.cpp é incluído pelo main.cpp por compatibilidade com a
-# implementação embutida existente; não deve ser compilado como outra unidade.
+# sqlite_servico.cpp é incluído textualmente por main.cpp.
+# Os módulos JIT/GC continuam no repositório, mas não integram este build
+# até que suas interfaces e testes estejam estabilizadas.
 SOURCES := \
     src/main.cpp \
     src/servico_arquivo.cpp \
     src/servico_rede.cpp \
-    src/servico_gui.cpp \
-    src/jit_compiler.cpp \
-    src/garbage_collector.cpp \
-    src/memory_pool.cpp \
-    src/string_pool.cpp \
-    src/jit_optimizing.cpp \
-    src/inline_cache.cpp \
-    src/type_specialization.cpp \
-    src/compilation_cache.cpp
+    src/servico_gui.cpp
 
 OBJECTS := $(patsubst src/%.cpp,$(OBJ_DIR)/%.o,$(SOURCES))
 
