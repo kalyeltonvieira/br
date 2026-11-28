@@ -66,7 +66,7 @@ fim
 tente
     falhar é 1 / 0
 capture erro
-    espere erro contem "Divisão por zero"
+    espere erro.contem("Divisão por zero")
 fim
 
 execute em paralelo
