@@ -1,0 +1,7 @@
+importar "constantes" como constantes
+
+constante origem é "módulo interno"
+
+função calcular recebendo valor
+    devolva constantes.duplicar(valor) + 1
+fim
