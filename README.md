@@ -1,5 +1,5 @@
 # Linguagem BR - Programação em Português Brasileiro
-**Runtime C++ nativo — Fase 3 (BRC1 v1.1)** | **Em desenvolvimento e validação**
+**Runtime C++ nativo — Fase 4 (BRC1 v1.2)** | **Em desenvolvimento e validação**
 
 ---
 
@@ -957,5 +957,5 @@ Criado com ❤️ para a comunidade brasileira de programação.
 ---
 
 **Última atualização**: 28/11/2026  
-**Runtime**: C++17 nativo, Fases 1, 2 e 3  
-**Status**: Fase 1 validada em Linux e Windows. A Fase 2 trouxe BRC1; a Fase 3 adiciona classes, herança e coleções. A compatibilidade `.br`/`.brc` está sendo validada no CI em Linux e Windows.
+**Runtime**: C++17 nativo, Fases 1 a 4  
+**Status**: Fase 1 validada em Linux e Windows. A Fase 2 trouxe BRC1; a Fase 3 adicionou classes e coleções; a Fase 4 incorporou módulos e dependências ao BRC1 v1.2. A equivalência `.br`/`.brc` é validada no CI.
