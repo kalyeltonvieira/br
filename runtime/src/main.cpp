@@ -2281,7 +2281,7 @@ public:
             else if(n->tipo==NO_TAREFA)falha(n.get(),"tarefas assíncronas ainda não suportadas");
         }
         out=&principal;emFuncao=false;
-        for(const auto& n:ast->filhos)if(n)stmt(n.get());
+        for(const auto& n:ast->filhos)if(n&&n->tipo!=NO_FUNCAO)stmt(n.get());
         op(BC_HALT);
     }
     void salvar(const std::string& path)const{
