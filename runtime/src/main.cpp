@@ -2791,6 +2791,7 @@ void CompiladorBRC1::stmt(const NoAST*n){
             op(BC_PARALLEL);arg(static_cast<uint32_t>(nomesParalelos.size()));
             for(const auto& nome:nomesParalelos)
                 arg(static_cast<uint32_t>(texto(nome)));
+            op(BC_POP);
             return;
         }
         case NO_YIELD:
