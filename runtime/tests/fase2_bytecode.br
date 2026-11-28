@@ -14,10 +14,18 @@ senao
     mostre "resultado incorreto"
 fim
 
+x é 1
+se verdadeiro
+    x é 2
+fim
+mostre x
+
+n é 0
+repita 2 vezes
+    n é n + 1
+fim
+mostre n
+
 enquanto falso
     mostre "loop não deveria executar"
-fim
-
-repita 2 vezes
-    mostre "BR"
 fim
