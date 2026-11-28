@@ -492,8 +492,12 @@ private:
     }
     
     void ErroSintaxe(const std::string& msg) {
-        std::string erro = "Erro Sintático [Linha " + std::to_string(atual().linha) + 
-                          ", Coluna " + std::to_string(atual().coluna) + "]: " + msg;
+        std::string valorToken = atual().valor;
+        if (valorToken == "\\n") valorToken = "NOVA_LINHA";
+        std::string erro = "Erro Sintático [Linha " + std::to_string(atual().linha) +
+                          ", Coluna " + std::to_string(atual().coluna) + "]: " + msg +
+                          " (token '" + valorToken + "', tipo " +
+                          std::to_string(static_cast<int>(atual().tipo)) + ")";
         erros.push_back(erro);
         throw std::runtime_error(erro);
     }
