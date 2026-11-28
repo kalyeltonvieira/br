@@ -2096,7 +2096,8 @@ public:
 enum OpBRC : uint8_t {
     BC_LINE=1, BC_CONST, BC_LOAD, BC_STORE, BC_POP, BC_ADD, BC_SUB, BC_MUL,
     BC_DIV, BC_EQ, BC_NE, BC_GT, BC_LT, BC_GE, BC_LE, BC_NEG, BC_NOT,
-    BC_PRINT, BC_JUMP, BC_JUMP_FALSE, BC_CALL, BC_RETURN, BC_ASSERT, BC_HALT, BC_SCOPE_IN, BC_SCOPE_OUT
+    BC_PRINT, BC_JUMP, BC_JUMP_FALSE, BC_CALL, BC_RETURN, BC_ASSERT, BC_HALT, BC_SCOPE_IN, BC_SCOPE_OUT,
+    BC_LIST, BC_RECORD, BC_PROPERTY, BC_INDEX, BC_SET_PROPERTY, BC_METHOD, BC_CLASS
 };
 static void bc8(std::vector<uint8_t>& b,uint8_t v){b.push_back(v);}
 static void bc16(std::vector<uint8_t>& b,uint16_t v){b.push_back(v>>8);b.push_back(v);}
@@ -2122,9 +2123,10 @@ public:
     std::vector<uint8_t> bytes(uint32_t n){if(left()<n)throw std::runtime_error("Seção BRC1 incompleta");std::vector<uint8_t>x(b.begin()+p,b.begin()+p+n);p+=n;return x;}
 };
 struct FuncaoBC {std::string nome;std::vector<std::string> params;std::vector<uint8_t> codigo;};
+struct ClasseBC {std::string nome;std::string classeMae;std::vector<std::string> campos;std::map<std::string,std::string> metodos;};
 
 class CompiladorBRC1 {
-    std::vector<Valor> constantes;std::vector<FuncaoBC> funcoes;std::set<std::string> nomes;
+    std::vector<Valor> constantes;std::vector<FuncaoBC> funcoes;std::set<std::string> nomes;std::map<std::string,ClasseBC> classes;
     std::vector<uint8_t> principal;std::vector<uint8_t>* out=&principal;bool emFuncao=false;unsigned temp=0;
     size_t constante(const Valor& v){
         for(size_t i=0;i<constantes.size();++i){const Valor&a=constantes[i];if(a.tipo!=v.tipo)continue;
@@ -2139,13 +2141,16 @@ class CompiladorBRC1 {
     size_t salto(uint8_t x){op(x);size_t p=out->size();arg(0);return p;}
     void corrigir(size_t p){uint32_t d=static_cast<uint32_t>(out->size());(*out)[p]=d>>24;(*out)[p+1]=d>>16;(*out)[p+2]=d>>8;(*out)[p+3]=d;}
     [[noreturn]] void falha(const NoAST*n,const std::string& m)const{throw std::runtime_error("BRC1 linha "+std::to_string(n?n->linha:0)+": "+m);}
-    void expr(const NoAST*n);void stmt(const NoAST*n);void func(const NoAST*n);
+    void expr(const NoAST*n);void stmt(const NoAST*n);void func(const NoAST*n,const std::string& nomeCodigo);void classe(const NoAST*n);
 public:
     void compilar(NoAST* ast){
-        constantes.clear();funcoes.clear();nomes.clear();principal.clear();out=&principal;emFuncao=false;temp=0;
+        constantes.clear();funcoes.clear();nomes.clear();classes.clear();principal.clear();out=&principal;emFuncao=false;temp=0;
         if(!ast||ast->tipo!=NO_PROGRAMA)throw std::runtime_error("AST inválida para BRC1");
-        for(const auto& n:ast->filhos)if(n&&n->tipo==NO_FUNCAO)func(n.get());
+        for(const auto& n:ast->filhos) {
+            if(n&&n->tipo==NO_FUNCAO)func(n.get(),n->nome);
+            else if(n&&n->tipo==NO_CLASSE)classe(n.get());
             else if(n&&n->tipo==NO_TAREFA)falha(n.get(),"tarefas assíncronas ainda não suportadas");
+        }
         out=&principal;
         for(const auto& n:ast->filhos)if(n&&n->tipo!=NO_FUNCAO)stmt(n.get());
         op(BC_HALT);
@@ -2162,16 +2167,26 @@ public:
         }
         bc32(p,static_cast<uint32_t>(funcoes.size()));
         for(const auto& f:funcoes){bcstr(p,f.nome);bc32(p,static_cast<uint32_t>(f.params.size()));for(const auto& x:f.params)bcstr(p,x);bc32(p,static_cast<uint32_t>(f.codigo.size()));p.insert(p.end(),f.codigo.begin(),f.codigo.end());}
+        bc32(p,static_cast<uint32_t>(classes.size()));
+        for(const auto& item:classes) {
+            const auto& c=item.second;
+            bcstr(p,c.nome);bcstr(p,c.classeMae);
+            bc32(p,static_cast<uint32_t>(c.campos.size()));
+            for(const auto& campo:c.campos)bcstr(p,campo);
+            bc32(p,static_cast<uint32_t>(c.metodos.size()));
+            for(const auto& metodo:c.metodos){bcstr(p,metodo.first);bcstr(p,metodo.second);}
+        }
         bc32(p,static_cast<uint32_t>(principal.size()));p.insert(p.end(),principal.begin(),principal.end());
-        std::vector<uint8_t>b={'B','R','C','1'};bc16(b,1);bc16(b,0);bc32(b,static_cast<uint32_t>(p.size()));bc32(b,bcHash(p));b.insert(b.end(),p.begin(),p.end());
+        std::vector<uint8_t>b={'B','R','C','1'};bc16(b,1);bc16(b,1);bc32(b,static_cast<uint32_t>(p.size()));bc32(b,bcHash(p));b.insert(b.end(),p.begin(),p.end());
         std::ofstream f(path,std::ios::binary|std::ios::trunc);if(!f)throw std::runtime_error("Não foi possível criar "+path);
         f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));if(!f)throw std::runtime_error("Falha ao gravar "+path);
     }
-    size_t constantesCount()const{return constantes.size();}size_t funcoesCount()const{return funcoes.size();}size_t bytesCount()const{return principal.size();}
+    size_t constantesCount()const{return constantes.size();}size_t funcoesCount()const{return funcoes.size();}size_t classesCount()const{return classes.size();}size_t bytesCount()const{return principal.size();}
 };
-void CompiladorBRC1::func(const NoAST*n){
-    if(!n||n->nome.empty())falha(n,"função sem nome");if(!nomes.insert(n->nome).second)falha(n,"função duplicada "+n->nome);
-    FuncaoBC f;f.nome=n->nome;for(const auto&p:n->filhos){if(!p||p->tipo!=NO_IDENTIFICADOR)falha(n,"parâmetro inválido");f.params.push_back(p->nome);}
+void CompiladorBRC1::func(const NoAST*n,const std::string& nomeCodigo){
+    if(!n||nomeCodigo.empty())falha(n,"função sem nome");
+    if(!nomes.insert(nomeCodigo).second)falha(n,"função duplicada "+nomeCodigo);
+    FuncaoBC f;f.nome=nomeCodigo;for(const auto&p:n->filhos){if(!p||p->tipo!=NO_IDENTIFICADOR)falha(n,"parâmetro inválido");f.params.push_back(p->nome);}
     auto* antigo=out;bool antiga=emFuncao;out=&f.codigo;emFuncao=true;
     std::vector<std::pair<size_t,const NoAST*>> corpo;
     for(const auto&kv:n->propriedades)if(kv.second){try{corpo.push_back({std::stoul(kv.first),kv.second.get()});}catch(...){falha(n,"ordem inválida no corpo");}}
@@ -2179,6 +2194,22 @@ void CompiladorBRC1::func(const NoAST*n){
     for(const auto&x:corpo)stmt(x.second);
     opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));op(BC_RETURN);
     out=antigo;emFuncao=antiga;funcoes.push_back(std::move(f));
+}
+void CompiladorBRC1::classe(const NoAST*n) {
+    if(!n||n->nome.empty())falha(n,"classe sem nome");
+    if(classes.count(n->nome))falha(n,"classe duplicada "+n->nome);
+    ClasseBC c;c.nome=n->nome;c.classeMae=n->valTexto;
+    for(const auto& filho:n->filhos) {
+        if(!filho)continue;
+        if(filho->tipo==NO_IDENTIFICADOR)c.campos.push_back(filho->nome);
+        else if(filho->tipo==NO_FUNCAO) {
+            const std::string codigo="__br_metodo_"+n->nome+"_"+filho->nome;
+            if(c.metodos.count(filho->nome))falha(filho.get(),"método duplicado "+filho->nome);
+            c.metodos[filho->nome]=codigo;
+            func(filho.get(),codigo);
+        } else falha(filho.get(),"declaração de classe não suportada no BRC1 v1.1");
+    }
+    classes.emplace(c.nome,std::move(c));
 }
 void CompiladorBRC1::expr(const NoAST*n){
     if(!n)falha(n,"expressão ausente");
@@ -2194,14 +2225,45 @@ void CompiladorBRC1::expr(const NoAST*n){
             static const std::map<std::string,uint8_t> m={{"+",BC_ADD},{"-",BC_SUB},{"*",BC_MUL},{"/",BC_DIV},{"==",BC_EQ},{"!=",BC_NE},{">",BC_GT},{"<",BC_LT},{">=",BC_GE},{"<=",BC_LE}};
             auto i=m.find(n->operador);if(i==m.end())falha(n,"operador não suportado: "+n->operador);op(i->second);return;}
         case NO_OPERACAO_UNARIA:if(n->filhos.empty())falha(n,"operação unária incompleta");expr(n->filhos[0].get());if(n->operador=="-")op(BC_NEG);else if(n->operador=="nao")op(BC_NOT);else falha(n,"operador unário não suportado");return;
+        case NO_LISTA_LITERAL:
+            for(const auto& item:n->filhos)expr(item.get());
+            op(BC_LIST);arg(static_cast<uint32_t>(n->filhos.size()));return;
+        case NO_REGISTRO_LITERAL:
+            for(const auto& item:n->filhos) {
+                if(!item||item->filhos.empty())falha(n,"campo de registro inválido");
+                expr(item->filhos[0].get());
+            }
+            op(BC_RECORD);arg(static_cast<uint32_t>(n->filhos.size()));
+            for(const auto& item:n->filhos)arg(static_cast<uint32_t>(texto(item->nome)));
+            return;
+        case NO_ACESSO_PROPRIEDADE:
+            if(n->filhos.empty())falha(n,"acesso de propriedade sem receptor");
+            expr(n->filhos[0].get());op(BC_PROPERTY);arg(static_cast<uint32_t>(texto(n->valTexto)));return;
+        case NO_ACESSO_INDICE:
+            if(n->filhos.size()!=2)falha(n,"acesso por índice incompleto");
+            expr(n->filhos[0].get());expr(n->filhos[1].get());op(BC_INDEX);return;
+        case NO_CHAMADA_METODO:
+            if(n->filhos.empty())falha(n,"chamada de método sem receptor");
+            expr(n->filhos[0].get());for(size_t i=1;i<n->filhos.size();++i)expr(n->filhos[i].get());
+            op(BC_METHOD);arg(static_cast<uint32_t>(texto(n->nome)));arg(static_cast<uint32_t>(n->filhos.size()-1));return;
         case NO_CHAMADA_FUNCAO:{
             if(n->nome=="__parenteses__"){
-                if(n->filhos.empty()||n->filhos[0]->tipo!=NO_IDENTIFICADOR)falha(n,"somente chamadas diretas de função são suportadas");
-                for(size_t i=1;i<n->filhos.size();++i)expr(n->filhos[i].get());
-                op(BC_CALL);arg(static_cast<uint32_t>(texto(n->filhos[0]->nome)));arg(static_cast<uint32_t>(n->filhos.size()-1));return;
+                if(n->filhos.empty())falha(n,"chamada sem destino");
+                const NoAST* destino=n->filhos[0].get();
+                if(destino->tipo==NO_IDENTIFICADOR) {
+                    for(size_t i=1;i<n->filhos.size();++i)expr(n->filhos[i].get());
+                    op(BC_CALL);arg(static_cast<uint32_t>(texto(destino->nome)));arg(static_cast<uint32_t>(n->filhos.size()-1));return;
+                }
+                if(destino->tipo==NO_ACESSO_PROPRIEDADE&&!destino->filhos.empty()) {
+                    expr(destino->filhos[0].get());
+                    for(size_t i=1;i<n->filhos.size();++i)expr(n->filhos[i].get());
+                    op(BC_METHOD);arg(static_cast<uint32_t>(texto(destino->valTexto)));arg(static_cast<uint32_t>(n->filhos.size()-1));return;
+                }
+                falha(n,"chamada indireta não suportada pelo BRC1 v1.1");
             }
-            for(const auto&a:n->filhos)expr(a.get());op(BC_CALL);arg(static_cast<uint32_t>(texto(n->nome)));arg(static_cast<uint32_t>(n->filhos.size()));return;}
-        default:falha(n,"expressão ainda não suportada pelo BRC1 v1");
+            for(const auto&a:n->filhos)expr(a.get());
+            op(BC_CALL);arg(static_cast<uint32_t>(texto(n->nome)));arg(static_cast<uint32_t>(n->filhos.size()));return;}
+        default:falha(n,"expressão ainda não suportada pelo BRC1 v1.1");
     }
 }
 void CompiladorBRC1::stmt(const NoAST*n){
@@ -2209,11 +2271,22 @@ void CompiladorBRC1::stmt(const NoAST*n){
     switch(n->tipo){
         case NO_PROGRAMA:for(const auto&x:n->filhos)if(x)stmt(x.get());return;
         case NO_BLOCO:op(BC_SCOPE_IN);for(const auto&x:n->filhos)if(x)stmt(x.get());op(BC_SCOPE_OUT);return;
-        case NO_DECLARACAO:case NO_CONSTANTE:case NO_ATRIBUICAO:
-            if(n->nome=="__propriedade__"||n->filhos.empty())falha(n,"atribuição não suportada");expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(n->nome)));return;
+        case NO_DECLARACAO:case NO_CONSTANTE:
+            if(n->filhos.empty())falha(n,"declaração sem valor");
+            expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(n->nome)));return;
+        case NO_ATRIBUICAO:
+            if(n->nome=="__propriedade__") {
+                if(n->filhos.size()!=2||!n->filhos[0]||n->filhos[0]->tipo!=NO_ACESSO_PROPRIEDADE||n->filhos[0]->filhos.empty())
+                    falha(n,"atribuição de propriedade inválida");
+                expr(n->filhos[0]->filhos[0].get());expr(n->filhos[1].get());
+                op(BC_SET_PROPERTY);arg(static_cast<uint32_t>(texto(n->filhos[0]->valTexto)));return;
+            }
+            if(n->filhos.empty())falha(n,"atribuição sem valor");
+            expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(n->nome)));return;
         case NO_MOSTRE:if(n->filhos.empty())falha(n,"mostre sem expressão");expr(n->filhos[0].get());op(BC_PRINT);return;
         case NO_EXPRESSAO_STMT:if(!n->filhos.empty()){expr(n->filhos[0].get());op(BC_POP);}return;
         case NO_DEVOLVA:if(!emFuncao)falha(n,"devolva fora de função");if(n->filhos.empty())opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));else expr(n->filhos[0].get());op(BC_RETURN);return;
+        case NO_CLASSE:opArg(BC_CLASS,static_cast<uint32_t>(texto(n->nome)));return;
         case NO_YIELD:falha(n,"yield ainda não suportado");
         case NO_SE:{
             if(n->filhos.size()<2)falha(n,"se incompleto");expr(n->filhos[0].get());size_t noSenao=salto(BC_JUMP_FALSE);stmt(n->filhos[1].get());
@@ -2239,24 +2312,66 @@ class VMBRC1 {
         while(ip<c.size()){limites.insert(ip);uint8_t o=c[ip++];auto a=[&](){return read32(c,ip);};
             switch(o){
                 case BC_LINE:(void)a();break;
-                case BC_CONST:case BC_LOAD:case BC_STORE:{if(a()>=nc)throw std::runtime_error("BRC1: constante referenciada não existe");break;}
-                case BC_CALL:{uint32_t i=a();(void)a();if(i>=nc)throw std::runtime_error("BRC1: nome de função inválido");break;}
+                case BC_CONST:case BC_LOAD:case BC_STORE:case BC_PROPERTY:case BC_SET_PROPERTY:case BC_CLASS:{if(a()>=nc)throw std::runtime_error("BRC1: constante referenciada não existe");break;}
+                case BC_CALL:case BC_METHOD:{uint32_t i=a();(void)a();if(i>=nc)throw std::runtime_error("BRC1: nome de função/método inválido");break;}
                 case BC_JUMP:case BC_JUMP_FALSE:saltos.push_back(a());break;
-                case BC_POP:case BC_ADD:case BC_SUB:case BC_MUL:case BC_DIV:case BC_EQ:case BC_NE:case BC_GT:case BC_LT:case BC_GE:case BC_LE:case BC_NEG:case BC_NOT:case BC_PRINT:case BC_RETURN:case BC_ASSERT:case BC_HALT:case BC_SCOPE_IN:case BC_SCOPE_OUT:break;
+                case BC_LIST:case BC_RECORD:{uint32_t total=a();if(total>100000)throw std::runtime_error("BRC1: coleção grande demais");if(o==BC_RECORD)for(uint32_t i=0;i<total;++i)if(a()>=nc)throw std::runtime_error("BRC1: chave de registro inválida");break;}
+                case BC_INDEX:case BC_POP:case BC_ADD:case BC_SUB:case BC_MUL:case BC_DIV:case BC_EQ:case BC_NE:case BC_GT:case BC_LT:case BC_GE:case BC_LE:case BC_NEG:case BC_NOT:case BC_PRINT:case BC_RETURN:case BC_ASSERT:case BC_HALT:case BC_SCOPE_IN:case BC_SCOPE_OUT:break;
                 default:throw std::runtime_error("BRC1: opcode inválido "+std::to_string(o));
             }}
         limites.insert(c.size());for(uint32_t d:saltos)if(d>c.size()||!limites.count(d))throw std::runtime_error("BRC1: destino de salto inválido");
     }
+    Valor executar(const std::vector<uint8_t>&code,std::map<std::string,Valor>&globals,std::map<std::string,Valor>*locals,bool inFunction);
+    Valor chamarMetodo(Valor&obj,const std::string&nome,const std::vector<Valor>&args,std::map<std::string,Valor>&globals) {
+        if(obj.tipo==VAL_INSTANCIA&&obj.classe) {
+            auto m=obj.classe->metodos.find(nome);
+            if(m==obj.classe->metodos.end()||!m->second)throw ErroRuntime("Método '"+nome+"' não encontrado");
+            auto f=funcoes.find(m->second->nome);if(f==funcoes.end())throw ErroRuntime("Código do método ausente no BRC1");
+            if(args.size()!=f->second.params.size())throw ErroRuntime("Quantidade incorreta de argumentos para "+nome);
+            std::map<std::string,Valor> local;local["isto"]=obj;
+            for(size_t i=0;i<args.size();++i)local[f->second.params[i]]=args[i];
+            return executar(f->second.codigo,globals,&local,true);
+        }
+        if(obj.tipo==VAL_LISTA) {
+            if((nome=="tamanho"||nome=="comprimento")&&args.empty())return Valor::criarInteiro(static_cast<int64_t>(obj.lista.size()));
+            if(nome=="obter"&&args.size()==1){int i=static_cast<int>(args[0].paraNumero());if(i<0||i>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista");return obj.lista[static_cast<size_t>(i)];}
+            if(nome=="primeiro"&&args.empty())return obj.lista.empty()?Valor::criarNulo():obj.lista.front();
+            if(nome=="ultimo"&&args.empty())return obj.lista.empty()?Valor::criarNulo():obj.lista.back();
+        }
+        if(obj.tipo==VAL_REGISTRO) {
+            if((nome=="tamanho"||nome=="comprimento")&&args.empty())return Valor::criarInteiro(static_cast<int64_t>(obj.registro.size()));
+            if(nome=="obter"&&args.size()==1){auto i=obj.registro.find(args[0].paraTexto());return i==obj.registro.end()?Valor::criarNulo():i->second;}
+        }
+        if(obj.tipo==VAL_TEXTO) {
+            if((nome=="tamanho"||nome=="comprimento")&&args.empty())return Valor::criarInteiro(static_cast<int64_t>(obj.texto.size()));
+            if(nome=="contem"&&args.size()==1)return Valor::criarBooleano(obj.texto.find(args[0].paraTexto())!=std::string::npos);
+        }
+        throw ErroRuntime("Método '"+nome+"' não disponível para esse objeto");
+    }
+    Valor instanciar(const std::shared_ptr<ClasseBR>&cls,const std::vector<Valor>&args,std::map<std::string,Valor>&globals) {
+        if(!cls)throw ErroRuntime("Classe BRC1 inválida");
+        Valor obj=Valor::criarInstancia(cls);std::string ctor;
+        if(cls->metodos.count("construtor"))ctor="construtor";
+        else if(cls->metodos.count("inicializar"))ctor="inicializar";
+        else if(cls->metodos.count("__init__"))ctor="__init__";
+        if(!ctor.empty())chamarMetodo(obj,ctor,args,globals);
+        else if(!args.empty())throw ErroRuntime("Classe '"+cls->nome+"' não possui construtor");
+        return obj;
+    }
     Valor chamar(const std::string&name,const std::vector<Valor>&args,std::map<std::string,Valor>&globals){
-        auto f=funcoes.find(name);if(f!=funcoes.end()){
+        auto f=funcoes.find(name);
+        if(f!=funcoes.end()){
             if(args.size()!=f->second.params.size())throw ErroRuntime("Quantidade incorreta de argumentos para "+name);
             if(++depth>MAX_CALL_DEPTH){--depth;throw ErroRuntime("Limite de recursão excedido");}
             struct G{int&x;~G(){--x;}}g{depth};std::map<std::string,Valor>local;
-            for(size_t i=0;i<args.size();++i)local[f->second.params[i]]=args[i];return executar(f->second.codigo,globals,&local,true);
+            for(size_t i=0;i<args.size();++i)local[f->second.params[i]]=args[i];
+            return executar(f->second.codigo,globals,&local,true);
         }
+        auto x=globals.find(name);
+        if(x!=globals.end()&&x->second.tipo==VAL_CLASSE&&x->second.classe)return instanciar(x->second.classe,args,globals);
         if(name=="para_inteiro"&&args.size()==1)return Valor::criarInteiro(static_cast<int64_t>(args[0].paraNumero()));
         if(name=="para_decimal"&&args.size()==1)return Valor::criarDecimal(args[0].paraNumero());
-        if(name=="tipo_de"&&args.size()==1){static const std::map<TipoValor,std::string>m={{VAL_INTEIRO,"inteiro"},{VAL_DECIMAL,"decimal"},{VAL_TEXTO,"texto"},{VAL_BOOLEANO,"booleano"},{VAL_NULO,"nulo"}};auto i=m.find(args[0].tipo);return Valor::criarTexto(i==m.end()?"desconhecido":i->second);}
+        if(name=="tipo_de"&&args.size()==1){static const std::map<TipoValor,std::string>m={{VAL_INTEIRO,"inteiro"},{VAL_DECIMAL,"decimal"},{VAL_TEXTO,"texto"},{VAL_BOOLEANO,"booleano"},{VAL_NULO,"nulo"},{VAL_LISTA,"lista"},{VAL_REGISTRO,"registro"},{VAL_INSTANCIA,"instancia"}};auto i=m.find(args[0].tipo);return Valor::criarTexto(i==m.end()?"desconhecido":i->second);}
         throw ErroRuntime("Função '"+name+"' não encontrada no BRC1");
     }
     Valor executar(const std::vector<uint8_t>&code,std::map<std::string,Valor>&globals,std::map<std::string,Valor>*locals,bool inFunction){
@@ -2289,6 +2404,59 @@ class VMBRC1 {
             case BC_CALL:{const Valor&n=cst(read32(code,ip));uint32_t count=read32(code,ip);if(n.tipo!=VAL_TEXTO||count>s.size())throw ErroRuntime("Chamada inválida no BRC1",line);std::vector<Valor>a(count);for(size_t i=count;i>0;--i)a[i-1]=pop(s);push(chamar(n.texto,a,globals));break;}
             case BC_RETURN:if(!inFunction)throw ErroRuntime("'devolva' fora de função no BRC1",line);return s.empty()?Valor::criarNulo():pop(s);
             case BC_ASSERT:if(!pop(s).paraBooleano())throw ErroRuntime("A condição de 'espere' falhou",line);break;
+            case BC_LIST: {
+                uint32_t n=read32(code,ip);if(n>s.size())throw ErroRuntime("Lista inválida no bytecode",line);
+                Valor v=Valor::criarLista();v.lista.resize(n);for(size_t i=n;i>0;--i)v.lista[i-1]=pop(s);push(v);break;
+            }
+            case BC_RECORD: {
+                uint32_t n=read32(code,ip);if(n>s.size()||n>100000)throw ErroRuntime("Registro inválido no bytecode",line);
+                std::vector<std::string> keys(n);
+                for(uint32_t i=0;i<n;++i){const Valor&k=cst(read32(code,ip));if(k.tipo!=VAL_TEXTO)throw ErroRuntime("Chave de registro inválida",line);keys[i]=k.texto;}
+                Valor v=Valor::criarRegistro();for(size_t i=n;i>0;--i)v.registro[keys[i-1]]=pop(s);push(v);break;
+            }
+            case BC_PROPERTY: {
+                const Valor&name=cst(read32(code,ip));Valor obj=pop(s);if(name.tipo!=VAL_TEXTO)throw ErroRuntime("Propriedade inválida",line);
+                if(obj.tipo==VAL_REGISTRO){auto i=obj.registro.find(name.texto);push(i==obj.registro.end()?Valor::criarNulo():i->second);}
+                else if(obj.tipo==VAL_INSTANCIA&&obj.camposInstancia){auto i=obj.camposInstancia->find(name.texto);push(i==obj.camposInstancia->end()?Valor::criarNulo():i->second);}
+                else if(obj.tipo==VAL_LISTA&&(name.texto=="tamanho"||name.texto=="comprimento"))push(Valor::criarInteiro(static_cast<int64_t>(obj.lista.size())));
+                else if(obj.tipo==VAL_TEXTO&&(name.texto=="tamanho"||name.texto=="comprimento"))push(Valor::criarInteiro(static_cast<int64_t>(obj.texto.size())));
+                else throw ErroRuntime("Propriedade '"+name.texto+"' não encontrada",line);break;
+            }
+            case BC_SET_PROPERTY: {
+                const Valor&name=cst(read32(code,ip));Valor value=pop(s),obj=pop(s);
+                if(name.tipo!=VAL_TEXTO)throw ErroRuntime("Propriedade inválida",line);
+                if(obj.tipo==VAL_INSTANCIA&&obj.camposInstancia)(*obj.camposInstancia)[name.texto]=value;
+                else throw ErroRuntime("Atribuição de propriedade requer uma instância",line);break;
+            }
+            case BC_INDEX: {
+                Valor index=pop(s),obj=pop(s);int i=static_cast<int>(index.paraNumero());
+                if(obj.tipo==VAL_LISTA){if(i<0||i>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista",line);push(obj.lista[static_cast<size_t>(i)]);}
+                else if(obj.tipo==VAL_TEXTO){if(i<0||i>=static_cast<int>(obj.texto.size()))throw ErroRuntime("Índice fora do texto",line);push(Valor::criarTexto(std::string(1,obj.texto[static_cast<size_t>(i)])));}
+                else throw ErroRuntime("Valor não indexável",line);break;
+            }
+            case BC_METHOD: {
+                const Valor&name=cst(read32(code,ip));uint32_t n=read32(code,ip);
+                if(name.tipo!=VAL_TEXTO||n+1>s.size())throw ErroRuntime("Chamada de método inválida",line);
+                std::vector<Valor>args(n);for(size_t i=n;i>0;--i)args[i-1]=pop(s);Valor obj=pop(s);
+                push(chamarMetodo(obj,name.texto,args,globals));break;
+            }
+            case BC_CLASS: {
+                const Valor&name=cst(read32(code,ip));if(name.tipo!=VAL_TEXTO)throw ErroRuntime("Nome de classe inválido",line);
+                auto meta=classes.find(name.texto);if(meta==classes.end())throw ErroRuntime("Metadados da classe ausentes",line);
+                auto cls=std::make_shared<ClasseBR>(meta->second.nome);
+                if(!meta->second.classeMae.empty()){
+                    auto pai=globals.find(meta->second.classeMae);
+                    if(pai==globals.end()||pai->second.tipo!=VAL_CLASSE||!pai->second.classe)throw ErroRuntime("Classe base '"+meta->second.classeMae+"' deve vir antes da derivada",line);
+                    cls->campos=pai->second.classe->campos;cls->metodos=pai->second.classe->metodos;
+                }
+                for(const auto&campo:meta->second.campos)if(std::find(cls->campos.begin(),cls->campos.end(),campo)==cls->campos.end())cls->campos.push_back(campo);
+                for(const auto&m:meta->second.metodos){
+                    auto f=funcoes.find(m.second);if(f==funcoes.end())throw ErroRuntime("Código de método ausente",line);
+                    auto fn=std::make_shared<FuncaoBR>(m.second);for(const auto&p:f->second.params)fn->parametros.push_back(p);
+                    cls->metodos[m.first]=fn;
+                }
+                globals[meta->second.nome]=Valor::criarClasse(cls);break;
+            }
             case BC_SCOPE_IN:scopes.emplace_back();break;
             case BC_SCOPE_OUT:if(scopes.empty())throw ErroRuntime("Escopo BRC1 inválido",line);scopes.pop_back();break;
             case BC_HALT:return s.empty()?Valor::criarNulo():s.back();
@@ -2301,7 +2469,7 @@ public:
         std::vector<uint8_t>b((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>());
         if(b.size()<16||b.size()>64u*1024u*1024u)throw std::runtime_error("BRC1: tamanho de arquivo inválido");
         if(b[0]!='B'||b[1]!='R'||b[2]!='C'||b[3]!='1')throw std::runtime_error("Assinatura BRC1 ausente");
-        std::vector<uint8_t>hb(b.begin()+4,b.begin()+16);BCReader h(hb);if(h.u16()!=1||h.u16()!=0)throw std::runtime_error("Versão BRC1 não suportada");
+        std::vector<uint8_t>hb(b.begin()+4,b.begin()+16);BCReader h(hb);uint16_t major=h.u16(),minor=h.u16();if(major!=1||minor>1)throw std::runtime_error("Versão BRC1 não suportada");
         uint32_t size=h.u32(),hash=h.u32();if(size!=b.size()-16)throw std::runtime_error("Tamanho BRC1 inconsistente");
         std::vector<uint8_t>p(b.begin()+16,b.end());if(bcHash(p)!=hash)throw std::runtime_error("Checksum BRC1 inválido");
         BCReader r(p);uint32_t nc=r.u32();if(nc>1000000)throw std::runtime_error("Tabela de constantes BRC1 muito grande");
@@ -2312,6 +2480,18 @@ public:
             else if(t==4)v=Valor::criarNulo();else throw std::runtime_error("Tipo de constante BRC1 desconhecido");constantes.push_back(v);}
         uint32_t nf=r.u32();if(nf>100000)throw std::runtime_error("Muitas funções BRC1");funcoes.clear();
         for(uint32_t i=0;i<nf;++i){FuncaoBC x;x.nome=r.str();uint32_t np=r.u32();if(np>10000)throw std::runtime_error("Muitos parâmetros BRC1");for(uint32_t j=0;j<np;++j)x.params.push_back(r.str());uint32_t n=r.u32();if(n>16u*1024u*1024u)throw std::runtime_error("Função BRC1 grande demais");x.codigo=r.bytes(n);validar(x.codigo,constantes.size());if(funcoes.count(x.nome))throw std::runtime_error("Função duplicada no BRC1");funcoes.emplace(x.nome,std::move(x));}
+        if(minor>=1) {
+            uint32_t nc=r.u32();if(nc>100000)throw std::runtime_error("Muitas classes BRC1");classes.clear();
+            for(uint32_t i=0;i<nc;++i) {
+                ClasseBC c;c.nome=r.str();c.classeMae=r.str();
+                uint32_t nf=r.u32();if(nf>100000)throw std::runtime_error("Campos demais em classe BRC1");
+                for(uint32_t j=0;j<nf;++j)c.campos.push_back(r.str());
+                uint32_t nm=r.u32();if(nm>100000)throw std::runtime_error("Métodos demais em classe BRC1");
+                for(uint32_t j=0;j<nm;++j){std::string mn=r.str(),code=r.str();if(!c.metodos.emplace(mn,code).second)throw std::runtime_error("Método duplicado em classe BRC1");}
+                if(!classes.emplace(c.nome,std::move(c)).second)throw std::runtime_error("Classe duplicada em BRC1");
+            }
+            for(const auto& c:classes)for(const auto&m:c.second.metodos)if(!funcoes.count(m.second))throw std::runtime_error("Bytecode do método "+m.first+" não encontrado");
+        } else classes.clear();
         uint32_t n=r.u32();if(n>16u*1024u*1024u)throw std::runtime_error("Código principal BRC1 grande demais");principal=r.bytes(n);if(r.left()!=0)throw std::runtime_error("Bytes excedentes no BRC1");validar(principal,constantes.size());
     }
     void executar(){std::map<std::string,Valor>g;executar(principal,g,nullptr,false);}
@@ -2517,7 +2697,7 @@ int main(int argc, char* argv[]) {
             LexerBR lexer(fonte);auto tokens=lexer.tokenizar();ParserBR parser(tokens);auto ast=parser.parse();
             if(parser.temErros()){for(const auto&e:parser.getErros())std::cerr<<e<<std::endl;return 1;}
             CompiladorBRC1 c;c.compilar(ast.get());c.salvar(destino);
-            std::cout<<"BRC1 criado: "<<destino<<" | constantes "<<c.constantesCount()<<" | funções "<<c.funcoesCount()<<" | código "<<c.bytesCount()<<" bytes"<<std::endl;return 0;
+            std::cout<<"BRC1 criado: "<<destino<<" | constantes "<<c.constantesCount()<<" | funções "<<c.funcoesCount()<<" | classes "<<c.classesCount()<<" | código "<<c.bytesCount()<<" bytes"<<std::endl;return 0;
         }
         if(comando=="--quiet"&&argc<3){std::cerr<<"Uso: br --quiet <arquivo.br|arquivo.brc>"<<std::endl;return 2;}
         if (comando == "-i") { executarREPL(); return 0; }
