@@ -1992,6 +1992,15 @@ private:
         mod->carregando = true;
         modulos[nomeReal] = mod;
 
+        struct GuardaDiretorioModuloBR {
+            std::string& destino;
+            std::string anterior;
+            ~GuardaDiretorioModuloBR() { destino = anterior; }
+        } guardaDiretorio{diretorioBase, diretorioBase};
+        const size_t separadorModulo = caminhoEncontrado.find_last_of("/\\");
+        if (separadorModulo != std::string::npos)
+            diretorioBase = caminhoEncontrado.substr(0, separadorModulo);
+
         try {
             {
                 GuardaPilhaEscoposBR guarda(escopos);
