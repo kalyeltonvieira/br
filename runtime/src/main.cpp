@@ -2297,7 +2297,11 @@ void CompiladorBRC1::stmt(const NoAST*n){
             if(n->filhos.size()<2)falha(n,"repita incompleto");op(BC_SCOPE_IN);std::string v="$br_repeat_"+std::to_string(temp++);expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(v)));
             size_t inicio=out->size();opArg(BC_LOAD,static_cast<uint32_t>(texto(v)));opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(0))));op(BC_GT);size_t fim=salto(BC_JUMP_FALSE);
             stmt(n->filhos[1].get());opArg(BC_LOAD,static_cast<uint32_t>(texto(v)));opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(1))));op(BC_SUB);opArg(BC_STORE,static_cast<uint32_t>(texto(v)));op(BC_JUMP);arg(static_cast<uint32_t>(inicio));corrigir(fim);op(BC_SCOPE_OUT);return;}
-        case NO_ESPERE:if(n->filhos.empty())falha(n,"espere sem condição");expr(n->filhos[0].get());op(BC_ASSERT);return;
+        case NO_ESPERE:
+            if(n->filhos.empty())falha(n,"espere sem condição");
+            expr(n->filhos[0].get());
+            if(n->filhos.size()>1){expr(n->filhos[1].get());op(BC_EQ);}
+            op(BC_ASSERT);return;
         default:falha(n,"instrução ainda não suportada pelo BRC1 v1");
     }
 }
