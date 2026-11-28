@@ -5,7 +5,7 @@ importar "modulos/matematica" como matematica
 
 se verdadeiro entao
     importar "modulos/constantes" como constanteLocal
-fim
+    fim
 
 função usarModuloLocal recebendo numero
     importar "modulos/constantes" como constanteDaFuncao
