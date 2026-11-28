@@ -2219,7 +2219,7 @@ void CompiladorBRC1::expr(const NoAST*n){
         case NO_TEXTO_LITERAL:opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarTexto(n->valTexto))));return;
         case NO_BOOLEANO:opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarBooleano(n->valBooleano))));return;
         case NO_NULO:opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));return;
-        case NO_IDENTIFICADOR:if(n->nome=="isto")falha(n,"classes não fazem parte do BRC1 v1");opArg(BC_LOAD,static_cast<uint32_t>(texto(n->nome)));return;
+        case NO_IDENTIFICADOR:opArg(BC_LOAD,static_cast<uint32_t>(texto(n->nome)));return;
         case NO_OPERACAO_BINARIA:{
             if(n->filhos.size()!=2)falha(n,"operação binária incompleta");expr(n->filhos[0].get());expr(n->filhos[1].get());
             static const std::map<std::string,uint8_t> m={{"+",BC_ADD},{"-",BC_SUB},{"*",BC_MUL},{"/",BC_DIV},{"==",BC_EQ},{"!=",BC_NE},{">",BC_GT},{"<",BC_LT},{">=",BC_GE},{"<=",BC_LE}};
@@ -2321,7 +2321,6 @@ class VMBRC1 {
             }}
         limites.insert(c.size());for(uint32_t d:saltos)if(d>c.size()||!limites.count(d))throw std::runtime_error("BRC1: destino de salto inválido");
     }
-    Valor executar(const std::vector<uint8_t>&code,std::map<std::string,Valor>&globals,std::map<std::string,Valor>*locals,bool inFunction);
     Valor chamarMetodo(Valor&obj,const std::string&nome,const std::vector<Valor>&args,std::map<std::string,Valor>&globals) {
         if(obj.tipo==VAL_INSTANCIA&&obj.classe) {
             auto m=obj.classe->metodos.find(nome);
