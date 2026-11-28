@@ -958,4 +958,4 @@ Criado com ❤️ para a comunidade brasileira de programação.
 
 **Última atualização**: 28/11/2026  
 **Runtime**: C++17 nativo, Fase 1  
-**Status**: Em desenvolvimento; execução e suíte nativas validadas no Linux. Windows em validação pelo CI.
+**Status**: Fase 1 do runtime C++ validada pelo CI: build e suíte nativa aprovados em Linux e Windows. Recursos avançados continuam em desenvolvimento.
