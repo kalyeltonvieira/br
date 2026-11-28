@@ -1,5 +1,5 @@
 # Linguagem BR - Programação em Português Brasileiro
-**Runtime C++ nativo — Fase 1** | **Em desenvolvimento e validação**
+**Runtime C++ nativo — Fase 2 (BRC1)** | **Em desenvolvimento e validação**
 
 ---
 
@@ -905,8 +905,8 @@ Sem chaves `{}` ou ponto e vírgula `;`. A indentação define o escopo.
 - [x] 10 exemplos executáveis
 - [x] **SQLite nativo no runtime C++** (`runtime/src/sqlite_servico.cpp`)
 - [x] **GUI nativa (Qt)** (`runtime/include/servico_gui_qt.h/cpp`)
-- [x] **Bytecode real (.brc)** (`runtime/include/compilador_bytecode.h/cpp`)
-- [x] **Compilador nativo CLI** (`runtime/src/compilador_br.cpp`)
+- [ ] **Bytecode BRC1 v1 no runtime oficial** (`CompiladorBRC1`/`VMBRC1` em `runtime/src/main.cpp`): subconjunto AST validado; classes, módulos e async ainda fora do alvo.
+- [ ] **Compilador BRC1 CLI** (`br compilar arquivo.br -o arquivo.brc`): integrado ao parser C++ oficial, com suporte parcial documentado em `runtime/README.md`.
 - [x] **IA de execução nativa** (`runtime/include/servico_ia.h/cpp`)
 - [x] **Agentes autônomos persistentes** (integrado no serviço IA)
 - [x] **Geração de código por IA** (funções no serviço IA)
@@ -957,5 +957,5 @@ Criado com ❤️ para a comunidade brasileira de programação.
 ---
 
 **Última atualização**: 28/11/2026  
-**Runtime**: C++17 nativo, Fase 1  
-**Status**: Fase 1 do runtime C++ validada pelo CI: build e suíte nativa aprovados em Linux e Windows. Recursos avançados continuam em desenvolvimento.
+**Runtime**: C++17 nativo, Fases 1 e 2  
+**Status**: Fase 1 validada em Linux e Windows. A Fase 2 integra o compilador/VM BRC1 v1; a equivalência de execução será confirmada pela suíte CI.
