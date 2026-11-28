@@ -79,6 +79,12 @@ capture mensagem
     espere mensagem.contem("Divisão por zero")
 fim
 
+tente
+    lance "falha personalizada"
+capture erroLancado
+    espere erroLancado.contem("falha personalizada")
+fim
+
 classe RecursoTeste
     função construtor
         isto.estado é "criado"
