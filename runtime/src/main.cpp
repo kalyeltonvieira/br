@@ -1409,8 +1409,9 @@ private:
                 return Valor::criarNulo();
             }
             case NO_DEVOLVA: {
-                if (callDepth <= 0)
-                    throw ErroRuntime("'devolva' só pode ser usado dentro de uma função ou tarefa", no->linha, no->coluna);
+                // O sinal de retorno sobe até executarCorpoFuncao. Se não houver
+                // função/tarefa para consumi-lo, VMBR::executar rejeita o retorno
+                // no limite do programa. Não dependa do contador para esta regra.
                 Valor valor = no->filhos.empty() ? Valor::criarNulo() : executarNo(no->filhos[0].get());
                 throw RetornoBR(valor);
             }
