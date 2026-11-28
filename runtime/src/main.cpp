@@ -253,7 +253,7 @@ enum TipoNo {
     NO_MOSTRE, NO_DEVOLVA, NO_SALVE, NO_REMOVA,
     NO_SE, NO_ENQUANTO, NO_REPITA, NO_CONTE,
     NO_PARA_CADA, NO_ESCOLHA_CASO,
-    NO_TENTE_CAPTURE, NO_ESPERE,
+    NO_TENTE_CAPTURE, NO_LANCE, NO_ESPERE,
     NO_FUNCAO, NO_TAREFA, NO_EXECUTE_PARALELO,
     NO_CLASSE, NO_IMPORTAR,
     NO_IA_PERGUNTE, NO_IA_AGENTE,
@@ -306,7 +306,7 @@ private:
         {"como", "como"}, {"maior", "maior"}, {"menor", "menor"}, {"que", "que"},
         {"escolha", "escolha"}, {"caso", "caso"},
         {"padrao", "padrao"}, {"padrão", "padrao"},
-        {"tente", "tente"}, {"capture", "capture"},
+        {"tente", "tente"}, {"capture", "capture"}, {"lance", "lance"},
         {"execute", "execute"}, {"paralelo", "paralelo"},
         {"tarefa", "tarefa"}, {"aguarde", "aguarde"},
         {"objetivo", "objetivo"}, {"ia", "ia"}, {"agente", "agente"},
@@ -563,6 +563,7 @@ private:
     std::unique_ptr<NoAST> parseRepita();
     std::unique_ptr<NoAST> parseConte();
     std::unique_ptr<NoAST> parseTenteCapture();
+    std::unique_ptr<NoAST> parseLance();
     std::unique_ptr<NoAST> parseEscolha();
     std::unique_ptr<NoAST> parseExecuteParalelo();
     std::unique_ptr<NoAST> parseTarefa();
@@ -983,6 +984,7 @@ std::unique_ptr<NoAST> ParserBR::declaracao() {
     if (verificarPalavra("conte")) return parseConte();
     if (verificarPalavra("contexto")) return parseContextManager();
     if (verificarPalavra("tente")) return parseTenteCapture();
+    if (verificarPalavra("lance")) return parseLance();
     if (verificarPalavra("escolha")) return parseEscolha();
     if (verificarPalavra("execute")) return parseExecuteParalelo();
     if (verificarPalavra("tarefa")) return parseTarefa();
@@ -1149,6 +1151,14 @@ std::unique_ptr<NoAST> ParserBR::parseTenteCapture() {
         no->nome = verificar(IDENTIFICADOR) ? avancarToken().valor : "erro";
         no->filhos.push_back(parseBloco());
     }
+    return no;
+}
+
+std::unique_ptr<NoAST> ParserBR::parseLance() {
+    avancarToken();
+    auto no=criarNo(NO_LANCE);
+    if(fimInstrucao())no->filhos.push_back(std::make_unique<NoAST>(NO_TEXTO_LITERAL,no->linha,no->coluna));
+    else no->filhos.push_back(expressao());
     return no;
 }
 
@@ -1518,6 +1528,10 @@ private:
                 if(no->filhos[0]->tipo==NO_IDENTIFICADOR&&obj.tipo==VAL_LISTA)
                     atribuirVariavel(no->filhos[0]->nome,obj);
                 return resultado;
+            }
+            case NO_LANCE: {
+                std::string mensagem=no->filhos.empty()?"Erro lançado":executarNo(no->filhos[0].get()).paraTexto();
+                throw ErroRuntime(mensagem,no->linha,no->coluna);
             }
             case NO_MOSTRE: {
                 auto val = executarNo(no->filhos[0].get());
@@ -2283,7 +2297,7 @@ enum OpBRC : uint8_t {
     BC_LIST, BC_RECORD, BC_PROPERTY, BC_INDEX, BC_SET_PROPERTY, BC_METHOD, BC_CLASS, BC_IMPORT,
     BC_LIST_NEW, BC_LIST_APPEND, BC_SET_PROPERTY_ROOT, BC_AWAIT, BC_YIELD,
     BC_TRY_BEGIN, BC_TRY_END, BC_RETHROW, BC_CONTEXT_ENTER, BC_CONTEXT_EXIT, BC_DEFINE,
-    BC_SET_INDEX_ROOT, BC_METHOD_ROOT
+    BC_SET_INDEX_ROOT, BC_METHOD_ROOT, BC_THROW
 };
 static void bc8(std::vector<uint8_t>& b,uint8_t v){b.push_back(v);}
 static void bc16(std::vector<uint8_t>& b,uint16_t v){b.push_back(v>>8);b.push_back(v);}
@@ -2533,7 +2547,7 @@ public:
             for(const auto& nome:m.globais){bcstr(p,nome);bcstr(p,m.prefixo+nome);}
         }
         bc32(p,static_cast<uint32_t>(principal.size()));p.insert(p.end(),principal.begin(),principal.end());
-        std::vector<uint8_t>b={'B','R','C','1'};bc16(b,1);bc16(b,4);bc32(b,static_cast<uint32_t>(p.size()));bc32(b,bcHash(p));b.insert(b.end(),p.begin(),p.end());
+        std::vector<uint8_t>b={'B','R','C','1'};bc16(b,1);bc16(b,5);bc32(b,static_cast<uint32_t>(p.size()));bc32(b,bcHash(p));b.insert(b.end(),p.begin(),p.end());
         std::ofstream f(path,std::ios::binary|std::ios::trunc);if(!f)throw std::runtime_error("Não foi possível criar "+path);
         f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));if(!f)throw std::runtime_error("Falha ao gravar "+path);
     }
@@ -2738,6 +2752,10 @@ void CompiladorBRC1::stmt(const NoAST*n){
             }
             if(n->filhos.empty())falha(n,"atribuição sem valor");
             expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(nomeGlobal(n->nome))));return;
+        case NO_LANCE:
+            if(n->filhos.empty())opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarTexto("Erro lançado"))));
+            else expr(n->filhos[0].get());
+            op(BC_THROW);return;
         case NO_MOSTRE:if(n->filhos.empty())falha(n,"mostre sem expressão");expr(n->filhos[0].get());op(BC_PRINT);return;
         case NO_EXPRESSAO_STMT:if(!n->filhos.empty()){expr(n->filhos[0].get());op(BC_POP);}return;
         case NO_DEVOLVA:if(!emFuncao)falha(n,"devolva fora de função");if(n->filhos.empty())opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));else expr(n->filhos[0].get());op(BC_RETURN);return;
@@ -2871,7 +2889,7 @@ class VMBRC1 {
                 case BC_IMPORT:{uint32_t id=a();if(nmods!=static_cast<size_t>(-1)&&id>=nmods)throw std::runtime_error("BRC1: índice de módulo inválido");break;}
                 case BC_LIST:case BC_RECORD:{uint32_t total=a();if(total>100000)throw std::runtime_error("BRC1: coleção grande demais");if(o==BC_RECORD)for(uint32_t i=0;i<total;++i)if(a()>=nc)throw std::runtime_error("BRC1: chave de registro inválida");break;}
                 case BC_INDEX:case BC_POP:case BC_ADD:case BC_SUB:case BC_MUL:case BC_DIV:case BC_EQ:case BC_NE:case BC_GT:case BC_LT:case BC_GE:case BC_LE:case BC_NEG:case BC_NOT:case BC_PRINT:case BC_RETURN:case BC_ASSERT:case BC_HALT:case BC_SCOPE_IN:case BC_SCOPE_OUT:
-                case BC_LIST_NEW:case BC_LIST_APPEND:case BC_AWAIT:case BC_YIELD:case BC_TRY_END:case BC_RETHROW:break;
+                case BC_LIST_NEW:case BC_LIST_APPEND:case BC_AWAIT:case BC_YIELD:case BC_TRY_END:case BC_RETHROW:case BC_THROW:break;
                 default:throw std::runtime_error("BRC1: opcode inválido "+std::to_string(o));
             }}
         limites.insert(c.size());for(uint32_t d:saltos)if(d>c.size()||!limites.count(d))throw std::runtime_error("BRC1: destino de salto inválido");
@@ -3030,6 +3048,8 @@ class VMBRC1 {
             case BC_JUMP:ip=read32(code,ip);break;
             case BC_JUMP_FALSE:{uint32_t d=read32(code,ip);if(!pop(s).paraBooleano())ip=d;break;}
             case BC_CALL:{const Valor&n=cst(read32(code,ip));uint32_t count=read32(code,ip);if(n.tipo!=VAL_TEXTO||count>s.size())throw ErroRuntime("Chamada inválida no BRC1",line);std::vector<Valor>a(count);for(size_t i=count;i>0;--i)a[i-1]=pop(s);push(chamar(n.texto,a,globals));break;}
+            case BC_THROW:
+                throw ErroRuntime(pop(s).paraTexto(),line);
             case BC_AWAIT: {
                 Valor aguardado=pop(s);
                 if(aguardado.tipo==VAL_TAREFA&&aguardado.tarefa) {
@@ -3238,7 +3258,7 @@ public:
         std::vector<uint8_t>b((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>());
         if(b.size()<16||b.size()>64u*1024u*1024u)throw std::runtime_error("BRC1: tamanho de arquivo inválido");
         if(b[0]!='B'||b[1]!='R'||b[2]!='C'||b[3]!='1')throw std::runtime_error("Assinatura BRC1 ausente");
-        std::vector<uint8_t>hb(b.begin()+4,b.begin()+16);BCReader h(hb);uint16_t major=h.u16(),minor=h.u16();if(major!=1||minor>4)throw std::runtime_error("Versão BRC1 não suportada");
+        std::vector<uint8_t>hb(b.begin()+4,b.begin()+16);BCReader h(hb);uint16_t major=h.u16(),minor=h.u16();if(major!=1||minor>5)throw std::runtime_error("Versão BRC1 não suportada");
         uint32_t size=h.u32(),hash=h.u32();if(size!=b.size()-16)throw std::runtime_error("Tamanho BRC1 inconsistente");
         std::vector<uint8_t>p(b.begin()+16,b.end());if(bcHash(p)!=hash)throw std::runtime_error("Checksum BRC1 inválido");
         BCReader r(p);uint32_t nc=r.u32();if(nc>1000000)throw std::runtime_error("Tabela de constantes BRC1 muito grande");
