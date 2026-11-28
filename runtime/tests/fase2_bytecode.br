@@ -14,11 +14,9 @@ senao
     mostre "resultado incorreto"
 fim
 
-contador é 0
-enquanto contador menor que 3
-    contador é contador + 1
+enquanto falso
+    mostre "loop não deveria executar"
 fim
-mostre contador
 
 repita 2 vezes
     mostre "BR"
