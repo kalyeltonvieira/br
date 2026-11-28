@@ -2450,6 +2450,42 @@ void CompiladorBRC1::expr(const NoAST*n){
         case NO_LISTA_LITERAL:
             for(const auto& item:n->filhos)expr(item.get());
             op(BC_LIST);arg(static_cast<uint32_t>(n->filhos.size()));return;
+        case NO_LISTA_COMPREHENSION: {
+            if(n->filhos.size()<2)falha(n,"comprehension incompleta");
+            const std::string sufixo=std::to_string(temp++);
+            const std::string colecao="$br_comp_lista_"+sufixo;
+            const std::string resultado="$br_comp_resultado_"+sufixo;
+            const std::string indice="$br_comp_indice_"+sufixo;
+            op(BC_SCOPE_IN);
+            expr(n->filhos[1].get());opArg(BC_STORE,static_cast<uint32_t>(texto(colecao)));
+            op(BC_LIST_NEW);opArg(BC_STORE,static_cast<uint32_t>(texto(resultado)));
+            opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(0))));
+            opArg(BC_STORE,static_cast<uint32_t>(texto(indice)));
+            const size_t inicio=out->size();
+            opArg(BC_LOAD,static_cast<uint32_t>(texto(indice)));
+            opArg(BC_LOAD,static_cast<uint32_t>(texto(colecao)));
+            op(BC_PROPERTY);arg(static_cast<uint32_t>(texto("tamanho")));op(BC_LT);
+            const size_t fim=salto(BC_JUMP_FALSE);
+            opArg(BC_LOAD,static_cast<uint32_t>(texto(colecao)));
+            opArg(BC_LOAD,static_cast<uint32_t>(texto(indice)));op(BC_INDEX);
+            opArg(BC_STORE,static_cast<uint32_t>(texto(n->nome)));
+            size_t pularAdicao=0;
+            if(n->filhos.size()>=3&&n->filhos[2]&&!n->filhos[2]->filhos.empty()) {
+                expr(n->filhos[2]->filhos[0].get());
+                pularAdicao=salto(BC_JUMP_FALSE);
+            }
+            opArg(BC_LOAD,static_cast<uint32_t>(texto(resultado)));
+            expr(n->filhos[0].get());op(BC_LIST_APPEND);
+            opArg(BC_STORE,static_cast<uint32_t>(texto(resultado)));
+            if(pularAdicao)corrigir(pularAdicao);
+            opArg(BC_LOAD,static_cast<uint32_t>(texto(indice)));
+            opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(1))));
+            op(BC_ADD);opArg(BC_STORE,static_cast<uint32_t>(texto(indice)));
+            op(BC_JUMP);arg(static_cast<uint32_t>(inicio));
+            corrigir(fim);
+            opArg(BC_LOAD,static_cast<uint32_t>(texto(resultado)));
+            op(BC_SCOPE_OUT);return;
+        }
         case NO_REGISTRO_LITERAL:
             for(const auto& item:n->filhos) {
                 if(!item||item->filhos.empty())falha(n,"campo de registro inválido");
@@ -2472,6 +2508,9 @@ void CompiladorBRC1::expr(const NoAST*n){
         case NO_ACESSO_INDICE:
             if(n->filhos.size()!=2)falha(n,"acesso por índice incompleto");
             expr(n->filhos[0].get());expr(n->filhos[1].get());op(BC_INDEX);return;
+        case NO_AGUARDE:
+            if(n->filhos.empty())falha(n,"aguarde sem tarefa");
+            expr(n->filhos[0].get());op(BC_AWAIT);return;
         case NO_CHAMADA_METODO:
             if(n->filhos.empty())falha(n,"chamada de método sem receptor");
             expr(n->filhos[0].get());for(size_t i=1;i<n->filhos.size();++i)expr(n->filhos[i].get());
@@ -2517,7 +2556,14 @@ void CompiladorBRC1::stmt(const NoAST*n){
             if(n->nome=="__propriedade__") {
                 if(n->filhos.size()!=2||!n->filhos[0]||n->filhos[0]->tipo!=NO_ACESSO_PROPRIEDADE||n->filhos[0]->filhos.empty())
                     falha(n,"atribuição de propriedade inválida");
-                expr(n->filhos[0]->filhos[0].get());expr(n->filhos[1].get());
+                const NoAST* receptor=n->filhos[0]->filhos[0].get();
+                if(receptor->tipo==NO_IDENTIFICADOR) {
+                    expr(receptor);expr(n->filhos[1].get());
+                    op(BC_SET_PROPERTY_ROOT);
+                    arg(static_cast<uint32_t>(texto(n->filhos[0]->valTexto)));
+                    arg(static_cast<uint32_t>(texto(nomeGlobal(receptor->nome))));return;
+                }
+                expr(receptor);expr(n->filhos[1].get());
                 op(BC_SET_PROPERTY);arg(static_cast<uint32_t>(texto(n->filhos[0]->valTexto)));return;
             }
             if(n->filhos.empty())falha(n,"atribuição sem valor");
@@ -2531,16 +2577,92 @@ void CompiladorBRC1::stmt(const NoAST*n){
             if(it==importsAtuais.end())falha(n,"importação fora do escopo de módulo ou caminho não resolvido");
             opArg(BC_IMPORT,it->second);return;
         }
-        case NO_YIELD:falha(n,"yield ainda não suportado");
+        case NO_TAREFA:falha(n,"tarefa aninhada deve ser declarada no nível do módulo");
+        case NO_YIELD:
+            if(!emFuncao)falha(n,"yield fora de função");
+            if(n->filhos.empty())opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));
+            else expr(n->filhos[0].get());
+            op(BC_YIELD);return;
         case NO_SE:{
             if(n->filhos.size()<2)falha(n,"se incompleto");expr(n->filhos[0].get());size_t noSenao=salto(BC_JUMP_FALSE);stmt(n->filhos[1].get());
             if(n->filhos.size()>2&&n->filhos[2]){size_t fim=salto(BC_JUMP);corrigir(noSenao);stmt(n->filhos[2].get());corrigir(fim);}else corrigir(noSenao);return;}
         case NO_ENQUANTO:{
             if(n->filhos.size()<2)falha(n,"enquanto incompleto");size_t inicio=out->size();expr(n->filhos[0].get());size_t fim=salto(BC_JUMP_FALSE);stmt(n->filhos[1].get());op(BC_JUMP);arg(static_cast<uint32_t>(inicio));corrigir(fim);return;}
+        case NO_PARA_CADA: {
+            if(n->filhos.size()<2)falha(n,"para cada incompleto");
+            const std::string sufixo=std::to_string(temp++);
+            const std::string colecao="$br_para_lista_"+sufixo,indice="$br_para_indice_"+sufixo;
+            op(BC_SCOPE_IN);
+            expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(colecao)));
+            opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(0))));
+            opArg(BC_STORE,static_cast<uint32_t>(texto(indice)));
+            const size_t inicio=out->size();
+            opArg(BC_LOAD,static_cast<uint32_t>(texto(indice)));
+            opArg(BC_LOAD,static_cast<uint32_t>(texto(colecao)));
+            op(BC_PROPERTY);arg(static_cast<uint32_t>(texto("tamanho")));op(BC_LT);
+            const size_t fim=salto(BC_JUMP_FALSE);
+            opArg(BC_LOAD,static_cast<uint32_t>(texto(colecao)));
+            opArg(BC_LOAD,static_cast<uint32_t>(texto(indice)));op(BC_INDEX);
+            opArg(BC_STORE,static_cast<uint32_t>(texto(n->nome)));
+            stmt(n->filhos[1].get());
+            opArg(BC_LOAD,static_cast<uint32_t>(texto(indice)));
+            opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(1))));
+            op(BC_ADD);opArg(BC_STORE,static_cast<uint32_t>(texto(indice)));
+            op(BC_JUMP);arg(static_cast<uint32_t>(inicio));corrigir(fim);
+            op(BC_SCOPE_OUT);return;
+        }
+        case NO_CONTE: {
+            if(n->filhos.size()<3)falha(n,"conte incompleto");
+            const std::string sufixo=std::to_string(temp++);
+            const std::string atual="$br_conte_atual_"+sufixo,fimValor="$br_conte_fim_"+sufixo;
+            op(BC_SCOPE_IN);
+            expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(atual)));
+            expr(n->filhos[1].get());opArg(BC_STORE,static_cast<uint32_t>(texto(fimValor)));
+            const size_t inicio=out->size();
+            opArg(BC_LOAD,static_cast<uint32_t>(texto(atual)));
+            opArg(BC_LOAD,static_cast<uint32_t>(texto(fimValor)));op(BC_LE);
+            const size_t fim=salto(BC_JUMP_FALSE);
+            opArg(BC_LOAD,static_cast<uint32_t>(texto(atual)));
+            opArg(BC_STORE,static_cast<uint32_t>(texto(n->nome)));
+            stmt(n->filhos[2].get());
+            opArg(BC_LOAD,static_cast<uint32_t>(texto(atual)));
+            opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(1))));
+            op(BC_ADD);opArg(BC_STORE,static_cast<uint32_t>(texto(atual)));
+            op(BC_JUMP);arg(static_cast<uint32_t>(inicio));corrigir(fim);
+            op(BC_SCOPE_OUT);return;
+        }
         case NO_REPITA:{
             if(n->filhos.size()<2)falha(n,"repita incompleto");op(BC_SCOPE_IN);std::string v="$br_repeat_"+std::to_string(temp++);expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(v)));
             size_t inicio=out->size();opArg(BC_LOAD,static_cast<uint32_t>(texto(v)));opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(0))));op(BC_GT);size_t fim=salto(BC_JUMP_FALSE);
             stmt(n->filhos[1].get());opArg(BC_LOAD,static_cast<uint32_t>(texto(v)));opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(1))));op(BC_SUB);opArg(BC_STORE,static_cast<uint32_t>(texto(v)));op(BC_JUMP);arg(static_cast<uint32_t>(inicio));corrigir(fim);op(BC_SCOPE_OUT);return;}
+        case NO_TENTE_CAPTURE: {
+            if(n->filhos.empty())falha(n,"tente sem bloco");
+            if(n->filhos.size()<2||!n->filhos[1])falha(n,"tente no BRC1 exige um bloco capture");
+            op(BC_TRY_BEGIN);const size_t handler=out->size();arg(0);
+            arg(static_cast<uint32_t>(texto(n->nome.empty()?"erro":n->nome)));
+            stmt(n->filhos[0].get());op(BC_TRY_END);
+            const size_t fim=salto(BC_JUMP);
+            corrigir(handler);stmt(n->filhos[1].get());corrigir(fim);return;
+        }
+        case NO_CONTEXT_MANAGER: {
+            if(n->filhos.size()<2)falha(n,"contexto incompleto");
+            const std::string recurso="$br_contexto_"+std::to_string(temp++);
+            const std::string erro="$br_contexto_erro_"+std::to_string(temp++);
+            op(BC_SCOPE_IN);
+            expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(recurso)));
+            op(BC_CONTEXT_ENTER);
+            arg(static_cast<uint32_t>(texto(recurso)));
+            arg(static_cast<uint32_t>(texto(n->nome)));
+            op(BC_TRY_BEGIN);const size_t handler=out->size();arg(0);
+            arg(static_cast<uint32_t>(texto(erro)));
+            stmt(n->filhos[1].get());op(BC_TRY_END);
+            op(BC_CONTEXT_EXIT);arg(static_cast<uint32_t>(texto(recurso)));
+            op(BC_SCOPE_OUT);
+            const size_t fim=salto(BC_JUMP);
+            corrigir(handler);
+            op(BC_CONTEXT_EXIT);arg(static_cast<uint32_t>(texto(recurso)));
+            op(BC_SCOPE_OUT);op(BC_RETHROW);corrigir(fim);return;
+        }
         case NO_ESPERE:
             if(n->filhos.empty())falha(n,"espere sem condição");
             expr(n->filhos[0].get());
