@@ -9,6 +9,6 @@ if exist "%~dp0dist\br.exe" (
     exit /b %ERRORLEVEL%
 )
 echo [BR] Runtime nativo nao encontrado.
-echo [BR] Compile primeiro com: make -C runtime build
-echo [BR] Ou execute build.bat na raiz do repositorio.
+echo [BR] Compile primeiro com: build.bat
+echo [BR] Ou use: python build.py (somente para construir o executavel).
 exit /b 9009

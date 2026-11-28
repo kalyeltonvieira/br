@@ -1,97 +1,74 @@
 #!/usr/bin/env python3
+"""Build multiplataforma do runtime C++ nativo da Linguagem BR.
+
+Python é usado somente como ferramenta de build; o executável gerado não
+depende do interpretador Python para executar programas .br.
 """
-Script de build para Linguagem BR v2.0.0
-Compila o runtime C++ de qualquer diretório
-"""
+from __future__ import annotations
 
 import os
-import sys
-import subprocess
 import platform
+import shutil
+import subprocess
+import sys
+from pathlib import Path
 
-def main():
-    print("=" * 50)
-    print("  Linguagem BR v2.0.0 - Build Script")
-    print("=" * 50)
-    print()
 
-    # Diretórios
-    base_dir = os.path.dirname(os.path.abspath(__file__))
-    src_dir = os.path.join(base_dir, "runtime", "src")
-    inc_dir = os.path.join(base_dir, "runtime", "include")
-    out_dir = os.path.join(base_dir, "bin")
-    output = os.path.join(out_dir, "br.exe" if platform.system() == "Windows" else "br")
+def executar(comando: list[str], raiz: Path) -> None:
+    print("+", " ".join(comando), flush=True)
+    resultado = subprocess.run(comando, cwd=raiz, text=True)
+    if resultado.returncode:
+        raise subprocess.CalledProcessError(resultado.returncode, comando)
 
-    # Criar diretório de saída
-    os.makedirs(out_dir, exist_ok=True)
 
-    # Arquivos fonte
-    sources = [
-        os.path.join(src_dir, "main.cpp"),
-        os.path.join(src_dir, "servico_arquivo.cpp"),
-        os.path.join(src_dir, "servico_rede.cpp"),
-        os.path.join(src_dir, "servico_gui.cpp")
+def main() -> int:
+    raiz = Path(__file__).resolve().parent
+    compilador = shutil.which("g++")
+    if not compilador:
+        print("ERRO: g++ não encontrado. Instale GCC/MinGW-w64.", file=sys.stderr)
+        return 9009
+
+    origem = raiz / "runtime" / "src"
+    include = raiz / "runtime" / "include"
+    objetos_dir = raiz / "build" / "runtime"
+    saida_dir = raiz / "bin"
+    objetos_dir.mkdir(parents=True, exist_ok=True)
+    saida_dir.mkdir(parents=True, exist_ok=True)
+
+    fontes = [
+        "main.cpp",
+        "servico_arquivo.cpp",
+        "servico_rede.cpp",
+        "servico_gui.cpp",
     ]
+    flags = ["-std=c++17", "-O2", "-Wall", "-Wextra", f"-I{include}"]
+    objetos: list[Path] = []
 
-    # Verificar se arquivos existem
-    for src in sources:
-        if not os.path.exists(src):
-            print(f"ERRO: Arquivo não encontrado: {src}")
+    for nome in fontes:
+        fonte = origem / nome
+        if not fonte.is_file():
+            print(f"ERRO: fonte não encontrada: {fonte}", file=sys.stderr)
             return 1
+        objeto = objetos_dir / f"{Path(nome).stem}.o"
+        executar([compilador, *flags, "-c", str(fonte), "-o", str(objeto)], raiz)
+        objetos.append(objeto)
 
-    # Compilar
-    objects = []
-    for src in sources:
-        obj_name = os.path.splitext(os.path.basename(src))[0] + ".o"
-        obj_path = os.path.join(out_dir, obj_name)
-        objects.append(obj_path)
-
-        print(f"Compilando: {os.path.basename(src)}...")
-        cmd = [
-            "g++",
-            "-std=c++17",
-            "-O2",
-            "-I" + inc_dir,
-            "-c",
-            src,
-            "-o",
-            obj_path
-        ]
-
-        result = subprocess.run(cmd, capture_output=True, text=True)
-        if result.returncode != 0:
-            print(f"ERRO ao compilar {src}:")
-            print(result.stderr)
-            return 1
-
-    # Linkar
-    print("Linkando executável...")
-    cmd = ["g++"] + objects + ["-o", output]
-    
-    # Adicionar bibliotecas do Windows
-    if platform.system() == "Windows":
-        cmd.extend(["-lws2_32", "-lwsock32"])
+    windows = platform.system() == "Windows"
+    executavel = saida_dir / ("br.exe" if windows else "br")
+    comando_link = [compilador, *(str(p) for p in objetos), "-o", str(executavel)]
+    if windows:
+        comando_link += ["-lws2_32", "-luser32", "-lgdi32"]
     else:
-        cmd.extend(["-lpthread"])
+        comando_link += ["-pthread"]
+    executar(comando_link, raiz)
 
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    if result.returncode != 0:
-        print("ERRO ao linkar:")
-        print(result.stderr)
-        return 1
-
-    print()
-    print("=" * 50)
-    print("  Build concluído com sucesso!")
-    print("=" * 50)
-    print()
-    print(f"Executável: {output}")
-    print()
-    print("Para execututar:")
-    print(f"  {output} exemplos/demo_funcionalidades_avancadas.br")
-    print()
-
+    print(f"Runtime C++ nativo criado: {executavel}")
     return 0
 
+
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        raise SystemExit(main())
+    except subprocess.CalledProcessError as exc:
+        print(f"ERRO: comando terminou com código {exc.returncode}", file=sys.stderr)
+        raise SystemExit(exc.returncode)
