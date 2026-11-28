@@ -1,113 +1,99 @@
 # Runtime Nativo BR
 
-Este diretório contém o runtime oficial em C++17. O comando `br` deve executar
-programas pelo runtime compilado; o interpretador Python da raiz é mantido apenas
-para compatibilidade, diagnóstico e ferramentas legadas durante a migração.
+Este diretório contém o runtime oficial em C++17. O executável `br` executa os
+programas usando o lexer, parser, interpretador e a VM BRC1 nativos. Python fica
+restrito às ferramentas legadas e ao processo auxiliar de build.
 
 ## Construção
 
 Linux:
+
 ```sh
-make build
-make test
+make -C runtime build
+./bin/br runtime/tests/fase1_nativa.br
 ```
 
 Windows (MinGW-w64/MSYS2):
+
 ```bat
 build.bat
 bin\br.exe runtime\tests\fase1_nativa.br
 ```
 
-Também é possível usar `python build.py` apenas como ferramenta de compilação.
-O executável gerado não importa nem inicia Python.
-
-No Windows, o executável é gerado em `bin/br.exe`. O lançador `br.bat` não
-recorre mais ao interpretador Python quando o executável nativo está ausente:
-ele informa como compilar e termina com erro.
-
-## Núcleo do runtime
-
-O pipeline de execução em C++ é:
-
-```text
-fonte .br → LexerBR → ParserBR → AST → VMBR → serviços nativos
-```
-
-O runtime implementa valores nativos, escopos, funções, classes, módulos,
-controle de fluxo, acesso a arquivos e rede. A Fase 1 também consolida:
-
-- Retorno antecipado de funções com propagação correta por blocos e laços.
-- Verificação de quantidade de argumentos em funções e métodos BR.
-- Instâncias de classes com propriedades compartilhadas e herança de métodos.
-- Importação com AST mantida viva, ambiente de módulo e cache de carregamento.
-- Tarefas assíncronas retornando um valor de tarefa e consumidas por `aguarde`.
-- Blocos `contexto` com protocolo opcional `entrar()` / `sair()`.
-- Execução paralela com escopos isolados e coleta dos resultados.
-
-JIT, GC, memory pool, inline cache e especialização de tipos **não são carregados
-pelo executável oficial nesta fase**: os headers e interfaces existentes ainda
-não formam um conjunto compilável e integrado. Eles permanecem fora do alvo do
-runtime até serem corrigidos e validados separadamente.
-
-## Compilador e bytecode BRC1
-
-Compile um arquivo usando exatamente o mesmo lexer e parser C++ usados pelo
-runtime interpretado:
-
-```bat
-bin\\br.exe compilar programa.br -o programa.brc
-bin\\br.exe programa.brc
-```
-
-Linux:
+Compilar e executar bytecode:
 
 ```sh
 ./bin/br compilar programa.br -o programa.brc
 ./bin/br programa.brc
 ```
 
-O formato BRC1 v1.2 tem assinatura, versão, tamanho do payload e checksum FNV-1a.
-Campos numéricos são serializados em big-endian; a VM valida limites, constantes,
-opcodes e destinos de salto antes de executar. O leitor continua aceitando BRC1
-v1.0 e v1.1 e interpreta as seções de classes e módulos conforme a versão.
+No Windows, use `bin\br.exe`. O executável gerado não inicia nem importa Python.
 
-Para testes automatizados sem os banners do lançador, use `br --quiet arquivo`.
-O subconjunto do compilador é intencionalmente menor que o interpretador; recursos
-não suportados são rejeitados com diagnóstico em vez de serem simulados.
+## Arquitetura
 
-## Sem promessas de recursos incompletos
+O caminho interpretado é:
 
-O compilador e a VM BRC1 fazem parte do executável oficial. A Fase 4 compila
-módulos recursivamente e os incorpora ao arquivo `.brc`, sem exigir os arquivos
-`.br` originais durante a execução.
+```text
+fonte .br → LexerBR → ParserBR → AST → VMBR → serviços nativos
+```
 
-- Funções com parâmetros, retorno e chamadas diretas.
-- Variáveis, operações, comparações, condicionais e laços.
-- Listas e registros literais, indexação de listas e leitura de propriedades.
-- Classes, construtores, métodos de instância, campos via `isto` e herança.
-- Imports de módulo em nível superior, com caminhos relativos ao módulo importador.
-- Aliases de módulos e acesso a funções, classes e valores exportados.
-- Dependências transitivas, deduplicação por caminho canônico e cache de inicialização.
-- Detecção de importações circulares durante a execução.
-- Compatibilidade de leitura com arquivos BRC1 v1.0 e v1.1.
+A compilação BRC1 reutiliza o mesmo lexer e parser C++:
 
-O BRC1 v1.2 ainda não suporta `de ... importe`, imports dentro de funções/blocos,
-tarefas/async, contexto, exceções, generators, comprehensions ou atribuição
-mutável de campos em registros. A exportação é implícita: declarações de nível
-superior do módulo ficam disponíveis ao importador. Recursos não suportados
-são rejeitados com diagnóstico; o compilador não gera bytecode parcial.
+```text
+fonte .br → LexerBR → ParserBR → AST → CompiladorBRC1 → arquivo .brc → VMBRC1
+```
 
-## Testes nativos
+## Bytecode BRC1 v1.3
 
-`runtime/tests/fase1_nativa.br` valida o runtime C++; `runtime/tests/fase3_objetos.br`
-e `runtime/tests/fase4_modulos.br` validam a equivalência `.br`/`.brc` para objetos,
-coleções e dependências transitivas. `runtime/tests/fase4_ciclo.br` valida a rejeição
-de importações circulares. O caminho C++ também valida:
+O formato v1.3 possui assinatura, versão, tamanho do payload e checksum FNV-1a.
+Campos numéricos são serializados em big-endian. Antes da execução, o leitor
+valida limites, constantes, opcodes, destinos de salto e referências a módulos.
+O leitor mantém compatibilidade com arquivos BRC1 v1.0, v1.1 e v1.2.
 
-- Funções e retorno antecipado.
-- Classes, construtores, métodos e herança.
-- Importação de módulo e chamada de função exportada.
-- Tarefas e `aguarde`.
-- `contexto` com encerramento mesmo diante de erro.
-- Execução paralela com coleta de resultados.
+### Recursos compilados e validados
 
+- Variáveis e constantes, operações, comparações, chamadas, retorno e escopos lexicais. A atribuição atualiza a variável existente mais próxima; uma declaração cria uma variável no escopo atual.
+- Condicionais, `enquanto`, `repita`, `para cada` sobre listas e `conte` em intervalos numéricos.
+- Listas, registros, indexação, leitura de propriedades e atualização de campos de registros e instâncias.
+- Classes, construtores, métodos de instância, campos dinâmicos via `isto` e herança.
+- Módulos embutidos no `.brc`, dependências transitivas, imports relativos ao módulo importador, aliases e cache de inicialização.
+- Imports seletivos com `de "modulo" importe simbolo`, inclusive dentro de blocos e funções.
+- Detecção de importações circulares.
+- Tarefas declaradas com `tarefa`, executadas em thread de trabalho, e sincronização com `aguarde`.
+- Generators com `yield`, coletados como uma lista ordenada.
+- List comprehensions com filtro: `[expressao para item em colecao se condicao]`.
+- `tente/capture` para falhas de execução e `contexto` com protocolo `entrar()` / `sair()`, incluindo encerramento quando ocorre erro.
+
+### Limitações atuais do BRC1
+
+O BRC1 ainda é um subconjunto deliberado da linguagem. Os pontos abaixo não devem
+ser confundidos com recursos completos do runtime interpretado:
+
+- Generators são avaliados imediatamente e retornam uma lista. Ainda não são iteradores preguiçosos que suspendem e retomam a função.
+- `aguarde` bloqueia até a tarefa terminar; ainda não existe um scheduler cooperativo, cancelamento ou integração com I/O assíncrono.
+- Atribuição mutável de elementos de listas e operações completas de coleção não estão implementadas; a mutação coberta atualmente é de campos de registros e instâncias.
+- Tarefas aninhadas e declarações de tarefa dentro de classes não são suportadas pelo compilador.
+- O compilador não oferece ainda decorators, f-strings, generators lazy, execução paralela `execute em paralelo`, pattern matching, break/continue ou lançamento explícito de exceções.
+- O protocolo `contexto` reconhece os métodos `entrar` e `sair`; não implementa a supressão de exceções pelo retorno do método de saída.
+- Campos tipados declarados diretamente no corpo da classe ainda não fazem parte do subconjunto compilado; campos dinâmicos podem ser criados com `isto.campo é valor`.
+
+Recursos não suportados são rejeitados com diagnóstico quando o compilador
+consegue identificá-los. O compilador não deve ser tratado como cobertura integral
+da gramática BR.
+
+## Testes
+
+Os testes de equivalência executam cada programa como fonte e como BRC1, comparando
+a saída:
+
+- `runtime/tests/fase2_bytecode.br`: funções, expressões e fluxo básico.
+- `runtime/tests/fase3_objetos.br`: classes, herança e coleções.
+- `runtime/tests/fase4_modulos.br`: módulos e dependências transitivas.
+- `runtime/tests/fase4_ciclo.br`: rejeição de importação circular.
+- `runtime/tests/fase4_recursos_adicionais.br`: imports seletivos/aninhados, async,
+  generators, comprehensions, laços, registros mutáveis, captura e contexto.
+- `runtime/tests/fase1_nativa.br`: runtime nativo e serviços.
+
+O workflow `BR CI` valida o build e a equivalência BRC1 em Linux e Windows/MinGW,
+além da suíte de ferramentas legadas. JIT, GC e outras interfaces ainda não
+integradas não fazem parte do executável oficial.
