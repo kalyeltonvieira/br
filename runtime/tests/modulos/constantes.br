@@ -1,0 +1,5 @@
+constante multiplicador é 2
+
+função duplicar recebendo valor
+    devolva valor * multiplicador
+fim
