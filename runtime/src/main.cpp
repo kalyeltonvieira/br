@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include <fstream>
+#include <filesystem>
 #include <sstream>
 #include <map>
 #include <set>
@@ -2101,7 +2102,7 @@ enum OpBRC : uint8_t {
     BC_LINE=1, BC_CONST, BC_LOAD, BC_STORE, BC_POP, BC_ADD, BC_SUB, BC_MUL,
     BC_DIV, BC_EQ, BC_NE, BC_GT, BC_LT, BC_GE, BC_LE, BC_NEG, BC_NOT,
     BC_PRINT, BC_JUMP, BC_JUMP_FALSE, BC_CALL, BC_RETURN, BC_ASSERT, BC_HALT, BC_SCOPE_IN, BC_SCOPE_OUT,
-    BC_LIST, BC_RECORD, BC_PROPERTY, BC_INDEX, BC_SET_PROPERTY, BC_METHOD, BC_CLASS
+    BC_LIST, BC_RECORD, BC_PROPERTY, BC_INDEX, BC_SET_PROPERTY, BC_METHOD, BC_CLASS, BC_IMPORT
 };
 static void bc8(std::vector<uint8_t>& b,uint8_t v){b.push_back(v);}
 static void bc16(std::vector<uint8_t>& b,uint16_t v){b.push_back(v>>8);b.push_back(v);}
@@ -2128,9 +2129,23 @@ public:
 };
 struct FuncaoBC {std::string nome;std::vector<std::string> params;std::vector<uint8_t> codigo;};
 struct ClasseBC {std::string nome;std::string classeMae;std::vector<std::string> campos;std::map<std::string,std::string> metodos;};
+struct ModuloBC {
+    std::string caminho, initFunction, prefixo;
+    std::shared_ptr<NoAST> ast;
+    std::set<std::string> globais;
+    std::map<std::string,uint32_t> imports, aliases;
+};
+struct ModuloRuntimeBC {
+    std::string caminho, initFunction;
+    std::map<std::string,std::string> exportacoes;
+};
 
 class CompiladorBRC1 {
     std::vector<Valor> constantes;std::vector<FuncaoBC> funcoes;std::set<std::string> nomes;std::map<std::string,ClasseBC> classes;
+    std::vector<ModuloBC> modulos;std::map<std::string,uint32_t> indiceModulos;
+    std::map<std::string,uint32_t> importsAtuais,aliasesAtuais;
+    std::set<std::string> globaisAtuais,locaisAtuais;
+    std::string prefixoAtual,diretorioRaiz;
     std::vector<uint8_t> principal;std::vector<uint8_t>* out=&principal;bool emFuncao=false;unsigned temp=0;
     size_t constante(const Valor& v){
         for(size_t i=0;i<constantes.size();++i){const Valor&a=constantes[i];if(a.tipo!=v.tipo)continue;
@@ -2146,17 +2161,125 @@ class CompiladorBRC1 {
     void corrigir(size_t p){uint32_t d=static_cast<uint32_t>(out->size());(*out)[p]=d>>24;(*out)[p+1]=d>>16;(*out)[p+2]=d>>8;(*out)[p+3]=d;}
     [[noreturn]] void falha(const NoAST*n,const std::string& m)const{throw std::runtime_error("BRC1 linha "+std::to_string(n?n->linha:0)+": "+m);}
     void expr(const NoAST*n);void stmt(const NoAST*n);void func(const NoAST*n,const std::string& nomeCodigo);void classe(const NoAST*n);
-public:
-    void compilar(NoAST* ast){
-        constantes.clear();funcoes.clear();nomes.clear();classes.clear();principal.clear();out=&principal;emFuncao=false;temp=0;
-        if(!ast||ast->tipo!=NO_PROGRAMA)throw std::runtime_error("AST inválida para BRC1");
-        for(const auto& n:ast->filhos) {
-            if(n&&n->tipo==NO_FUNCAO)func(n.get(),n->nome);
-            else if(n&&n->tipo==NO_CLASSE)classe(n.get());
-            else if(n&&n->tipo==NO_TAREFA)falha(n.get(),"tarefas assíncronas ainda não suportadas");
+    std::string nomeGlobal(const std::string& nome) const {
+        return (!prefixoAtual.empty() && globaisAtuais.count(nome) && !locaisAtuais.count(nome))
+            ? prefixoAtual+nome : nome;
+    }
+    static void coletarGlobais(NoAST* ast,std::set<std::string>& saida) {
+        if(!ast)return;
+        for(const auto& n:ast->filhos)if(n && (n->tipo==NO_DECLARACAO||n->tipo==NO_CONSTANTE||n->tipo==NO_FUNCAO||n->tipo==NO_CLASSE))
+            saida.insert(n->nome);
+    }
+    static void coletarLocaisRec(NoAST* no,std::set<std::string>& saida) {
+        if(!no)return;
+        if(no->tipo==NO_DECLARACAO||no->tipo==NO_CONSTANTE)saida.insert(no->nome);
+        for(const auto& f:no->filhos)if(f)coletarLocaisRec(f.get(),saida);
+        for(const auto& kv:no->propriedades)if(kv.second)coletarLocaisRec(kv.second.get(),saida);
+    }
+    std::filesystem::path resolverModulo(const std::string& solicitado,const std::string& diretorioImportador) const {
+        std::filesystem::path pedido(solicitado);
+        if(pedido.extension()!=".br")pedido += ".br";
+        std::filesystem::path base=diretorioImportador.empty()?std::filesystem::path("."):std::filesystem::path(diretorioImportador);
+        std::vector<std::filesystem::path> candidatos;
+        if(pedido.is_absolute())candidatos.push_back(pedido);
+        else {
+            candidatos.push_back(base/pedido);candidatos.push_back(base/"lib"/pedido);
+            candidatos.push_back(std::filesystem::path(diretorioRaiz)/pedido);
+            candidatos.push_back(std::filesystem::path(diretorioRaiz)/"lib"/pedido);
+            candidatos.push_back(pedido);candidatos.push_back(std::filesystem::path("lib")/pedido);
         }
-        out=&principal;
-        for(const auto& n:ast->filhos)if(n&&n->tipo!=NO_FUNCAO)stmt(n.get());
+        for(const auto& c:candidatos) {
+            std::error_code ec;
+            if(std::filesystem::is_regular_file(c,ec)) {
+                auto absoluto=std::filesystem::weakly_canonical(c,ec);
+                return ec?std::filesystem::absolute(c):absoluto;
+            }
+        }
+        throw std::runtime_error("BRC1: módulo '"+solicitado+"' não encontrado a partir de '"+base.string()+"'");
+    }
+    uint32_t descobrirModulo(const std::string& solicitado,const std::string& diretorioImportador) {
+        auto path=resolverModulo(solicitado,diretorioImportador);
+        const std::string chave=path.generic_string();
+        auto existente=indiceModulos.find(chave);
+        if(existente!=indiceModulos.end())return existente->second;
+        if(modulos.size()>=100000)throw std::runtime_error("BRC1: limite de módulos excedido");
+        const uint32_t id=static_cast<uint32_t>(modulos.size());
+        ModuloBC novo;novo.caminho=chave;novo.prefixo="__br_mod_"+std::to_string(id)+"_";
+        novo.initFunction="__br_mod_init_"+std::to_string(id);
+        modulos.push_back(std::move(novo));indiceModulos[chave]=id;
+        std::string fonte=ServicoArquivo::ler(chave);
+        if(fonte.empty())throw std::runtime_error("BRC1: módulo vazio: "+chave);
+        LexerBR lexer(fonte);auto tokens=lexer.tokenizar();ParserBR parser(tokens);auto arvore=parser.parse();
+        if(parser.temErros())throw std::runtime_error("BRC1: módulo '"+chave+"' contém erros de sintaxe");
+        modulos[id].ast=std::shared_ptr<NoAST>(arvore.release());
+        coletarGlobais(modulos[id].ast.get(),modulos[id].globais);
+        const std::string dir=path.parent_path().generic_string();
+        for(const auto& n:modulos[id].ast->filhos)if(n&&n->tipo==NO_IMPORTAR) {
+            if(n->valTexto.empty())falha(n.get(),"importação sem caminho");
+            uint32_t dep=descobrirModulo(n->valTexto,dir);
+            modulos[id].imports[n->valTexto]=dep;
+            std::string alias=n->nome;
+            if(alias.empty()) {
+                std::filesystem::path apelido(n->valTexto);
+                if(apelido.extension()==".br")apelido.replace_extension();
+                alias=apelido.filename().string();
+            }
+            auto it=modulos[id].aliases.emplace(alias,dep);
+            if(!it.second&&it.first->second!=dep)falha(n.get(),"alias de módulo duplicado: "+alias);
+        }
+        return id;
+    }
+    void prepararImportsRaiz(NoAST* ast,const std::string& diretorioFonte) {
+        importsAtuais.clear();aliasesAtuais.clear();globaisAtuais.clear();locaisAtuais.clear();prefixoAtual.clear();
+        for(const auto& n:ast->filhos)if(n&&n->tipo==NO_IMPORTAR) {
+            if(n->valTexto.empty())falha(n.get(),"importação sem caminho");
+            uint32_t id=descobrirModulo(n->valTexto,diretorioFonte);
+            importsAtuais[n->valTexto]=id;
+            std::string alias=n->nome;
+            if(alias.empty()) {
+                std::filesystem::path apelido(n->valTexto);
+                if(apelido.extension()==".br")apelido.replace_extension();
+                alias=apelido.filename().string();
+            }
+            auto it=aliasesAtuais.emplace(alias,id);
+            if(!it.second&&it.first->second!=id)falha(n.get(),"alias de módulo duplicado: "+alias);
+        }
+    }
+    void compilarModulos() {
+        for(size_t indice=0;indice<modulos.size();++indice) {
+            auto& modulo=modulos[indice];
+            prefixoAtual=modulo.prefixo;globaisAtuais=modulo.globais;
+            aliasesAtuais=modulo.aliases;importsAtuais=modulo.imports;locaisAtuais.clear();
+            for(const auto& n:modulo.ast->filhos)if(n) {
+                if(n->tipo==NO_FUNCAO)func(n.get(),nomeGlobal(n->nome));
+                else if(n->tipo==NO_CLASSE)classe(n.get());
+            }
+            FuncaoBC inicializador;inicializador.nome=modulo.initFunction;
+            auto* anterior=out;bool emFuncaoAnterior=emFuncao;auto locaisAntigos=locaisAtuais;
+            locaisAtuais.clear();out=&inicializador.codigo;emFuncao=false;
+            for(const auto& n:modulo.ast->filhos)if(n&&n->tipo!=NO_FUNCAO)stmt(n.get());
+            opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));op(BC_RETURN);
+            out=anterior;emFuncao=emFuncaoAnterior;locaisAtuais=std::move(locaisAntigos);
+            if(!nomes.insert(inicializador.nome).second)throw std::runtime_error("BRC1: inicializador duplicado");
+            funcoes.push_back(std::move(inicializador));
+        }
+        prefixoAtual.clear();globaisAtuais.clear();locaisAtuais.clear();importsAtuais.clear();aliasesAtuais.clear();
+    }
+public:
+    void compilar(NoAST* ast,const std::string& caminhoFonte="."){
+        constantes.clear();funcoes.clear();nomes.clear();classes.clear();modulos.clear();indiceModulos.clear();principal.clear();
+        out=&principal;emFuncao=false;temp=0;diretorioRaiz=caminhoFonte;
+        if(!ast||ast->tipo!=NO_PROGRAMA)throw std::runtime_error("AST inválida para BRC1");
+        prepararImportsRaiz(ast,diretorioRaiz);
+        compilarModulos();
+        prefixoAtual.clear();globaisAtuais.clear();locaisAtuais.clear();
+        for(const auto& n:ast->filhos)if(n) {
+            if(n->tipo==NO_FUNCAO)func(n.get(),n->nome);
+            else if(n->tipo==NO_CLASSE)classe(n.get());
+            else if(n->tipo==NO_TAREFA)falha(n.get(),"tarefas assíncronas ainda não suportadas");
+        }
+        out=&principal;emFuncao=false;
+        for(const auto& n:ast->filhos)if(n)stmt(n.get());
         op(BC_HALT);
     }
     void salvar(const std::string& path)const{
@@ -2180,34 +2303,43 @@ public:
             bc32(p,static_cast<uint32_t>(c.metodos.size()));
             for(const auto& metodo:c.metodos){bcstr(p,metodo.first);bcstr(p,metodo.second);}
         }
+        bc32(p,static_cast<uint32_t>(modulos.size()));
+        for(const auto& m:modulos) {
+            bcstr(p,m.caminho);bcstr(p,m.initFunction);
+            bc32(p,static_cast<uint32_t>(m.globais.size()));
+            for(const auto& nome:m.globais){bcstr(p,nome);bcstr(p,m.prefixo+nome);}
+        }
         bc32(p,static_cast<uint32_t>(principal.size()));p.insert(p.end(),principal.begin(),principal.end());
-        std::vector<uint8_t>b={'B','R','C','1'};bc16(b,1);bc16(b,1);bc32(b,static_cast<uint32_t>(p.size()));bc32(b,bcHash(p));b.insert(b.end(),p.begin(),p.end());
+        std::vector<uint8_t>b={'B','R','C','1'};bc16(b,1);bc16(b,2);bc32(b,static_cast<uint32_t>(p.size()));bc32(b,bcHash(p));b.insert(b.end(),p.begin(),p.end());
         std::ofstream f(path,std::ios::binary|std::ios::trunc);if(!f)throw std::runtime_error("Não foi possível criar "+path);
         f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));if(!f)throw std::runtime_error("Falha ao gravar "+path);
     }
-    size_t constantesCount()const{return constantes.size();}size_t funcoesCount()const{return funcoes.size();}size_t classesCount()const{return classes.size();}size_t bytesCount()const{return principal.size();}
+    size_t constantesCount()const{return constantes.size();}size_t funcoesCount()const{return funcoes.size();}size_t classesCount()const{return classes.size();}size_t modulosCount()const{return modulos.size();}size_t bytesCount()const{return principal.size();}
 };
 void CompiladorBRC1::func(const NoAST*n,const std::string& nomeCodigo){
     if(!n||nomeCodigo.empty())falha(n,"função sem nome");
     if(!nomes.insert(nomeCodigo).second)falha(n,"função duplicada "+nomeCodigo);
     FuncaoBC f;f.nome=nomeCodigo;for(const auto&p:n->filhos){if(!p||p->tipo!=NO_IDENTIFICADOR)falha(n,"parâmetro inválido");f.params.push_back(p->nome);}
-    auto* antigo=out;bool antiga=emFuncao;out=&f.codigo;emFuncao=true;
+    auto* antigo=out;bool antiga=emFuncao;auto locaisAntigos=locaisAtuais;locaisAtuais.clear();
+    for(const auto& p:f.params)locaisAtuais.insert(p);
+    for(const auto& kv:n->propriedades)if(kv.second)coletarLocaisRec(kv.second.get(),locaisAtuais);
+    out=&f.codigo;emFuncao=true;
     std::vector<std::pair<size_t,const NoAST*>> corpo;
     for(const auto&kv:n->propriedades)if(kv.second){try{corpo.push_back({std::stoul(kv.first),kv.second.get()});}catch(...){falha(n,"ordem inválida no corpo");}}
     std::sort(corpo.begin(),corpo.end(),[](const auto&a,const auto&b){return a.first<b.first;});
     for(const auto&x:corpo)stmt(x.second);
     opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));op(BC_RETURN);
-    out=antigo;emFuncao=antiga;funcoes.push_back(std::move(f));
+    out=antigo;emFuncao=antiga;locaisAtuais=std::move(locaisAntigos);funcoes.push_back(std::move(f));
 }
 void CompiladorBRC1::classe(const NoAST*n) {
     if(!n||n->nome.empty())falha(n,"classe sem nome");
     if(classes.count(n->nome))falha(n,"classe duplicada "+n->nome);
-    ClasseBC c;c.nome=n->nome;c.classeMae=n->valTexto;
+    ClasseBC c;c.nome=nomeGlobal(n->nome);c.classeMae=n->valTexto.empty()?std::string():nomeGlobal(n->valTexto);
     for(const auto& filho:n->filhos) {
         if(!filho)continue;
         if(filho->tipo==NO_IDENTIFICADOR)c.campos.push_back(filho->nome);
         else if(filho->tipo==NO_FUNCAO) {
-            const std::string codigo="__br_metodo_"+n->nome+"_"+filho->nome;
+            const std::string codigo="__br_metodo_"+c.nome+"_"+filho->nome;
             if(c.metodos.count(filho->nome))falha(filho.get(),"método duplicado "+filho->nome);
             c.metodos[filho->nome]=codigo;
             func(filho.get(),codigo);
@@ -2223,7 +2355,7 @@ void CompiladorBRC1::expr(const NoAST*n){
         case NO_TEXTO_LITERAL:opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarTexto(n->valTexto))));return;
         case NO_BOOLEANO:opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarBooleano(n->valBooleano))));return;
         case NO_NULO:opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));return;
-        case NO_IDENTIFICADOR:opArg(BC_LOAD,static_cast<uint32_t>(texto(n->nome)));return;
+        case NO_IDENTIFICADOR:opArg(BC_LOAD,static_cast<uint32_t>(texto(nomeGlobal(n->nome))));return;
         case NO_OPERACAO_BINARIA:{
             if(n->filhos.size()!=2)falha(n,"operação binária incompleta");expr(n->filhos[0].get());expr(n->filhos[1].get());
             static const std::map<std::string,uint8_t> m={{"+",BC_ADD},{"-",BC_SUB},{"*",BC_MUL},{"/",BC_DIV},{"==",BC_EQ},{"!=",BC_NE},{">",BC_GT},{"<",BC_LT},{">=",BC_GE},{"<=",BC_LE}};
@@ -2242,6 +2374,14 @@ void CompiladorBRC1::expr(const NoAST*n){
             return;
         case NO_ACESSO_PROPRIEDADE:
             if(n->filhos.empty())falha(n,"acesso de propriedade sem receptor");
+            if(n->filhos[0]->tipo==NO_IDENTIFICADOR) {
+                auto alias=aliasesAtuais.find(n->filhos[0]->nome);
+                if(alias!=aliasesAtuais.end()) {
+                    const auto& modulo=modulos.at(alias->second);
+                    if(!modulo.globais.count(n->valTexto))falha(n,"símbolo '"+n->valTexto+"' não exportado pelo módulo");
+                    opArg(BC_LOAD,static_cast<uint32_t>(texto(modulo.prefixo+n->valTexto)));return;
+                }
+            }
             expr(n->filhos[0].get());op(BC_PROPERTY);arg(static_cast<uint32_t>(texto(n->valTexto)));return;
         case NO_ACESSO_INDICE:
             if(n->filhos.size()!=2)falha(n,"acesso por índice incompleto");
@@ -2256,9 +2396,18 @@ void CompiladorBRC1::expr(const NoAST*n){
                 const NoAST* destino=n->filhos[0].get();
                 if(destino->tipo==NO_IDENTIFICADOR) {
                     for(size_t i=1;i<n->filhos.size();++i)expr(n->filhos[i].get());
-                    op(BC_CALL);arg(static_cast<uint32_t>(texto(destino->nome)));arg(static_cast<uint32_t>(n->filhos.size()-1));return;
+                    op(BC_CALL);arg(static_cast<uint32_t>(texto(nomeGlobal(destino->nome))));arg(static_cast<uint32_t>(n->filhos.size()-1));return;
                 }
                 if(destino->tipo==NO_ACESSO_PROPRIEDADE&&!destino->filhos.empty()) {
+                    if(destino->filhos[0]->tipo==NO_IDENTIFICADOR) {
+                        auto alias=aliasesAtuais.find(destino->filhos[0]->nome);
+                        if(alias!=aliasesAtuais.end()) {
+                            const auto& modulo=modulos.at(alias->second);
+                            if(!modulo.globais.count(destino->valTexto))falha(n,"símbolo '"+destino->valTexto+"' não exportado pelo módulo");
+                            for(size_t i=1;i<n->filhos.size();++i)expr(n->filhos[i].get());
+                            op(BC_CALL);arg(static_cast<uint32_t>(texto(modulo.prefixo+destino->valTexto)));arg(static_cast<uint32_t>(n->filhos.size()-1));return;
+                        }
+                    }
                     expr(destino->filhos[0].get());
                     for(size_t i=1;i<n->filhos.size();++i)expr(n->filhos[i].get());
                     op(BC_METHOD);arg(static_cast<uint32_t>(texto(destino->valTexto)));arg(static_cast<uint32_t>(n->filhos.size()-1));return;
@@ -2277,7 +2426,7 @@ void CompiladorBRC1::stmt(const NoAST*n){
         case NO_BLOCO:op(BC_SCOPE_IN);for(const auto&x:n->filhos)if(x)stmt(x.get());op(BC_SCOPE_OUT);return;
         case NO_DECLARACAO:case NO_CONSTANTE:
             if(n->filhos.empty())falha(n,"declaração sem valor");
-            expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(n->nome)));return;
+            expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(nomeGlobal(n->nome))));return;
         case NO_ATRIBUICAO:
             if(n->nome=="__propriedade__") {
                 if(n->filhos.size()!=2||!n->filhos[0]||n->filhos[0]->tipo!=NO_ACESSO_PROPRIEDADE||n->filhos[0]->filhos.empty())
@@ -2286,11 +2435,16 @@ void CompiladorBRC1::stmt(const NoAST*n){
                 op(BC_SET_PROPERTY);arg(static_cast<uint32_t>(texto(n->filhos[0]->valTexto)));return;
             }
             if(n->filhos.empty())falha(n,"atribuição sem valor");
-            expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(n->nome)));return;
+            expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(nomeGlobal(n->nome))));return;
         case NO_MOSTRE:if(n->filhos.empty())falha(n,"mostre sem expressão");expr(n->filhos[0].get());op(BC_PRINT);return;
         case NO_EXPRESSAO_STMT:if(!n->filhos.empty()){expr(n->filhos[0].get());op(BC_POP);}return;
         case NO_DEVOLVA:if(!emFuncao)falha(n,"devolva fora de função");if(n->filhos.empty())opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));else expr(n->filhos[0].get());op(BC_RETURN);return;
-        case NO_CLASSE:opArg(BC_CLASS,static_cast<uint32_t>(texto(n->nome)));return;
+        case NO_CLASSE:opArg(BC_CLASS,static_cast<uint32_t>(texto(nomeGlobal(n->nome))));return;
+        case NO_IMPORTAR: {
+            auto it=importsAtuais.find(n->valTexto);
+            if(it==importsAtuais.end())falha(n,"importação fora do escopo de módulo ou caminho não resolvido");
+            opArg(BC_IMPORT,it->second);return;
+        }
         case NO_YIELD:falha(n,"yield ainda não suportado");
         case NO_SE:{
             if(n->filhos.size()<2)falha(n,"se incompleto");expr(n->filhos[0].get());size_t noSenao=salto(BC_JUMP_FALSE);stmt(n->filhos[1].get());
