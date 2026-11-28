@@ -1,0 +1,25 @@
+# Equivalência entre execução interpretada e bytecode BRC1.
+
+funcao dobrar recebendo valor
+    devolva valor * 2
+fim
+
+base é 20
+resultado é dobrar(base) + 2
+espere resultado igual a 42
+
+se resultado maior que 40 entao
+    mostre "resultado=" + resultado
+senao
+    mostre "resultado incorreto"
+fim
+
+contador é 0
+enquanto contador menor que 3
+    contador é contador + 1
+fim
+mostre contador
+
+repita 2 vezes
+    mostre "BR"
+fim
