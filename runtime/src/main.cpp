@@ -742,6 +742,10 @@ std::unique_ptr<NoAST> ParserBR::chamada() {
                 if (verificar(VIRGULA)) { avancarToken(); continue; }
                 break;
             }
+            // Palavras de controle/comparação (por exemplo "igual" e
+            // "como") encerram a expressão; não podem virar chamada natural
+            // vazia como "valor()". Chamadas sem argumentos usam ().
+            if (args.empty()) break;
             auto no = criarNo(NO_CHAMADA_FUNCAO); no->nome = expr->nome;
             for (auto& a : args) no->filhos.push_back(std::move(a));
             expr = std::move(no); continue;
