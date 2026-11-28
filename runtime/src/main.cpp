@@ -1015,7 +1015,11 @@ std::unique_ptr<NoAST> ParserBR::parseImportacao() {
     avancarToken(); auto no = criarNo(NO_IMPORTAR);
     if (verificar(TEXTO) || verificar(IDENTIFICADOR)) no->valTexto = avancarToken().valor;
     else ErroSintaxe("Esperava caminho do módulo após 'importar'");
-    if (verificarPalavra("como")) { avancarToken(); no->nome = consumir(IDENTIFICADOR, "Esperava alias do módulo").valor; }
+    if (verificarPalavra("como")) {
+        avancarToken();
+        if(verificar(IDENTIFICADOR)||verificar(PALAVRA_RESERVADA)||verificar(TEXTO))no->nome=avancarToken().valor;
+        else ErroSintaxe("Esperava alias do módulo após 'como'");
+    }
     return no;
 }
 
@@ -1038,7 +1042,8 @@ std::unique_ptr<NoAST> ParserBR::parseImportacaoSeletiva() {
         simbolo->nome = nome;
         if (verificarPalavra("como")) {
             avancarToken();
-            simbolo->valTexto = consumir(IDENTIFICADOR, "Esperava alias do símbolo").valor;
+            if(verificar(IDENTIFICADOR)||verificar(PALAVRA_RESERVADA)||verificar(TEXTO))simbolo->valTexto=avancarToken().valor;
+            else ErroSintaxe("Esperava alias do símbolo após 'como'");
         }
         no->filhos.push_back(std::move(simbolo));
         if (verificarPalavra("e") || verificar(VIRGULA)) avancarToken();
