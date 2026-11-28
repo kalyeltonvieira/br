@@ -864,6 +864,9 @@ std::unique_ptr<NoAST> ParserBR::parseRegistroLiteral() {
 
 std::unique_ptr<NoAST> ParserBR::parseBloco() {
     auto no = criarNo(NO_BLOCO);
+    // O lexer emite NOVA_LINHA antes de INDENTAR; consuma a quebra
+    // de linha do cabeçalho antes de verificar o início do bloco.
+    pularNovasLinhas();
     consumir(INDENTAR, "Esperava indentação");
     while (!verificar(DESINDENTAR) && !verificar(FIM_DE_ARQUIVO)) {
         pularNovasLinhas();
