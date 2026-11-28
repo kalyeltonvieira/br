@@ -2538,7 +2538,12 @@ class VMBRC1 {
         if(f!=funcoes.end()){
             if(args.size()!=f->second.params.size())throw ErroRuntime("Quantidade incorreta de argumentos para "+name);
             if(++depth>MAX_CALL_DEPTH){--depth;throw ErroRuntime("Limite de recursão excedido");}
-            struct G{int&x;~G(){--x;}}g{depth};std::map<std::string,Valor>local;
+            struct G{int&x;~G(){--x;}}g{depth};
+            const bool inicializadorModulo=std::any_of(modulos.begin(),modulos.end(),
+                [&](const ModuloRuntimeBC& modulo){return modulo.initFunction==name;});
+            if(inicializadorModulo)
+                return executar(f->second.codigo,globals,nullptr,true);
+            std::map<std::string,Valor>local;
             for(size_t i=0;i<args.size();++i)local[f->second.params[i]]=args[i];
             return executar(f->second.codigo,globals,&local,true);
         }
