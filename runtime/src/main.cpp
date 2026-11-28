@@ -2307,7 +2307,7 @@ void CompiladorBRC1::stmt(const NoAST*n){
 }
 
 class VMBRC1 {
-    std::vector<Valor> constantes;std::map<std::string,FuncaoBC> funcoes;std::vector<uint8_t> principal;int depth=0;
+    std::vector<Valor> constantes;std::map<std::string,FuncaoBC> funcoes;std::map<std::string,ClasseBC> classes;std::vector<uint8_t> principal;int depth=0;
     static uint32_t read32(const std::vector<uint8_t>&c,size_t&ip){if(ip+4>c.size())throw std::runtime_error("Bytecode truncado");uint32_t v=(uint32_t(c[ip])<<24)|(uint32_t(c[ip+1])<<16)|(uint32_t(c[ip+2])<<8)|c[ip+3];ip+=4;return v;}
     const Valor& cst(uint32_t i)const{if(i>=constantes.size())throw std::runtime_error("Índice de constante inválido");return constantes[i];}
     static Valor pop(std::vector<Valor>&s){if(s.empty())throw std::runtime_error("Pilha BRC1 vazia");Valor v=s.back();s.pop_back();return v;}
