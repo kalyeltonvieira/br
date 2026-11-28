@@ -6,6 +6,7 @@
 #include <fstream>
 #include <sstream>
 #include <map>
+#include <set>
 #include <cmath>
 #include <cstdlib>
 #include <algorithm>
@@ -20,6 +21,7 @@
 #include <chrono>
 #include <iomanip>
 #include <cstdint>
+#include <cstring>
 #include <variant>
 #include "servico_arquivo.h"
 #include "servico_rede.h"
@@ -2087,6 +2089,231 @@ public:
     }
 };
 
+// ===================== COMPILADOR E VM BRC1 =====================
+// Compilador sobre a AST oficial do runtime. Formato binário versionado,
+// big-endian e protegido por checksum FNV-1a. Sem fallback para Python.
+
+enum OpBRC : uint8_t {
+    BC_LINE=1, BC_CONST, BC_LOAD, BC_STORE, BC_POP, BC_ADD, BC_SUB, BC_MUL,
+    BC_DIV, BC_EQ, BC_NE, BC_GT, BC_LT, BC_GE, BC_LE, BC_NEG, BC_NOT,
+    BC_PRINT, BC_JUMP, BC_JUMP_FALSE, BC_CALL, BC_RETURN, BC_ASSERT, BC_HALT
+};
+static void bc8(std::vector<uint8_t>& b,uint8_t v){b.push_back(v);}
+static void bc16(std::vector<uint8_t>& b,uint16_t v){b.push_back(v>>8);b.push_back(v);}
+static void bc32(std::vector<uint8_t>& b,uint32_t v){b.push_back(v>>24);b.push_back(v>>16);b.push_back(v>>8);b.push_back(v);}
+static void bc64(std::vector<uint8_t>& b,uint64_t v){for(int s=56;s>=0;s-=8)b.push_back(static_cast<uint8_t>(v>>s));}
+static void bcstr(std::vector<uint8_t>& b,const std::string& s){
+    if(s.size()>1024u*1024u)throw std::runtime_error("Texto BRC1 muito grande");
+    bc32(b,static_cast<uint32_t>(s.size()));b.insert(b.end(),s.begin(),s.end());
+}
+static uint32_t bcHash(const std::vector<uint8_t>& b){
+    uint32_t h=2166136261u;for(uint8_t c:b){h^=c;h*=16777619u;}return h;
+}
+class BCReader {
+    const std::vector<uint8_t>& b; size_t p=0;
+public:
+    explicit BCReader(const std::vector<uint8_t>& x):b(x){}
+    size_t left()const{return p<=b.size()?b.size()-p:0;}
+    uint8_t u8(){if(left()<1)throw std::runtime_error("BRC1 truncado");return b[p++];}
+    uint16_t u16(){uint16_t x=u8();return static_cast<uint16_t>((x<<8)|u8());}
+    uint32_t u32(){return(static_cast<uint32_t>(u8())<<24)|(static_cast<uint32_t>(u8())<<16)|(static_cast<uint32_t>(u8())<<8)|u8();}
+    uint64_t u64(){uint64_t x=0;for(int i=0;i<8;++i)x=(x<<8)|u8();return x;}
+    std::string str(){uint32_t n=u32();if(n>1024u*1024u||left()<n)throw std::runtime_error("String BRC1 fora dos limites");std::string x(b.begin()+p,b.begin()+p+n);p+=n;return x;}
+    std::vector<uint8_t> bytes(uint32_t n){if(left()<n)throw std::runtime_error("Seção BRC1 incompleta");std::vector<uint8_t>x(b.begin()+p,b.begin()+p+n);p+=n;return x;}
+};
+struct FuncaoBC {std::string nome;std::vector<std::string> params;std::vector<uint8_t> codigo;};
+
+class CompiladorBRC1 {
+    std::vector<Valor> constantes;std::vector<FuncaoBC> funcoes;std::set<std::string> nomes;
+    std::vector<uint8_t> principal;std::vector<uint8_t>* out=&principal;bool emFuncao=false;unsigned temp=0;
+    size_t constante(const Valor& v){
+        for(size_t i=0;i<constantes.size();++i){const Valor&a=constantes[i];if(a.tipo!=v.tipo)continue;
+            if((v.tipo==VAL_INTEIRO&&a.inteiro==v.inteiro)||(v.tipo==VAL_DECIMAL&&a.decimal==v.decimal)||
+               (v.tipo==VAL_TEXTO&&a.texto==v.texto)||(v.tipo==VAL_BOOLEANO&&a.booleano==v.booleano)||v.tipo==VAL_NULO)return i;}
+        constantes.push_back(v);return constantes.size()-1;
+    }
+    size_t texto(const std::string& s){return constante(Valor::criarTexto(s));}
+    void op(uint8_t x){out->push_back(x);}void arg(uint32_t x){bc32(*out,x);}
+    void opArg(uint8_t x,uint32_t y){op(x);arg(y);}
+    void linha(const NoAST*n){if(n&&n->linha>0)opArg(BC_LINE,static_cast<uint32_t>(n->linha));}
+    size_t salto(uint8_t x){op(x);size_t p=out->size();arg(0);return p;}
+    void corrigir(size_t p){uint32_t d=static_cast<uint32_t>(out->size());(*out)[p]=d>>24;(*out)[p+1]=d>>16;(*out)[p+2]=d>>8;(*out)[p+3]=d;}
+    [[noreturn]] void falha(const NoAST*n,const std::string& m)const{throw std::runtime_error("BRC1 linha "+std::to_string(n?n->linha:0)+": "+m);}
+    void expr(const NoAST*n);void stmt(const NoAST*n);void func(const NoAST*n);
+public:
+    void compilar(NoAST* ast){
+        constantes.clear();funcoes.clear();nomes.clear();principal.clear();out=&principal;emFuncao=false;temp=0;
+        if(!ast||ast->tipo!=NO_PROGRAMA)throw std::runtime_error("AST inválida para BRC1");
+        for(const auto& n:ast->filhos)if(n&&n->tipo==NO_FUNCAO)func(n.get());
+            else if(n&&n->tipo==NO_TAREFA)falha(n.get(),"tarefas assíncronas ainda não suportadas");
+        out=&principal;
+        for(const auto& n:ast->filhos)if(n&&n->tipo!=NO_FUNCAO)stmt(n.get());
+        op(BC_HALT);
+    }
+    void salvar(const std::string& path)const{
+        std::vector<uint8_t> p;bc32(p,static_cast<uint32_t>(constantes.size()));
+        for(const auto& v:constantes){
+            if(v.tipo==VAL_INTEIRO){bc8(p,0);bc64(p,static_cast<uint64_t>(v.inteiro));}
+            else if(v.tipo==VAL_DECIMAL){bc8(p,1);uint64_t bits=0;std::memcpy(&bits,&v.decimal,8);bc64(p,bits);}
+            else if(v.tipo==VAL_TEXTO){bc8(p,2);bcstr(p,v.texto);}
+            else if(v.tipo==VAL_BOOLEANO){bc8(p,3);bc8(p,v.booleano?1:0);}
+            else if(v.tipo==VAL_NULO)bc8(p,4);
+            else throw std::runtime_error("Constante não serializável no BRC1");
+        }
+        bc32(p,static_cast<uint32_t>(funcoes.size()));
+        for(const auto& f:funcoes){bcstr(p,f.nome);bc32(p,static_cast<uint32_t>(f.params.size()));for(const auto& x:f.params)bcstr(p,x);bc32(p,static_cast<uint32_t>(f.codigo.size()));p.insert(p.end(),f.codigo.begin(),f.codigo.end());}
+        bc32(p,static_cast<uint32_t>(principal.size()));p.insert(p.end(),principal.begin(),principal.end());
+        std::vector<uint8_t>b={'B','R','C','1'};bc16(b,1);bc16(b,0);bc32(b,static_cast<uint32_t>(p.size()));bc32(b,bcHash(p));b.insert(b.end(),p.begin(),p.end());
+        std::ofstream f(path,std::ios::binary|std::ios::trunc);if(!f)throw std::runtime_error("Não foi possível criar "+path);
+        f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));if(!f)throw std::runtime_error("Falha ao gravar "+path);
+    }
+    size_t constantesCount()const{return constantes.size();}size_t funcoesCount()const{return funcoes.size();}size_t bytesCount()const{return principal.size();}
+};
+void CompiladorBRC1::func(const NoAST*n){
+    if(!n||n->nome.empty())falha(n,"função sem nome");if(!nomes.insert(n->nome).second)falha(n,"função duplicada "+n->nome);
+    FuncaoBC f;f.nome=n->nome;for(const auto&p:n->filhos){if(!p||p->tipo!=NO_IDENTIFICADOR)falha(n,"parâmetro inválido");f.params.push_back(p->nome);}
+    auto* antigo=out;bool antiga=emFuncao;out=&f.codigo;emFuncao=true;
+    std::vector<std::pair<size_t,const NoAST*>> corpo;
+    for(const auto&kv:n->propriedades)if(kv.second){try{corpo.push_back({std::stoul(kv.first),kv.second.get()});}catch(...){falha(n,"ordem inválida no corpo");}}
+    std::sort(corpo.begin(),corpo.end(),[](const auto&a,const auto&b){return a.first<b.first;});
+    for(const auto&x:corpo)stmt(x.second);
+    opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));op(BC_RETURN);
+    out=antigo;emFuncao=antiga;funcoes.push_back(std::move(f));
+}
+void CompiladorBRC1::expr(const NoAST*n){
+    if(!n)falha(n,"expressão ausente");
+    switch(n->tipo){
+        case NO_NUMERO_INT:opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(n->valInteiro))));return;
+        case NO_NUMERO_DEC:opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarDecimal(n->valDecimal))));return;
+        case NO_TEXTO_LITERAL:opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarTexto(n->valTexto))));return;
+        case NO_BOOLEANO:opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarBooleano(n->valBooleano))));return;
+        case NO_NULO:opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));return;
+        case NO_IDENTIFICADOR:if(n->nome=="isto")falha(n,"classes não fazem parte do BRC1 v1");opArg(BC_LOAD,static_cast<uint32_t>(texto(n->nome)));return;
+        case NO_OPERACAO_BINARIA:{
+            if(n->filhos.size()!=2)falha(n,"operação binária incompleta");expr(n->filhos[0].get());expr(n->filhos[1].get());
+            static const std::map<std::string,uint8_t> m={{"+",BC_ADD},{"-",BC_SUB},{"*",BC_MUL},{"/",BC_DIV},{"==",BC_EQ},{"!=",BC_NE},{">",BC_GT},{"<",BC_LT},{">=",BC_GE},{"<=",BC_LE}};
+            auto i=m.find(n->operador);if(i==m.end())falha(n,"operador não suportado: "+n->operador);op(i->second);return;}
+        case NO_OPERACAO_UNARIA:if(n->filhos.empty())falha(n,"operação unária incompleta");expr(n->filhos[0].get());if(n->operador=="-")op(BC_NEG);else if(n->operador=="nao")op(BC_NOT);else falha(n,"operador unário não suportado");return;
+        case NO_CHAMADA_FUNCAO:{
+            if(n->nome=="__parenteses__"){
+                if(n->filhos.empty()||n->filhos[0]->tipo!=NO_IDENTIFICADOR)falha(n,"somente chamadas diretas de função são suportadas");
+                for(size_t i=1;i<n->filhos.size();++i)expr(n->filhos[i].get());
+                op(BC_CALL);arg(static_cast<uint32_t>(texto(n->filhos[0]->nome)));arg(static_cast<uint32_t>(n->filhos.size()-1));return;
+            }
+            for(const auto&a:n->filhos)expr(a.get());op(BC_CALL);arg(static_cast<uint32_t>(texto(n->nome)));arg(static_cast<uint32_t>(n->filhos.size()));return;}
+        default:falha(n,"expressão ainda não suportada pelo BRC1 v1");
+    }
+}
+void CompiladorBRC1::stmt(const NoAST*n){
+    if(!n)return;linha(n);
+    switch(n->tipo){
+        case NO_PROGRAMA:case NO_BLOCO:for(const auto&x:n->filhos)if(x)stmt(x.get());return;
+        case NO_DECLARACAO:case NO_CONSTANTE:case NO_ATRIBUICAO:
+            if(n->nome=="__propriedade__"||n->filhos.empty())falha(n,"atribuição não suportada");expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(n->nome)));return;
+        case NO_MOSTRE:if(n->filhos.empty())falha(n,"mostre sem expressão");expr(n->filhos[0].get());op(BC_PRINT);return;
+        case NO_EXPRESSAO_STMT:if(!n->filhos.empty()){expr(n->filhos[0].get());op(BC_POP);}return;
+        case NO_DEVOLVA:if(!emFuncao)falha(n,"devolva fora de função");if(n->filhos.empty())opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));else expr(n->filhos[0].get());op(BC_RETURN);return;
+        case NO_YIELD:falha(n,"yield ainda não suportado");
+        case NO_SE:{
+            if(n->filhos.size()<2)falha(n,"se incompleto");expr(n->filhos[0].get());size_t noSenao=salto(BC_JUMP_FALSE);stmt(n->filhos[1].get());
+            if(n->filhos.size()>2&&n->filhos[2]){size_t fim=salto(BC_JUMP);corrigir(noSenao);stmt(n->filhos[2].get());corrigir(fim);}else corrigir(noSenao);return;}
+        case NO_ENQUANTO:{
+            if(n->filhos.size()<2)falha(n,"enquanto incompleto");size_t inicio=out->size();expr(n->filhos[0].get());size_t fim=salto(BC_JUMP_FALSE);stmt(n->filhos[1].get());op(BC_JUMP);arg(static_cast<uint32_t>(inicio));corrigir(fim);return;}
+        case NO_REPITA:{
+            if(n->filhos.size()<2)falha(n,"repita incompleto");std::string v="$br_repeat_"+std::to_string(temp++);expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(v)));
+            size_t inicio=out->size();opArg(BC_LOAD,static_cast<uint32_t>(texto(v)));opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(0))));op(BC_GT);size_t fim=salto(BC_JUMP_FALSE);
+            stmt(n->filhos[1].get());opArg(BC_LOAD,static_cast<uint32_t>(texto(v)));opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(1))));op(BC_SUB);opArg(BC_STORE,static_cast<uint32_t>(texto(v)));op(BC_JUMP);arg(static_cast<uint32_t>(inicio));corrigir(fim);return;}
+        case NO_ESPERE:if(n->filhos.empty())falha(n,"espere sem condição");expr(n->filhos[0].get());op(BC_ASSERT);return;
+        default:falha(n,"instrução ainda não suportada pelo BRC1 v1");
+    }
+}
+
+class VMBRC1 {
+    std::vector<Valor> constantes;std::map<std::string,FuncaoBC> funcoes;std::vector<uint8_t> principal;int depth=0;
+    static uint32_t read32(const std::vector<uint8_t>&c,size_t&ip){if(ip+4>c.size())throw std::runtime_error("Bytecode truncado");uint32_t v=(uint32_t(c[ip])<<24)|(uint32_t(c[ip+1])<<16)|(uint32_t(c[ip+2])<<8)|c[ip+3];ip+=4;return v;}
+    const Valor& cst(uint32_t i)const{if(i>=constantes.size())throw std::runtime_error("Índice de constante inválido");return constantes[i];}
+    static Valor pop(std::vector<Valor>&s){if(s.empty())throw std::runtime_error("Pilha BRC1 vazia");Valor v=s.back();s.pop_back();return v;}
+    static void validar(const std::vector<uint8_t>&c,size_t nc){
+        std::set<size_t> limites;std::vector<uint32_t> saltos;size_t ip=0;
+        while(ip<c.size()){limites.insert(ip);uint8_t o=c[ip++];auto a=[&](){return read32(c,ip);};
+            switch(o){
+                case BC_LINE:(void)a();break;
+                case BC_CONST:case BC_LOAD:case BC_STORE:{if(a()>=nc)throw std::runtime_error("BRC1: constante referenciada não existe");break;}
+                case BC_CALL:{uint32_t i=a();(void)a();if(i>=nc)throw std::runtime_error("BRC1: nome de função inválido");break;}
+                case BC_JUMP:case BC_JUMP_FALSE:saltos.push_back(a());break;
+                case BC_POP:case BC_ADD:case BC_SUB:case BC_MUL:case BC_DIV:case BC_EQ:case BC_NE:case BC_GT:case BC_LT:case BC_GE:case BC_LE:case BC_NEG:case BC_NOT:case BC_PRINT:case BC_RETURN:case BC_ASSERT:case BC_HALT:break;
+                default:throw std::runtime_error("BRC1: opcode inválido "+std::to_string(o));
+            }}
+        limites.insert(c.size());for(uint32_t d:saltos)if(d>c.size()||!limites.count(d))throw std::runtime_error("BRC1: destino de salto inválido");
+    }
+    Valor chamar(const std::string&name,const std::vector<Valor>&args,std::map<std::string,Valor>&globals){
+        auto f=funcoes.find(name);if(f!=funcoes.end()){
+            if(args.size()!=f->second.params.size())throw ErroRuntime("Quantidade incorreta de argumentos para "+name);
+            if(++depth>MAX_CALL_DEPTH){--depth;throw ErroRuntime("Limite de recursão excedido");}
+            struct G{int&x;~G(){--x;}}g{depth};std::map<std::string,Valor>local;
+            for(size_t i=0;i<args.size();++i)local[f->second.params[i]]=args[i];return executar(f->second.codigo,globals,&local,true);
+        }
+        if(name=="para_inteiro"&&args.size()==1)return Valor::criarInteiro(static_cast<int64_t>(args[0].paraNumero()));
+        if(name=="para_decimal"&&args.size()==1)return Valor::criarDecimal(args[0].paraNumero());
+        if(name=="tipo_de"&&args.size()==1){static const std::map<TipoValor,std::string>m={{VAL_INTEIRO,"inteiro"},{VAL_DECIMAL,"decimal"},{VAL_TEXTO,"texto"},{VAL_BOOLEANO,"booleano"},{VAL_NULO,"nulo"}};auto i=m.find(args[0].tipo);return Valor::criarTexto(i==m.end()?"desconhecido":i->second);}
+        throw ErroRuntime("Função '"+name+"' não encontrada no BRC1");
+    }
+    Valor executar(const std::vector<uint8_t>&code,std::map<std::string,Valor>&globals,std::map<std::string,Valor>*locals,bool inFunction){
+        std::vector<Valor>s;size_t ip=0;int line=0;
+        auto push=[&](const Valor&v){if(s.size()>=MAX_PILHA)throw ErroRuntime("Pilha BRC1 excedida",line);s.push_back(v);};
+        auto get=[&](const std::string&n)->Valor{if(locals){auto i=locals->find(n);if(i!=locals->end())return i->second;}auto g=globals.find(n);if(g!=globals.end())return g->second;throw ErroRuntime("Variável '"+n+"' não definida no BRC1",line);};
+        while(ip<code.size()){uint8_t o=code[ip++];switch(o){
+            case BC_LINE:line=static_cast<int>(read32(code,ip));break;
+            case BC_CONST:push(cst(read32(code,ip)));break;
+            case BC_LOAD:{const Valor&n=cst(read32(code,ip));if(n.tipo!=VAL_TEXTO)throw ErroRuntime("Nome de variável inválido",line);push(get(n.texto));break;}
+            case BC_STORE:{const Valor&n=cst(read32(code,ip));if(n.tipo!=VAL_TEXTO)throw ErroRuntime("Nome de atribuição inválido",line);Valor v=pop(s);if(locals)(*locals)[n.texto]=v;else globals[n.texto]=v;break;}
+            case BC_POP:(void)pop(s);break;
+            case BC_ADD:case BC_SUB:case BC_MUL:case BC_DIV:case BC_EQ:case BC_NE:case BC_GT:case BC_LT:case BC_GE:case BC_LE:{
+                Valor b=pop(s),a=pop(s);
+                if(o==BC_ADD){if(a.tipo==VAL_TEXTO||b.tipo==VAL_TEXTO)push(Valor::criarTexto(a.paraTexto()+b.paraTexto()));else if(a.tipo==VAL_INTEIRO&&b.tipo==VAL_INTEIRO)push(Valor::criarInteiro(a.inteiro+b.inteiro));else push(Valor::criarDecimal(a.paraNumero()+b.paraNumero()));}
+                else if(o==BC_SUB){if(a.tipo==VAL_INTEIRO&&b.tipo==VAL_INTEIRO)push(Valor::criarInteiro(a.inteiro-b.inteiro));else push(Valor::criarDecimal(a.paraNumero()-b.paraNumero()));}
+                else if(o==BC_MUL){if(a.tipo==VAL_INTEIRO&&b.tipo==VAL_INTEIRO)push(Valor::criarInteiro(a.inteiro*b.inteiro));else push(Valor::criarDecimal(a.paraNumero()*b.paraNumero()));}
+                else if(o==BC_DIV){if(b.paraNumero()==0)throw ErroRuntime("Divisão por zero",line);push(Valor::criarDecimal(a.paraNumero()/b.paraNumero()));}
+                else if(o==BC_EQ)push(Valor::criarBooleano(a.paraTexto()==b.paraTexto()));
+                else if(o==BC_NE)push(Valor::criarBooleano(a.paraTexto()!=b.paraTexto()));
+                else if(o==BC_GT)push(Valor::criarBooleano(a.paraNumero()>b.paraNumero()));
+                else if(o==BC_LT)push(Valor::criarBooleano(a.paraNumero()<b.paraNumero()));
+                else if(o==BC_GE)push(Valor::criarBooleano(a.paraNumero()>=b.paraNumero()));
+                else push(Valor::criarBooleano(a.paraNumero()<=b.paraNumero()));break;}
+            case BC_NEG:{Valor v=pop(s);push(v.tipo==VAL_INTEIRO?Valor::criarInteiro(-v.inteiro):Valor::criarDecimal(-v.paraNumero()));break;}
+            case BC_NOT:push(Valor::criarBooleano(!pop(s).paraBooleano()));break;
+            case BC_PRINT:std::cout<<pop(s).paraTexto()<<std::endl;break;
+            case BC_JUMP:ip=read32(code,ip);break;
+            case BC_JUMP_FALSE:{uint32_t d=read32(code,ip);if(!pop(s).paraBooleano())ip=d;break;}
+            case BC_CALL:{const Valor&n=cst(read32(code,ip));uint32_t count=read32(code,ip);if(n.tipo!=VAL_TEXTO||count>s.size())throw ErroRuntime("Chamada inválida no BRC1",line);std::vector<Valor>a(count);for(size_t i=count;i>0;--i)a[i-1]=pop(s);push(chamar(n.texto,a,globals));break;}
+            case BC_RETURN:if(!inFunction)throw ErroRuntime("'devolva' fora de função no BRC1",line);return s.empty()?Valor::criarNulo():pop(s);
+            case BC_ASSERT:if(!pop(s).paraBooleano())throw ErroRuntime("A condição de 'espere' falhou",line);break;
+            case BC_HALT:return s.empty()?Valor::criarNulo():s.back();
+            default:throw ErroRuntime("Opcode não implementado",line);
+        }}return s.empty()?Valor::criarNulo():s.back();
+    }
+public:
+    void carregar(const std::string&path){
+        std::ifstream f(path,std::ios::binary);if(!f)throw std::runtime_error("Não foi possível abrir "+path);
+        std::vector<uint8_t>b((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>());
+        if(b.size()<16||b.size()>64u*1024u*1024u)throw std::runtime_error("BRC1: tamanho de arquivo inválido");
+        if(b[0]!='B'||b[1]!='R'||b[2]!='C'||b[3]!='1')throw std::runtime_error("Assinatura BRC1 ausente");
+        std::vector<uint8_t>hb(b.begin()+4,b.begin()+16);BCReader h(hb);if(h.u16()!=1||h.u16()!=0)throw std::runtime_error("Versão BRC1 não suportada");
+        uint32_t size=h.u32(),hash=h.u32();if(size!=b.size()-16)throw std::runtime_error("Tamanho BRC1 inconsistente");
+        std::vector<uint8_t>p(b.begin()+16,b.end());if(bcHash(p)!=hash)throw std::runtime_error("Checksum BRC1 inválido");
+        BCReader r(p);uint32_t nc=r.u32();if(nc>1000000)throw std::runtime_error("Tabela de constantes BRC1 muito grande");
+        constantes.clear();for(uint32_t i=0;i<nc;++i){uint8_t t=r.u8();Valor v;
+            if(t==0)v=Valor::criarInteiro(static_cast<int64_t>(r.u64()));
+            else if(t==1){uint64_t bits=r.u64();double d=0;std::memcpy(&d,&bits,8);v=Valor::criarDecimal(d);}
+            else if(t==2)v=Valor::criarTexto(r.str());else if(t==3){uint8_t x=r.u8();if(x>1)throw std::runtime_error("Booleano BRC1 inválido");v=Valor::criarBooleano(x!=0);}
+            else if(t==4)v=Valor::criarNulo();else throw std::runtime_error("Tipo de constante BRC1 desconhecido");constantes.push_back(v);}
+        uint32_t nf=r.u32();if(nf>100000)throw std::runtime_error("Muitas funções BRC1");funcoes.clear();
+        for(uint32_t i=0;i<nf;++i){FuncaoBC x;x.nome=r.str();uint32_t np=r.u32();if(np>10000)throw std::runtime_error("Muitos parâmetros BRC1");for(uint32_t j=0;j<np;++j)x.params.push_back(r.str());uint32_t n=r.u32();if(n>16u*1024u*1024u)throw std::runtime_error("Função BRC1 grande demais");x.codigo=r.bytes(n);validar(x.codigo,constantes.size());if(funcoes.count(x.nome))throw std::runtime_error("Função duplicada no BRC1");funcoes.emplace(x.nome,std::move(x));}
+        uint32_t n=r.u32();if(n>16u*1024u*1024u)throw std::runtime_error("Código principal BRC1 grande demais");principal=r.bytes(n);if(r.left()!=0)throw std::runtime_error("Bytes excedentes no BRC1");validar(principal,constantes.size());
+    }
+    void executar(){std::map<std::string,Valor>g;executar(principal,g,nullptr,false);}
+};
+
 // ===================== HTTP SERVER =====================
 class ServidorHTTP {
 private:
@@ -2246,6 +2473,8 @@ int main(int argc, char* argv[]) {
             std::cout << "Runtime BR Nativo v" << VERSAO_BR << std::endl;
             std::cout << "\nUso: br <arquivo.br> [argumentos...]" << std::endl;
             std::cout << "  br -i                Modo interativo (REPL)" << std::endl;
+            std::cout << "  br compilar a.br -o a.brc  Compila para BRC1" << std::endl;
+            std::cout << "  br arquivo.brc       Executa bytecode" << std::endl;
             std::cout << "  br -c \"código\"      Executar código de uma linha" << std::endl;
             std::cout << "  br --help            Exibir ajuda" << std::endl;
             std::cout << "  br --version         Exibir versão" << std::endl;
@@ -2257,6 +2486,8 @@ int main(int argc, char* argv[]) {
             std::cout << "Runtime BR Nativo v" << VERSAO_BR << std::endl;
             std::cout << "\nComandos:" << std::endl;
             std::cout << "  br arquivo.br        Executa um programa BR" << std::endl;
+            std::cout << "  br arquivo.brc       Executa bytecode BRC1" << std::endl;
+            std::cout << "  br compilar a.br -o a.brc  Compila BRC1" << std::endl;
             std::cout << "  br -i                Modo interativo (REPL)" << std::endl;
             std::cout << "  br -c \"código\"      Executa código de uma linha" << std::endl;
             std::cout << "  br --help            Exibe ajuda" << std::endl;
@@ -2273,6 +2504,19 @@ int main(int argc, char* argv[]) {
             std::cout << "JIT, GC e especialização permanecem desativados até integração e testes próprios." << std::endl;
             return 0;
         }
+        if (comando == "compilar") {
+            if (argc < 3) { std::cerr << "Uso: br compilar <arquivo.br> [-o saida.brc]" << std::endl; return 2; }
+            std::string origem=argv[2],destino;
+            if(argc>=5&&std::string(argv[3])=="-o")destino=argv[4];
+            else {size_t p=origem.find_last_of('.');destino=(p==std::string::npos?origem:origem.substr(0,p))+".brc";}
+            if(!ServicoArquivo::existe(origem)){std::cerr<<"Arquivo não encontrado: "<<origem<<std::endl;return 1;}
+            std::string fonte=ServicoArquivo::ler(origem);if(fonte.empty()){std::cerr<<"Arquivo vazio."<<std::endl;return 1;}
+            LexerBR lexer(fonte);auto tokens=lexer.tokenizar();ParserBR parser(tokens);auto ast=parser.parse();
+            if(parser.temErros()){for(const auto&e:parser.getErros())std::cerr<<e<<std::endl;return 1;}
+            CompiladorBRC1 c;c.compilar(ast.get());c.salvar(destino);
+            std::cout<<"BRC1 criado: "<<destino<<" | constantes "<<c.constantesCount()<<" | funções "<<c.funcoesCount()<<" | código "<<c.bytesCount()<<" bytes"<<std::endl;return 0;
+        }
+        if(comando=="--quiet"&&argc<3){std::cerr<<"Uso: br --quiet <arquivo.br|arquivo.brc>"<<std::endl;return 2;}
         if (comando == "-i") { executarREPL(); return 0; }
         if (comando == "-c" && argc > 2) {
             std::string codigo = argv[2];
@@ -2282,15 +2526,19 @@ int main(int argc, char* argv[]) {
             VMBR vm; vm.executar(ast.get()); return 0;
         }
         
-        std::string caminho = comando;
-        if (!ServicoArquivo::existe(caminho)) { std::cerr << "Erro: Arquivo '" << caminho << "' não encontrado." << std::endl; return 1; }
-        
-        std::string codigo = ServicoArquivo::ler(caminho);
-        if (codigo.empty()) { std::cerr << "Erro: Arquivo vazio." << std::endl; return 1; }
-        
-        std::cout << "Executando " << caminho << "..." << std::endl;
-        std::cout << "----------------------------------------" << std::endl;
-        
+        const bool quieto=(comando=="--quiet");
+        std::string caminho=quieto?argv[2]:comando;
+        if(!ServicoArquivo::existe(caminho)){std::cerr<<"Erro: Arquivo '"<<caminho<<"' não encontrado."<<std::endl;return 1;}
+        if(caminho.size()>=4&&caminho.substr(caminho.size()-4)==".brc"){
+            VMBRC1 vm;vm.carregar(caminho);
+            if(!quieto){std::cout<<"Executando bytecode "<<caminho<<"..."<<std::endl<<"----------------------------------------"<<std::endl;}
+            vm.executar();
+            if(!quieto){std::cout<<"----------------------------------------"<<std::endl<<"Execução BRC1 concluída com sucesso!"<<std::endl;}
+            return 0;
+        }
+        std::string codigo=ServicoArquivo::ler(caminho);
+        if(codigo.empty()){std::cerr<<"Erro: Arquivo vazio."<<std::endl;return 1;}
+        if(!quieto)std::cout<<"Executando "<<caminho<<"..."<<std::endl<<"----------------------------------------"<<std::endl;
         LexerBR lexer(codigo); auto tokens = lexer.tokenizar();
         ParserBR parser(tokens); auto ast = parser.parse();
         if (parser.temErros()) { for (auto& e : parser.getErros()) std::cerr << e << std::endl; return 1; }
@@ -2302,8 +2550,7 @@ int main(int argc, char* argv[]) {
         VMBR vm(diretorioBase);
         vm.executar(ast.get());
         
-        std::cout << "----------------------------------------" << std::endl;
-        std::cout << "Execução concluída com sucesso!" << std::endl;
+        if(!quieto)std::cout<<"----------------------------------------"<<std::endl<<"Execução concluída com sucesso!"<<std::endl;
         
     } catch (const ErroRuntime& e) {
         std::cerr << "Erro [Linha " << e.linha << "]: " << e.mensagem << std::endl;
