@@ -27,6 +27,13 @@ fim
 resultadoAsync é aguarde calcularEmSegundoPlano(7)
 espere resultadoAsync igual a 21
 
+mensagemParalela é "execução isolada"
+execute em paralelo
+    mostre mensagemParalela
+    mostre mensagemParalela
+    mostre mensagemParalela
+fim
+
 função gerarValores recebendo inicio
     devolva yield inicio
     devolva yield inicio + 1
