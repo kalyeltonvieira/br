@@ -1,0 +1,40 @@
+# Métodos de tarefa em classes: execução assíncrona e herança no BRC1.
+
+classe Operacoes
+    função construtor recebendo base
+        isto.base é base
+    fim
+
+    tarefa somar recebendo valor
+        devolva isto.base + valor
+    fim
+
+    tarefa falhar
+        lance "falha de tarefa"
+    fim
+fim
+
+classe OperacoesAvancadas herda Operacoes
+    tarefa multiplicar recebendo fator
+        devolva isto.base * fator
+    fim
+fim
+
+operacoes é OperacoesAvancadas(20)
+
+somaPendente é operacoes.somar(22)
+produtoPendente é operacoes.multiplicar(2)
+
+soma é aguarde somaPendente
+produto é aguarde produtoPendente
+
+espere soma igual a 42
+espere produto igual a 40
+mostre "soma=" + soma
+mostre "produto=" + produto
+
+tente
+    resultadoFalho é aguarde operacoes.falhar()
+capture erroTarefa
+    espere erroTarefa.contem("falha de tarefa")
+fim

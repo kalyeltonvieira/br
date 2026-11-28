@@ -60,7 +60,7 @@ O leitor mantém compatibilidade com arquivos BRC1 v1.0 a v1.5.
 - Classes, construtores, métodos de instância, campos dinâmicos via `isto` e herança.
 - Módulos embutidos no `.brc`, dependências transitivas, imports relativos ao módulo importador, aliases, imports seletivos e cache de inicialização.
 - Imports seletivos com `de "modulo" importe simbolo`, inclusive dentro de blocos e funções; detecção de ciclos.
-- Tarefas declaradas com `tarefa`, executadas em thread de trabalho, e sincronização com `aguarde`.
+- Tarefas declaradas com `tarefa`, inclusive como métodos de classe (com herança), executadas em thread de trabalho, e sincronização com `aguarde`.
 - `execute em paralelo`: compila cada instrução do bloco como uma unidade independente, executa em threads com snapshot dos escopos e coleta os resultados em ordem de declaração.
 - Generators com `yield`, coletados como lista ordenada.
 - List comprehensions com filtro: `[expressao para item em colecao se condicao]`.
@@ -74,7 +74,7 @@ não devem ser confundidos com suporte integral do runtime interpretado:
 
 - Generators são avaliados imediatamente e retornam uma lista. Ainda não são iteradores preguiçosos que suspendem e retomam a função.
 - `aguarde` bloqueia até a tarefa terminar; ainda não existe scheduler cooperativo, cancelamento ou integração com I/O assíncrono.
-- Tarefas aninhadas e declarações de tarefa dentro de classes ainda não são suportadas.
+- Declarações de tarefa aninhadas dentro de funções ou de outras tarefas ainda não são suportadas.
 - `execute em paralelo` usa snapshots isolados: mutações realizadas pelas threads não são mescladas de volta ao escopo original. A ordem de escrita concorrente no terminal pode variar. O bloco continua sendo uma instrução, não uma expressão que expõe a lista de resultados.
 - Decorators, f-strings, pattern matching, break/continue, generators lazy e outras construções da gramática ainda não fazem parte do subconjunto compilado.
 - O protocolo `contexto` reconhece `entrar` e `sair`; ainda não implementa supressão de exceções pelo retorno do método de saída.
@@ -95,6 +95,8 @@ a saída:
 - `runtime/tests/fase4_ciclo.br`: rejeição de importação circular.
 - `runtime/tests/fase4_recursos_adicionais.br`: imports seletivos/aninhados, async,
   paralelo, generators, comprehensions, mutação de listas/registros, captura e contexto.
+- `runtime/tests/fase4_tarefas_em_classes.br`: métodos de tarefa em classes e herança,
+  resultados assíncronos e propagação de exceções.
 - `runtime/tests/fase1_nativa.br`: runtime nativo e serviços.
 
 O workflow `BR CI` valida o build e a equivalência BRC1 em Linux e Windows/MinGW,

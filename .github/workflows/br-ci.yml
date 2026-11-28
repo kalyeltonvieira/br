@@ -63,6 +63,11 @@ jobs:
           ./bin/br --quiet build/fase4_recursos_adicionais.brc > bytecode-recursos.out
           diff -u source-recursos.out bytecode-recursos.out
 
+          ./bin/br --quiet runtime/tests/fase4_tarefas_em_classes.br > source-tarefas.out
+          ./bin/br compilar runtime/tests/fase4_tarefas_em_classes.br -o build/fase4_tarefas_em_classes.brc
+          ./bin/br --quiet build/fase4_tarefas_em_classes.brc > bytecode-tarefas.out
+          diff -u source-tarefas.out bytecode-tarefas.out
+
   runtime-nativo-windows:
     runs-on: windows-latest
     steps:
@@ -121,3 +126,11 @@ jobs:
           $bytecodeRecursos = & .\bin\br.exe --quiet build\fase4_recursos_adicionais.brc
           if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 dos recursos adicionais falhou" }
           if (($sourceRecursos -join "`n") -cne ($bytecodeRecursos -join "`n")) { throw "A saída dos recursos adicionais BR e BRC1 divergiu" }
+
+          $sourceTarefas = & .\bin\br.exe --quiet runtime\tests\fase4_tarefas_em_classes.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada de tarefas em classes falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase4_tarefas_em_classes.br -o build\fase4_tarefas_em_classes.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 de tarefas em classes falhou" }
+          $bytecodeTarefas = & .\bin\br.exe --quiet build\fase4_tarefas_em_classes.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 de tarefas em classes falhou" }
+          if (($sourceTarefas -join "`n") -cne ($bytecodeTarefas -join "`n")) { throw "A saída de tarefas em classes BR e BRC1 divergiu" }

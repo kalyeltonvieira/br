@@ -1720,8 +1720,9 @@ private:
                 }
                 for (auto& f : no->filhos) {
                     if (f->tipo == NO_IDENTIFICADOR) cls->campos.push_back(f->nome);
-                    if (f->tipo == NO_FUNCAO) {
+                    if (f->tipo == NO_FUNCAO || f->tipo == NO_TAREFA) {
                         auto fn = std::make_shared<FuncaoBR>(f->nome);
+                        fn->eTarefa = (f->tipo == NO_TAREFA);
                         fn->eGeradora = ASTContemYield(f.get());
                         for (auto& p : f->filhos) if (p->tipo == NO_IDENTIFICADOR) fn->parametros.push_back(p->nome);
                         fn->corpoAST = f.get();
@@ -2579,11 +2580,11 @@ void CompiladorBRC1::classe(const NoAST*n) {
     for(const auto& filho:n->filhos) {
         if(!filho)continue;
         if(filho->tipo==NO_IDENTIFICADOR)c.campos.push_back(filho->nome);
-        else if(filho->tipo==NO_FUNCAO) {
+        else if(filho->tipo==NO_FUNCAO||filho->tipo==NO_TAREFA) {
             const std::string codigo="__br_metodo_"+c.nome+"_"+filho->nome;
             if(c.metodos.count(filho->nome))falha(filho.get(),"método duplicado "+filho->nome);
             c.metodos[filho->nome]=codigo;
-            func(filho.get(),codigo);
+            func(filho.get(),codigo,filho->tipo==NO_TAREFA);
         } else falha(filho.get(),"declaração de classe não suportada no BRC1 v1.1");
     }
     classes.emplace(c.nome,std::move(c));
