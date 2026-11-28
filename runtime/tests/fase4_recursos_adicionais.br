@@ -61,9 +61,8 @@ espere perfil.versao igual a 2
 tente
     valorInvalido é 10 / 0
 capture mensagem
-    erroCapturado é mensagem
+    espere mensagem.contem("Divisão por zero")
 fim
-espere erroCapturado.contem("Divisão por zero")
 
 classe RecursoTeste
     função construtor
