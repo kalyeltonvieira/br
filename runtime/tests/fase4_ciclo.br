@@ -1,0 +1,3 @@
+importar "modulos/circular_a" como circular
+
+mostre circular.valor_a()
