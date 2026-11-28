@@ -2789,12 +2789,23 @@ class VMBRC1 {
         std::vector<Valor>s;std::vector<std::map<std::string,Valor>> scopes;if(locals)scopes.push_back(*locals);size_t ip=0;int line=0;
         auto push=[&](const Valor&v){if(s.size()>=MAX_PILHA)throw ErroRuntime("Pilha BRC1 excedida",line);s.push_back(v);};
         auto get=[&](const std::string&n)->Valor{for(auto i=scopes.rbegin();i!=scopes.rend();++i){auto x=i->find(n);if(x!=i->end())return x->second;}auto g=globals.find(n);if(g!=globals.end())return g->second;throw ErroRuntime("Variável '"+n+"' não definida no BRC1",line);};
-        while(ip<code.size()){uint8_t o=code[ip++];switch(o){
+        struct HandlerBC {uint32_t destino;std::string variavel;size_t pilha;size_t escopos;};
+        std::vector<HandlerBC> handlers;
+        std::string ultimaCaptura;
+        while(ip<code.size()){
+          try {
+            uint8_t o=code[ip++];switch(o){
             case BC_LINE:line=static_cast<int>(read32(code,ip));break;
             case BC_CONST:push(cst(read32(code,ip)));break;
             case BC_LOAD:{const Valor&n=cst(read32(code,ip));if(n.tipo!=VAL_TEXTO)throw ErroRuntime("Nome de variável inválido",line);push(get(n.texto));break;}
             case BC_STORE:{const Valor&n=cst(read32(code,ip));if(n.tipo!=VAL_TEXTO)throw ErroRuntime("Nome de atribuição inválido",line);Valor v=pop(s);if(scopes.empty())globals[n.texto]=v;else scopes.back()[n.texto]=v;break;}
             case BC_POP:(void)pop(s);break;
+            case BC_LIST_NEW:push(Valor::criarLista());break;
+            case BC_LIST_APPEND: {
+                Valor item=pop(s),lista=pop(s);
+                if(lista.tipo!=VAL_LISTA)throw ErroRuntime("A operação adicionar exige uma lista",line);
+                lista.lista.push_back(item);push(lista);break;
+            }
             case BC_ADD:case BC_SUB:case BC_MUL:case BC_DIV:case BC_EQ:case BC_NE:case BC_GT:case BC_LT:case BC_GE:case BC_LE:{
                 Valor b=pop(s),a=pop(s);
                 if(o==BC_ADD){if(a.tipo==VAL_TEXTO||b.tipo==VAL_TEXTO)push(Valor::criarTexto(a.paraTexto()+b.paraTexto()));else if(a.tipo==VAL_INTEIRO&&b.tipo==VAL_INTEIRO)push(Valor::criarInteiro(a.inteiro+b.inteiro));else push(Valor::criarDecimal(a.paraNumero()+b.paraNumero()));}
@@ -2813,6 +2824,49 @@ class VMBRC1 {
             case BC_JUMP:ip=read32(code,ip);break;
             case BC_JUMP_FALSE:{uint32_t d=read32(code,ip);if(!pop(s).paraBooleano())ip=d;break;}
             case BC_CALL:{const Valor&n=cst(read32(code,ip));uint32_t count=read32(code,ip);if(n.tipo!=VAL_TEXTO||count>s.size())throw ErroRuntime("Chamada inválida no BRC1",line);std::vector<Valor>a(count);for(size_t i=count;i>0;--i)a[i-1]=pop(s);push(chamar(n.texto,a,globals));break;}
+            case BC_AWAIT: {
+                Valor aguardado=pop(s);
+                if(aguardado.tipo==VAL_TAREFA&&aguardado.tarefa) {
+                    if(!aguardado.tarefa->futuro.valid())throw ErroRuntime("Tarefa inválida ou já consumida",line);
+                    push(aguardado.tarefa->futuro.get());
+                } else push(aguardado);
+                break;
+            }
+            case BC_YIELD:
+                if(!valoresYield)throw ErroRuntime("yield fora de generator no BRC1",line);
+                valoresYield->push_back(pop(s));break;
+            case BC_TRY_BEGIN: {
+                uint32_t destino=read32(code,ip),nome=read32(code,ip);
+                const Valor& variavel=cst(nome);
+                if(variavel.tipo!=VAL_TEXTO)throw ErroRuntime("Nome de captura inválido",line);
+                handlers.push_back({destino,variavel.texto,s.size(),scopes.size()});break;
+            }
+            case BC_TRY_END:
+                if(handlers.empty())throw ErroRuntime("Pilha de captura BRC1 inválida",line);
+                handlers.pop_back();break;
+            case BC_RETHROW:
+                if(ultimaCaptura.empty())throw ErroRuntime("Não há erro capturado para relançar",line);
+                throw ErroRuntime(ultimaCaptura,line);
+            case BC_CONTEXT_ENTER: {
+                const Valor& nomeRecurso=cst(read32(code,ip));
+                const Valor& nomeVariavel=cst(read32(code,ip));
+                if(nomeRecurso.tipo!=VAL_TEXTO||nomeVariavel.tipo!=VAL_TEXTO)throw ErroRuntime("Metadados de contexto inválidos",line);
+                Valor recurso=get(nomeRecurso.texto),valorContexto=recurso;
+                if(recurso.tipo==VAL_INSTANCIA&&recurso.classe&&recurso.classe->metodos.count("entrar"))
+                    valorContexto=chamarMetodo(recurso,"entrar",{},globals);
+                if(valorContexto.tipo==VAL_NULO)valorContexto=recurso;
+                if(scopes.empty())globals[nomeVariavel.texto]=valorContexto;
+                else scopes.back()[nomeVariavel.texto]=valorContexto;
+                break;
+            }
+            case BC_CONTEXT_EXIT: {
+                const Valor& nomeRecurso=cst(read32(code,ip));
+                if(nomeRecurso.tipo!=VAL_TEXTO)throw ErroRuntime("Recurso de contexto inválido",line);
+                Valor recurso=get(nomeRecurso.texto);
+                if(recurso.tipo==VAL_INSTANCIA&&recurso.classe&&recurso.classe->metodos.count("sair"))
+                    (void)chamarMetodo(recurso,"sair",{},globals);
+                break;
+            }
             case BC_IMPORT: {
                 uint32_t id=read32(code,ip);
                 if(id>=modulos.size())throw ErroRuntime("Índice de módulo inválido no BRC1",line);
@@ -2856,6 +2910,21 @@ class VMBRC1 {
                 if(obj.tipo==VAL_INSTANCIA&&obj.camposInstancia)(*obj.camposInstancia)[name.texto]=value;
                 else throw ErroRuntime("Atribuição de propriedade requer uma instância",line);break;
             }
+            case BC_SET_PROPERTY_ROOT: {
+                const Valor&name=cst(read32(code,ip));const Valor&root=cst(read32(code,ip));
+                Valor value=pop(s),obj=pop(s);
+                if(name.tipo!=VAL_TEXTO||root.tipo!=VAL_TEXTO)throw ErroRuntime("Atribuição de propriedade inválida",line);
+                if(obj.tipo==VAL_INSTANCIA&&obj.camposInstancia)(*obj.camposInstancia)[name.texto]=value;
+                else if(obj.tipo==VAL_REGISTRO)obj.registro[name.texto]=value;
+                else throw ErroRuntime("Atribuição de propriedade exige registro ou instância",line);
+                bool atualizado=false;
+                for(auto it=scopes.rbegin();it!=scopes.rend();++it) {
+                    auto local=it->find(root.texto);
+                    if(local!=it->end()){local->second=obj;atualizado=true;break;}
+                }
+                if(!atualizado)globals[root.texto]=obj;
+                break;
+            }
             case BC_INDEX: {
                 Valor index=pop(s),obj=pop(s);int i=static_cast<int>(index.paraNumero());
                 if(obj.tipo==VAL_LISTA){if(i<0||i>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista",line);push(obj.lista[static_cast<size_t>(i)]);}
@@ -2889,7 +2958,30 @@ class VMBRC1 {
             case BC_SCOPE_OUT:if(scopes.empty())throw ErroRuntime("Escopo BRC1 inválido",line);scopes.pop_back();break;
             case BC_HALT:return s.empty()?Valor::criarNulo():s.back();
             default:throw ErroRuntime("Opcode não implementado",line);
-        }}return s.empty()?Valor::criarNulo():s.back();
+            }
+          } catch(const ErroRuntime& erro) {
+              if(handlers.empty())throw;
+              HandlerBC handler=handlers.back();handlers.pop_back();
+              if(s.size()>handler.pilha)s.resize(handler.pilha);
+              if(scopes.size()>handler.escopos)scopes.resize(handler.escopos);
+              ultimaCaptura=erro.mensagem;
+              Valor mensagem=Valor::criarTexto(erro.mensagem);
+              if(scopes.empty())globals[handler.variavel]=mensagem;
+              else scopes.back()[handler.variavel]=mensagem;
+              ip=handler.destino;
+          } catch(const std::exception& erro) {
+              if(handlers.empty())throw;
+              HandlerBC handler=handlers.back();handlers.pop_back();
+              if(s.size()>handler.pilha)s.resize(handler.pilha);
+              if(scopes.size()>handler.escopos)scopes.resize(handler.escopos);
+              ultimaCaptura=erro.what();
+              Valor mensagem=Valor::criarTexto(ultimaCaptura);
+              if(scopes.empty())globals[handler.variavel]=mensagem;
+              else scopes.back()[handler.variavel]=mensagem;
+              ip=handler.destino;
+          }
+        }
+        return s.empty()?Valor::criarNulo():s.back();
     }
 public:
     void carregar(const std::string&path){
