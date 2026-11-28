@@ -109,3 +109,4 @@ jobs:
           Write-Host $cycleText
           if ($cycleExitCode -eq 0) { throw "A importação circular deveria falhar" }
           if ($cycleText -notmatch "circular") { throw "O erro de ciclo não foi identificado corretamente" }
+          $global:LASTEXITCODE = 0
