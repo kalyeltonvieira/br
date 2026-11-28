@@ -2698,7 +2698,7 @@ void CompiladorBRC1::stmt(const NoAST*n){
             if(n->filhos.empty())falha(n,"declaração sem valor");
             expr(n->filhos[0].get());opArg(BC_DEFINE,static_cast<uint32_t>(texto(nomeGlobal(n->nome))));return;
         case NO_ATRIBUICAO:
-            if(n->nome=="__propriedade__") {
+            if(n->nome=="__propriedade__"||n->nome=="__indice__") {
                 if(n->filhos.size()!=2||!n->filhos[0]||n->filhos[0]->tipo!=NO_ACESSO_PROPRIEDADE||n->filhos[0]->filhos.empty())
                     falha(n,"atribuição de propriedade inválida");
                 const NoAST* receptor=n->filhos[0]->filhos[0].get();
@@ -3116,6 +3116,27 @@ class VMBRC1 {
                 if(!atualizado)globals[root.texto]=obj;
                 break;
             }
+            case BC_SET_INDEX_ROOT: {
+                const Valor&root=cst(read32(code,ip));
+                if(root.tipo!=VAL_TEXTO)throw ErroRuntime("Variável de lista inválida",line);
+                Valor value=pop(s),index=pop(s),obj=pop(s);
+                if(obj.tipo!=VAL_LISTA)throw ErroRuntime("Atribuição por índice exige lista",line);
+                int i=static_cast<int>(index.paraNumero());
+                if(i<0||i>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista",line);
+                obj.lista[static_cast<size_t>(i)]=value;
+                bool atualizado=false;
+                for(auto it=scopes.rbegin();it!=scopes.rend();++it) {
+                    auto local=it->find(root.texto);
+                    if(local!=it->end()){local->second=obj;atualizado=true;break;}
+                }
+                if(!atualizado) {
+                    auto global=globals.find(root.texto);
+                    if(global!=globals.end())global->second=obj;
+                    else if(scopes.empty())globals[root.texto]=obj;
+                    else scopes.back()[root.texto]=obj;
+                }
+                break;
+            }
             case BC_INDEX: {
                 Valor index=pop(s),obj=pop(s);int i=static_cast<int>(index.paraNumero());
                 if(obj.tipo==VAL_LISTA){if(i<0||i>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista",line);push(obj.lista[static_cast<size_t>(i)]);}
@@ -3127,6 +3148,28 @@ class VMBRC1 {
                 if(name.tipo!=VAL_TEXTO||n+1>s.size())throw ErroRuntime("Chamada de método inválida",line);
                 std::vector<Valor>args(n);for(size_t i=n;i>0;--i)args[i-1]=pop(s);Valor obj=pop(s);
                 push(chamarMetodo(obj,name.texto,args,globals));break;
+            }
+            case BC_METHOD_ROOT: {
+                const Valor&name=cst(read32(code,ip));uint32_t n=read32(code,ip);
+                const Valor&root=cst(read32(code,ip));
+                if(name.tipo!=VAL_TEXTO||root.tipo!=VAL_TEXTO||n+1>s.size())
+                    throw ErroRuntime("Chamada de método mutável inválida",line);
+                std::vector<Valor>args(n);
+                for(size_t i=n;i>0;--i)args[i-1]=pop(s);
+                Valor obj=pop(s);
+                Valor resultado=chamarMetodo(obj,name.texto,args,globals);
+                bool atualizado=false;
+                for(auto it=scopes.rbegin();it!=scopes.rend();++it) {
+                    auto local=it->find(root.texto);
+                    if(local!=it->end()){local->second=obj;atualizado=true;break;}
+                }
+                if(!atualizado) {
+                    auto global=globals.find(root.texto);
+                    if(global!=globals.end())global->second=obj;
+                    else if(scopes.empty())globals[root.texto]=obj;
+                    else scopes.back()[root.texto]=obj;
+                }
+                push(resultado);break;
             }
             case BC_CLASS: {
                 const Valor&name=cst(read32(code,ip));if(name.tipo!=VAL_TEXTO)throw ErroRuntime("Nome de classe inválido",line);
