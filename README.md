@@ -1,5 +1,5 @@
 # Linguagem BR - Programação em Português Brasileiro
-**Runtime C++ nativo — Fase 4 ampliada (BRC1 v1.3)** | **Validado em Linux e Windows**
+**Runtime C++ nativo — BRC1 v1.6** | **Validado em Linux e Windows**
 
 ---
 
@@ -905,9 +905,9 @@ Sem chaves `{}` ou ponto e vírgula `;`. A indentação define o escopo.
 - [x] 10 exemplos executáveis
 - [x] **SQLite nativo no runtime C++** (`runtime/src/sqlite_servico.cpp`)
 - [x] **GUI nativa (Qt)** (`runtime/include/servico_gui_qt.h/cpp`)
-- [x] **Compilador e VM BRC1 v1.3 no runtime oficial** (`CompiladorBRC1`/`VMBRC1` em `runtime/src/main.cpp`): subconjunto validado em Linux e Windows; veja os limites em `runtime/README.md`.
-- [x] **Compilador BRC1 CLI** (`br compilar arquivo.br -o arquivo.brc`): integrado ao lexer/parser C++ oficial, com imports recursivos, seletivos, async/await e outros recursos documentados.
-- [ ] **Cobertura integral da linguagem no BRC1**: decorators, execução paralela, generators lazy, operações mutáveis completas de listas, scheduler cooperativo e recursos restantes ainda não estão no subconjunto compilado.
+- [x] **Compilador e VM BRC1 v1.6 no runtime oficial** (`CompiladorBRC1`/`VMBRC1` em `runtime/src/main.cpp`): subconjunto validado em Linux e Windows; veja os limites em `runtime/README.md`.
+- [x] **Compilador BRC1 CLI** (`br compilar arquivo.br -o arquivo.brc`): integrado ao lexer/parser C++ oficial; inclui módulos seletivos/aninhados, async/await, generators eager, comprehensions, exceções, contexto, listas mutáveis e execução paralela com snapshots.
+- [ ] **Cobertura integral da linguagem no BRC1**: decorators, f-strings, generators lazy, scheduler cooperativo, cancelamento de tarefas, break/continue e outras construções restantes ainda não estão no subconjunto compilado.
 - [x] **IA de execução nativa** (`runtime/include/servico_ia.h/cpp`)
 - [x] **Agentes autônomos persistentes** (integrado no serviço IA)
 - [x] **Geração de código por IA** (funções no serviço IA)
@@ -959,4 +959,4 @@ Criado com ❤️ para a comunidade brasileira de programação.
 
 **Última atualização**: 28/11/2026  
 **Runtime**: C++17 nativo, Fases 1 a 4  
-**Status**: BRC1 v1.3 validado em Linux e Windows. A versão adiciona imports seletivos/aninhados, tarefas, generators eager, comprehensions, captura de exceções, contexto e registros mutáveis. A equivalência `.br`/`.brc` passou no CI; o compilador continua sendo um subconjunto documentado da linguagem.
+**Status**: BRC1 v1.6 validado em Linux e Windows. Inclui imports seletivos/aninhados, tarefas, generators eager, comprehensions, exceções explícitas com `lance`, contexto, mutação de listas/registros e `execute em paralelo` com snapshots isolados. A equivalência `.br`/`.brc` passou no CI; o compilador continua sendo um subconjunto documentado da linguagem.
