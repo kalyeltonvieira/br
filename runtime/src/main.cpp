@@ -2079,14 +2079,6 @@ private:
         if (nomeReal.size() >= 2 && nomeReal.front() == '"' && nomeReal.back() == '"')
             nomeReal = nomeReal.substr(1, nomeReal.size() - 2);
 
-        auto existente = modulos.find(nomeReal);
-        if (existente != modulos.end()) {
-            if (existente->second->carregando)
-                throw ErroRuntime("Importação circular detectada ao carregar o módulo '" + nomeReal + "'");
-            definirVariavel(nomeLocal, Valor::criarModulo(existente->second));
-            return Valor::criarNulo();
-        }
-
         std::vector<std::string> caminhos = {
             nomeReal + ".br", "lib/" + nomeReal + ".br", "../lib/" + nomeReal + ".br",
             diretorioBase + "/" + nomeReal + ".br", diretorioBase + "/lib/" + nomeReal + ".br"
@@ -2098,6 +2090,24 @@ private:
         }
         if (caminhoEncontrado.empty())
             throw ErroRuntime("Módulo '" + nomeReal + "' não encontrado");
+
+        std::error_code erroCaminho;
+        std::filesystem::path caminhoCanonico = std::filesystem::weakly_canonical(caminhoEncontrado, erroCaminho);
+        if (erroCaminho) {
+            erroCaminho.clear();
+            caminhoCanonico = std::filesystem::absolute(caminhoEncontrado, erroCaminho);
+            if (erroCaminho) caminhoCanonico = std::filesystem::path(caminhoEncontrado);
+            caminhoCanonico = caminhoCanonico.lexically_normal();
+        }
+        const std::string chaveCache = caminhoCanonico.generic_string();
+
+        auto existente = modulos.find(chaveCache);
+        if (existente != modulos.end()) {
+            if (existente->second->carregando)
+                throw ErroRuntime("Importação circular detectada ao carregar o módulo '" + nomeReal + "'");
+            definirVariavel(nomeLocal, Valor::criarModulo(existente->second));
+            return Valor::criarNulo();
+        }
 
         std::string codigo = ServicoArquivo::ler(caminhoEncontrado);
         LexerBR lexer(codigo);
@@ -2111,7 +2121,7 @@ private:
         mod->caminho = caminhoEncontrado;
         mod->arvore = std::shared_ptr<NoAST>(arvoreUnica.release());
         mod->carregando = true;
-        modulos[nomeReal] = mod;
+        modulos[chaveCache] = mod;
 
         struct GuardaDiretorioModuloBR {
             std::string& destino;
@@ -2151,7 +2161,7 @@ private:
             definirVariavel(nomeLocal, Valor::criarModulo(mod));
             return Valor::criarNulo();
         } catch (...) {
-            modulos.erase(nomeReal);
+            modulos.erase(chaveCache);
             throw;
         }
     }
