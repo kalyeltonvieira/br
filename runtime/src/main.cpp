@@ -1351,6 +1351,15 @@ private:
                         const std::string& prop = acesso->valTexto;
                         if (alvo.tipo == VAL_REGISTRO) {
                             alvo.registro[prop] = valor;
+                            if(acesso->filhos[0]->tipo==NO_IDENTIFICADOR) {
+                                const std::string& raiz=acesso->filhos[0]->nome;
+                                bool atualizado=false;
+                                for(auto it=escopos.rbegin();it!=escopos.rend();++it) {
+                                    auto existente=it->find(raiz);
+                                    if(existente!=it->end()){existente->second=alvo;atualizado=true;break;}
+                                }
+                                if(!atualizado)definirVariavel(raiz,alvo);
+                            }
                         } else if (alvo.tipo == VAL_INSTANCIA && alvo.camposInstancia) {
                             (*alvo.camposInstancia)[prop] = valor;
                         } else {
@@ -1654,7 +1663,24 @@ private:
                 definirVariavel(no->nome, Valor::criarClasse(cls));
                 return Valor::criarNulo();
             }
-            case NO_IMPORTAR: return importarModulo(no->valTexto, no->nome);
+            case NO_IMPORTAR: {
+                if(no->operador!="seletivo")return importarModulo(no->valTexto,no->nome);
+                const std::string oculto="$br_import_seletivo_"+std::to_string(no->linha)+"_"+no->valTexto;
+                (void)importarModulo(no->valTexto,oculto);
+                std::shared_ptr<ModuloBR> modulo;
+                for(auto it=escopos.rbegin();it!=escopos.rend();++it) {
+                    auto valor=it->find(oculto);
+                    if(valor!=it->end()&&valor->second.tipo==VAL_MODULO) {modulo=valor->second.modulo;break;}
+                }
+                if(!modulo)throw ErroRuntime("Não foi possível carregar módulo seletivo '"+no->valTexto+"'",no->linha,no->coluna);
+                for(const auto& simbolo:no->filhos)if(simbolo) {
+                    auto exportado=modulo->exportacoes.find(simbolo->nome);
+                    if(exportado==modulo->exportacoes.end())
+                        throw ErroRuntime("Símbolo '"+simbolo->nome+"' não exportado pelo módulo '"+no->valTexto+"'",simbolo->linha,simbolo->coluna);
+                    definirVariavel(simbolo->valTexto.empty()?simbolo->nome:simbolo->valTexto,exportado->second);
+                }
+                return Valor::criarNulo();
+            }
             case NO_CONTEXT_MANAGER: {
                 auto recurso = executarNo(no->filhos[0].get());
                 Valor valorContexto = recurso;
