@@ -1368,7 +1368,11 @@ private:
                     if (obj.classe && obj.classe->metodos.count(prop)) return Valor::criarFuncao(obj.classe->metodos.at(prop));
                     return Valor::criarNulo();
                 }
-                if (obj.tipo == VAL_LISTA) { try { return obj.lista[std::stoi(prop)]; } catch (...) { return Valor::criarNulo(); } }
+                if (obj.tipo == VAL_LISTA) {
+                    if (prop == "tamanho" || prop == "comprimento")
+                        return Valor::criarInteiro(static_cast<int64_t>(obj.lista.size()));
+                    try { return obj.lista[std::stoi(prop)]; } catch (...) { return Valor::criarNulo(); }
+                }
                 if (obj.tipo == VAL_MODULO && obj.modulo) {
                     auto it = obj.modulo->exportacoes.find(prop);
                     if (it != obj.modulo->exportacoes.end()) return it->second;
