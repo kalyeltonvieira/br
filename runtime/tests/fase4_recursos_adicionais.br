@@ -1,0 +1,96 @@
+# Recursos adicionais do BRC1 v1.3: imports seletivos/locais, async, yield,
+# comprehensions, iteração, exceções, contexto e registros mutáveis.
+
+importar "modulos/matematica" como matematica
+
+se verdadeiro entao
+    importar "modulos/constantes" como constanteLocal
+fim
+
+função usarModuloLocal recebendo numero
+    importar "modulos/constantes" como constanteDaFuncao
+    devolva constanteDaFuncao.duplicar(numero)
+fim
+
+de "modulos/constantes" importe "multiplicador" e "duplicar"
+
+espere matematica.calcular(10) igual a 21
+espere constanteLocal.duplicar(4) igual a 8
+espere usarModuloLocal(5) igual a 10
+espere multiplicador igual a 2
+espere duplicar(6) igual a 12
+
+tarefa calcularEmSegundoPlano recebendo numero
+    devolva numero * 3
+fim
+
+resultadoAsync é aguarde calcularEmSegundoPlano(7)
+espere resultadoAsync igual a 21
+
+função gerarValores recebendo inicio
+    devolva yield inicio
+    devolva yield inicio + 1
+    devolva yield inicio + 2
+fim
+
+gerados é gerarValores(4)
+espere gerados.tamanho igual a 3
+espere gerados[0] igual a 4
+espere gerados[2] igual a 6
+
+dobrados é lista[item * 2 para item em [1, 2, 3, 4] se item maior que 2]
+espere dobrados.tamanho igual a 2
+espere dobrados[0] igual a 6
+
+soma é 0
+para cada item em dobrados
+    soma é soma + item
+fim
+espere soma igual a 14
+
+contador é 0
+conte de 1 ate 3 como indice
+    contador é contador + indice
+fim
+espere contador igual a 6
+
+perfil é {nome: "BR", versao: 1}
+perfil.versao é 2
+espere perfil.versao igual a 2
+
+tente
+    valorInvalido é 10 / 0
+capture mensagem
+    erroCapturado é mensagem
+fim
+espere erroCapturado.contem("Divisão por zero")
+
+classe RecursoTeste
+    função construtor
+        isto.estado é "criado"
+    fim
+
+    função entrar
+        isto.estado é "entrou"
+        devolva isto
+    fim
+
+    função sair
+        isto.estado é "saiu"
+    fim
+fim
+
+recurso é RecursoTeste()
+contexto ativo é recurso como
+    espere ativo.estado igual a "entrou"
+fim
+espere recurso.estado igual a "saiu"
+
+tente
+    contexto ativo é recurso como
+        valorFalho é 1 / 0
+    fim
+capture falhaContexto
+    erroContexto é falhaContexto
+fim
+espere recurso.estado igual a "saiu"
