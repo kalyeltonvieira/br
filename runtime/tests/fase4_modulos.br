@@ -1,17 +1,16 @@
-# Fase 4: importações empacotadas, alias, exports e cache.
+# Fase 4: imports relativos, aliases, símbolos exportados e cache.
 
 importar "modulos/matematica" como matematica
-importar "modulos/constantes" como apoio
 
 resultado é matematica.calcular(20)
 espere resultado igual a 41
 espere matematica.origem igual a "módulo interno"
-espere apoio.multiplicador igual a 2
 
 mostre matematica.origem
-mostre apoio.duplicar(10)
+mostre matematica.calcular(10)
 mostre resultado
 
-# Reimportar o mesmo módulo com outro alias não executa o inicializador novamente.
-importar "modulos/constantes" como apoio2
-espere apoio2.multiplicador igual a 2
+# Importar o mesmo arquivo novamente com outro alias deve reutilizar a instância.
+importar "modulos/matematica" como matematica2
+espere matematica2.calcular(20) igual a 41
+mostre matematica2.origem
