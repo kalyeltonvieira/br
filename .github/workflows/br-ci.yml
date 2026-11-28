@@ -16,6 +16,8 @@ jobs:
         shell: pwsh
         run: |
           python -c "import pathlib, py_compile; arquivos = [p for pasta in ('ferramentas', 'ide_br') for p in pathlib.Path(pasta).rglob('*.py')]; arquivos += [pathlib.Path('br.py')]; [py_compile.compile(str(p), doraise=True) for p in arquivos]"
+      - name: Instalar dependências legadas
+        run: python -m pip install requests
       - name: Rodar testes legados da toolchain
         run: python ferramentas\tester.py testes\automatizados.br
       - name: Validar módulos e controles legados

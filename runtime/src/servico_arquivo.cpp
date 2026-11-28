@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <vector>
 #include <string>
+#include <cstring>
 #include <chrono>
 #include <iomanip>
 #include <sstream>
