@@ -1,0 +1,5 @@
+constante fator é 2
+
+função dobrar_modulo recebendo valor
+    devolva valor * fator
+fim

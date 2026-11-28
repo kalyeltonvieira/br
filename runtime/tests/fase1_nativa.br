@@ -1,0 +1,71 @@
+# Testes de integração do runtime C++ da Fase 1.
+
+função dobrar recebendo valor
+    se valor igual a 0 entao
+        devolva 0
+    fim
+    resultado é valor * 2
+    devolva resultado
+    mostre "ERRO: instrução após devolva foi executada"
+fim
+
+resultado é dobrar(21)
+espere resultado igual a 42
+
+classe Contador
+    função construtor recebendo inicial
+        isto.valor é inicial
+    fim
+
+    função somar recebendo quantidade
+        isto.valor é isto.valor + quantidade
+        devolva isto.valor
+    fim
+fim
+
+classe ContadorAvancado herda Contador
+    função dobrar_valor
+        isto.valor é isto.valor * 2
+        devolva isto.valor
+    fim
+fim
+
+contador é ContadorAvancado(5)
+novo_valor é contador.somar(3)
+espere novo_valor igual a 8
+dobrado é contador.dobrar_valor()
+espere dobrado igual a 16
+
+importar "modulo_fase1" como modulo
+valor_importado é modulo.dobrar_modulo(9)
+espere valor_importado igual a 18
+
+tarefa multiplicar_assincrono recebendo a e b
+    devolva a * b
+fim
+
+promessa é multiplicar_assincrono(6, 7)
+valor_assincrono é aguarde promessa
+espere valor_assincrono igual a 42
+
+classe RecursoTeste
+    função entrar
+        devolva isto
+    fim
+    função sair
+        mostre "recurso finalizado"
+    fim
+fim
+
+recurso é RecursoTeste()
+contexto ativo é recurso como
+    estado é "em uso"
+    espere estado igual a "em uso"
+fim
+
+execute em paralelo
+    resultado_a é dobrar(2)
+    resultado_b é dobrar(3)
+fim
+
+mostre "Fase 1 nativa: testes concluídos"

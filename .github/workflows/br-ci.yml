@@ -5,19 +5,32 @@ on:
   pull_request:
 
 jobs:
-  validar:
+  ferramentas-legadas:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.10"
-      - name: Validar sintaxe Python
-        run: python -m py_compile br.py ferramentas\*.py ide_br\main.py
-      - name: Rodar testes BR
+      - name: Validar sintaxe das ferramentas Python
+        shell: pwsh
+        run: |
+          python -c "import pathlib, py_compile; arquivos = [p for pasta in ('ferramentas', 'ide_br') for p in pathlib.Path(pasta).rglob('*.py')]; arquivos += [pathlib.Path('br.py')]; [py_compile.compile(str(p), doraise=True) for p in arquivos]"
+      - name: Rodar testes legados da toolchain
         run: python ferramentas\tester.py testes\automatizados.br
-      - name: Validar modulos e controles
+      - name: Validar módulos e controles legados
         run: |
           python br.py testes\modulos_importacao.br
           python br.py testes\controle_classe.br
           python br.py testes\contrato_exemplo.br
+
+  runtime-nativo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar compilador C++
+        run: sudo apt-get update && sudo apt-get install -y build-essential
+      - name: Compilar runtime C++ nativo
+        run: make -C runtime build
+      - name: Executar suíte nativa da Fase 1
+        run: ./bin/br runtime/tests/fase1_nativa.br

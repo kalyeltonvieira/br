@@ -15,6 +15,9 @@
 #include <stdexcept>
 #include <regex>
 #include <thread>
+#include <future>
+#include <optional>
+#include <exception>
 #include <chrono>
 #include <iomanip>
 #include <cstdint>
@@ -126,7 +129,8 @@ struct Token {
 
 enum TipoValor {
     VAL_INTEIRO, VAL_DECIMAL, VAL_TEXTO, VAL_BOOLEANO,
-    VAL_NULO, VAL_LISTA, VAL_REGISTRO, VAL_FUNCAO, VAL_CLASSE, VAL_MODULO
+    VAL_NULO, VAL_LISTA, VAL_REGISTRO, VAL_FUNCAO, VAL_CLASSE, VAL_MODULO,
+    VAL_INSTANCIA, VAL_TAREFA
 };
 
 struct ErroRuntime {
@@ -136,25 +140,36 @@ struct ErroRuntime {
 };
 
 struct NoAST;
+struct TarefaBR;
+struct ModuloBR;
 
 struct FuncaoBR {
     std::string nome;
     std::vector<std::string> parametros;
     NoAST* corpoAST;
-    FuncaoBR(const std::string& n) : nome(n), corpoAST(nullptr) {}
+    bool eTarefa;
+    std::shared_ptr<NoAST> donoAST;
+    std::weak_ptr<ModuloBR> modulo;
+    FuncaoBR(const std::string& n)
+        : nome(n), corpoAST(nullptr), eTarefa(false) {}
 };
 
 struct ClasseBR {
     std::string nome, classeMae;
     std::vector<std::string> campos;
     std::map<std::string, std::shared_ptr<FuncaoBR>> metodos;
+    std::shared_ptr<NoAST> donoAST;
+    std::weak_ptr<ModuloBR> modulo;
     ClasseBR(const std::string& n) : nome(n) {}
 };
 
 struct ModuloBR {
     std::string nome, caminho;
     std::map<std::string, class Valor> exportacoes;
-    ModuloBR(const std::string& n) : nome(n) {}
+    std::map<std::string, class Valor> ambiente;
+    std::shared_ptr<NoAST> arvore;
+    bool carregando;
+    ModuloBR(const std::string& n) : nome(n), carregando(false) {}
 };
 
 struct Valor {
@@ -168,6 +183,8 @@ struct Valor {
     std::shared_ptr<FuncaoBR> funcao;
     std::shared_ptr<ClasseBR> classe;
     std::shared_ptr<ModuloBR> modulo;
+    std::shared_ptr<std::map<std::string, Valor>> camposInstancia;
+    std::shared_ptr<TarefaBR> tarefa;
     
     Valor() : tipo(VAL_NULO), inteiro(0), decimal(0.0), booleano(false) {}
     
@@ -181,6 +198,13 @@ struct Valor {
     static Valor criarFuncao(std::shared_ptr<FuncaoBR> fn) { Valor val; val.tipo = VAL_FUNCAO; val.funcao = fn; return val; }
     static Valor criarClasse(std::shared_ptr<ClasseBR> c) { Valor val; val.tipo = VAL_CLASSE; val.classe = c; return val; }
     static Valor criarModulo(std::shared_ptr<ModuloBR> m) { Valor val; val.tipo = VAL_MODULO; val.modulo = m; return val; }
+    static Valor criarInstancia(std::shared_ptr<ClasseBR> c) {
+        Valor val; val.tipo = VAL_INSTANCIA; val.classe = c;
+        val.camposInstancia = std::make_shared<std::map<std::string, Valor>>();
+        if (c) for (const auto& campo : c->campos) (*val.camposInstancia)[campo] = Valor::criarNulo();
+        return val;
+    }
+    static Valor criarTarefa(std::shared_ptr<TarefaBR> t) { Valor val; val.tipo = VAL_TAREFA; val.tarefa = t; return val; }
     
     std::string paraTexto() const {
         switch (tipo) {
@@ -212,6 +236,8 @@ struct Valor {
                 }
                 return r + "}";
             }
+            case VAL_INSTANCIA: return classe ? "<" + classe->nome + ">" : "<instancia>";
+            case VAL_TAREFA: return "<tarefa>";
             default: return "<objeto>";
         }
     }
@@ -235,9 +261,38 @@ struct Valor {
             case VAL_TEXTO: return !texto.empty();
             case VAL_LISTA: return !lista.empty();
             case VAL_REGISTRO: return !registro.empty();
+            case VAL_TAREFA: return static_cast<bool>(tarefa);
             default: return true;
         }
     }
+};
+
+struct TarefaBR {
+    std::shared_future<Valor> futuro;
+};
+
+struct RetornoBR {
+    Valor valor;
+    explicit RetornoBR(const Valor& v) : valor(v) {}
+};
+
+using PilhaEscoposBR = std::vector<std::map<std::string, Valor>>;
+
+struct GuardaPilhaEscoposBR {
+    PilhaEscoposBR& pilha;
+    size_t profundidade;
+    explicit GuardaPilhaEscoposBR(PilhaEscoposBR& p) : pilha(p), profundidade(p.size()) {}
+    ~GuardaPilhaEscoposBR() {
+        while (pilha.size() > profundidade) pilha.pop_back();
+    }
+    GuardaPilhaEscoposBR(const GuardaPilhaEscoposBR&) = delete;
+    GuardaPilhaEscoposBR& operator=(const GuardaPilhaEscoposBR&) = delete;
+};
+
+struct GuardaProfundidadeChamadaBR {
+    int& profundidade;
+    explicit GuardaProfundidadeChamadaBR(int& p) : profundidade(p) { ++profundidade; }
+    ~GuardaProfundidadeChamadaBR() { --profundidade; }
 };
 
 enum TipoNo {
@@ -1219,6 +1274,7 @@ class VMBR {
 private:
     std::vector<std::map<std::string, Valor>> escopos;
     std::vector<Valor> bancoDados;
+    std::map<std::string, std::shared_ptr<ModuloBR>> modulos;
     int callDepth;
     std::string diretorioBase;
     
@@ -1266,11 +1322,18 @@ private:
             }
             case NO_ATRIBUICAO: {
                 if (no->nome == "__propriedade__") {
-                    auto alvo = executarNo(no->filhos[0].get());
+                    NoAST* acesso = no->filhos[0].get();
                     auto valor = executarNo(no->filhos[1].get());
-                    if (no->filhos[0]->tipo == NO_ACESSO_PROPRIEDADE) {
-                        std::string prop = no->filhos[0]->valTexto;
-                        if (alvo.tipo == VAL_REGISTRO) alvo.registro[prop] = valor;
+                    if (acesso->tipo == NO_ACESSO_PROPRIEDADE && !acesso->filhos.empty()) {
+                        auto alvo = executarNo(acesso->filhos[0].get());
+                        const std::string& prop = acesso->valTexto;
+                        if (alvo.tipo == VAL_REGISTRO) {
+                            alvo.registro[prop] = valor;
+                        } else if (alvo.tipo == VAL_INSTANCIA && alvo.camposInstancia) {
+                            (*alvo.camposInstancia)[prop] = valor;
+                        } else {
+                            throw ErroRuntime("Não é possível definir a propriedade '" + prop + "' neste valor", no->linha, no->coluna);
+                        }
                     }
                     return valor;
                 }
@@ -1321,6 +1384,12 @@ private:
                     auto it = obj.registro.find(prop);
                     return it != obj.registro.end() ? it->second : Valor::criarNulo();
                 }
+                if (obj.tipo == VAL_INSTANCIA && obj.camposInstancia) {
+                    auto it = obj.camposInstancia->find(prop);
+                    if (it != obj.camposInstancia->end()) return it->second;
+                    if (obj.classe && obj.classe->metodos.count(prop)) return Valor::criarFuncao(obj.classe->metodos.at(prop));
+                    return Valor::criarNulo();
+                }
                 if (obj.tipo == VAL_LISTA) { try { return obj.lista[std::stoi(prop)]; } catch (...) { return Valor::criarNulo(); } }
                 if (obj.tipo == VAL_MODULO && obj.modulo) {
                     auto it = obj.modulo->exportacoes.find(prop);
@@ -1340,14 +1409,19 @@ private:
             }
             case NO_CHAMADA_FUNCAO: {
                 if (no->nome == "__parenteses__") {
-                    auto obj = executarNo(no->filhos[0].get());
-                    if (no->filhos[0]->tipo == NO_ACESSO_PROPRIEDADE) {
-                        std::string metodoNome = no->filhos[0]->valTexto;
-                        std::vector<Valor> args;
-                        for (size_t i = 1; i < no->filhos.size(); i++) args.push_back(executarNo(no->filhos[i].get()));
-                        return chamarMetodoObjeto(obj, metodoNome, args, no->linha);
+                    NoAST* callee = no->filhos[0].get();
+                    std::vector<Valor> args;
+                    for (size_t i = 1; i < no->filhos.size(); i++) args.push_back(executarNo(no->filhos[i].get()));
+                    if (callee->tipo == NO_ACESSO_PROPRIEDADE && !callee->filhos.empty()) {
+                        auto receptor = executarNo(callee->filhos[0].get());
+                        return chamarMetodoObjeto(receptor, callee->valTexto, args, no->linha);
                     }
-                    throw ErroRuntime("Chamada inválida com parênteses", no->linha, no->coluna);
+                    auto valorChamada = executarNo(callee);
+                    if (valorChamada.tipo == VAL_FUNCAO && valorChamada.funcao)
+                        return executarCorpoFuncao(valorChamada.funcao, args, no->linha);
+                    if (valorChamada.tipo == VAL_CLASSE && valorChamada.classe)
+                        return instanciarClasse(valorChamada.classe, args, no->linha);
+                    throw ErroRuntime("O valor informado não é uma função ou classe chamável", no->linha, no->coluna);
                 }
                 std::vector<Valor> args;
                 for (auto& f : no->filhos) args.push_back(executarNo(f.get()));
@@ -1375,8 +1449,10 @@ private:
                 return Valor::criarNulo();
             }
             case NO_DEVOLVA: {
-                if (no->filhos.empty()) return Valor::criarNulo();
-                return executarNo(no->filhos[0].get());
+                if (callDepth <= 0)
+                    throw ErroRuntime("'devolva' só pode ser usado dentro de uma função ou tarefa", no->linha, no->coluna);
+                Valor valor = no->filhos.empty() ? Valor::criarNulo() : executarNo(no->filhos[0].get());
+                throw RetornoBR(valor);
             }
             case NO_SALVE: {
                 auto val = executarNo(no->filhos[0].get());
@@ -1492,8 +1568,9 @@ private:
                 }
                 return Valor::criarNulo();
             }
-            case NO_FUNCAO: {
+            case NO_FUNCAO: case NO_TAREFA: {
                 auto fn = std::make_shared<FuncaoBR>(no->nome);
+                fn->eTarefa = (no->tipo == NO_TAREFA);
                 for (auto& f : no->filhos) if (f->tipo == NO_IDENTIFICADOR) fn->parametros.push_back(f->nome);
                 fn->corpoAST = no;
                 definirVariavel(no->nome, Valor::criarFuncao(fn));
@@ -1502,6 +1579,17 @@ private:
             case NO_CLASSE: {
                 auto cls = std::make_shared<ClasseBR>(no->nome);
                 cls->classeMae = no->valTexto;
+                if (!cls->classeMae.empty()) {
+                    Valor pai;
+                    for (auto it = escopos.rbegin(); it != escopos.rend(); ++it) {
+                        auto encontrado = it->find(cls->classeMae);
+                        if (encontrado != it->end()) { pai = encontrado->second; break; }
+                    }
+                    if (pai.tipo != VAL_CLASSE || !pai.classe)
+                        throw ErroRuntime("Classe base '" + cls->classeMae + "' não encontrada", no->linha, no->coluna);
+                    cls->campos = pai.classe->campos;
+                    cls->metodos = pai.classe->metodos;
+                }
                 for (auto& f : no->filhos) {
                     if (f->tipo == NO_IDENTIFICADOR) cls->campos.push_back(f->nome);
                     if (f->tipo == NO_FUNCAO) {
@@ -1515,29 +1603,46 @@ private:
                 return Valor::criarNulo();
             }
             case NO_IMPORTAR: return importarModulo(no->valTexto, no->nome);
-            case NO_TAREFA: return Valor::criarNulo();
             case NO_CONTEXT_MANAGER: {
-                // Context manager: contexto var é expressao como bloco
-                auto contextoVal = executarNo(no->filhos[0].get());
-                definirVariavel(no->nome, contextoVal);
-                // Executar o bloco do contexto
-                auto resultado = executarBloco(no->filhos[1].get());
-                return resultado;
+                auto recurso = executarNo(no->filhos[0].get());
+                Valor valorContexto = recurso;
+                if (temMetodo(recurso, "entrar")) {
+                    auto entrada = chamarMetodoObjeto(recurso, "entrar", std::vector<Valor>{}, no->linha);
+                    if (entrada.tipo != VAL_NULO) valorContexto = entrada;
+                }
+                definirVariavel(no->nome, valorContexto);
+                try {
+                    auto resultado = executarBloco(no->filhos[1].get());
+                    if (temMetodo(recurso, "sair"))
+                        chamarMetodoObjeto(recurso, "sair", std::vector<Valor>{}, no->linha);
+                    return resultado;
+                } catch (...) {
+                    auto erroOriginal = std::current_exception();
+                    if (temMetodo(recurso, "sair")) {
+                        try { chamarMetodoObjeto(recurso, "sair", std::vector<Valor>{}, no->linha); }
+                        catch (...) { /* preserva a falha original do bloco */ }
+                    }
+                    std::rethrow_exception(erroOriginal);
+                }
             }
             case NO_EXECUTE_PARALELO: {
-                std::vector<std::thread> threads;
-                std::vector<Valor> resultados;
-                resultados.resize(no->filhos[0]->filhos.size());
-                size_t idx = 0;
-                for (auto& f : no->filhos[0]->filhos) {
-                    threads.emplace_back([&resultados, idx, &f, this]() {
-                        try { resultados[idx] = executarNo(f.get()); }
-                        catch (...) { resultados[idx] = Valor::criarNulo(); }
-                    });
-                    idx++;
+                std::vector<std::future<Valor>> futuros;
+                std::vector<std::map<std::string, Valor>> ambiente = escopos;
+                auto cacheModulos = modulos;
+                const std::string base = diretorioBase;
+                for (auto& instrucao : no->filhos[0]->filhos) {
+                    NoAST* instrucaoPtr = instrucao.get();
+                    futuros.push_back(std::async(std::launch::async,
+                        [instrucaoPtr, ambiente, cacheModulos, base]() mutable {
+                            VMBR trabalhador(base);
+                            trabalhador.escopos = ambiente;
+                            trabalhador.modulos = cacheModulos;
+                            return trabalhador.executarNo(instrucaoPtr);
+                        }));
                 }
-                for (auto& t : threads) t.join();
-                return Valor::criarNulo();
+                auto resultados = Valor::criarLista();
+                for (auto& futuro : futuros) resultados.lista.push_back(futuro.get());
+                return resultados;
             }
             case NO_EXPRESSAO_STMT: return no->filhos.empty() ? Valor::criarNulo() : executarNo(no->filhos[0].get());
             case NO_BLOCO: return executarBloco(no);
@@ -1548,14 +1653,96 @@ private:
     
     Valor executarBloco(NoAST* no) {
         if (!no) return Valor::criarNulo();
-        escopos.push_back({}); Valor resultado;
+        GuardaPilhaEscoposBR guarda(escopos);
+        escopos.emplace_back();
+        Valor resultado;
         for (auto& f : no->filhos) resultado = executarNo(f.get());
-        escopos.pop_back();
         return resultado;
     }
     
     void definirVariavel(const std::string& nome, const Valor& val) {
+        if (escopos.empty()) escopos.emplace_back();
         escopos.back()[nome] = val;
+    }
+
+    bool temMetodo(const Valor& objeto, const std::string& nome) const {
+        return objeto.tipo == VAL_INSTANCIA && objeto.classe &&
+               objeto.classe->metodos.find(nome) != objeto.classe->metodos.end();
+    }
+
+    Valor executarCorpoFuncao(const std::shared_ptr<FuncaoBR>& fn,
+                              const std::vector<Valor>& argumentos, int linha,
+                              const Valor* receptor = nullptr, bool executarTarefaSincrona = false) {
+        if (!fn || !fn->corpoAST)
+            throw ErroRuntime("Função sem corpo executável", linha);
+        if (callDepth >= MAX_CALL_DEPTH)
+            throw ErroRuntime("Limite de profundidade de chamadas excedido", linha);
+
+        if (fn->eTarefa && !executarTarefaSincrona) {
+            auto tarefa = std::make_shared<TarefaBR>();
+            auto ambiente = escopos;
+            auto cache = modulos;
+            auto base = diretorioBase;
+            std::optional<Valor> receptorCopia;
+            if (receptor) receptorCopia = *receptor;
+            tarefa->futuro = std::async(std::launch::async,
+                [fn, argumentos, ambiente, cache, base, linha, receptorCopia]() mutable {
+                    VMBR trabalhador(base);
+                    trabalhador.escopos = ambiente;
+                    trabalhador.modulos = cache;
+                    return trabalhador.executarCorpoFuncao(fn, argumentos, linha,
+                        receptorCopia ? &(*receptorCopia) : nullptr, true);
+                }).share();
+            return Valor::criarTarefa(tarefa);
+        }
+
+        if (argumentos.size() != fn->parametros.size()) {
+            throw ErroRuntime("Função '" + fn->nome + "' esperava " +
+                std::to_string(fn->parametros.size()) + " argumento(s), recebeu " +
+                std::to_string(argumentos.size()), linha);
+        }
+
+        GuardaProfundidadeChamadaBR guardaChamada(callDepth);
+        GuardaPilhaEscoposBR guardaEscopos(escopos);
+        if (auto modulo = fn->modulo.lock()) escopos.push_back(modulo->ambiente);
+        escopos.emplace_back();
+        if (receptor) definirVariavel("isto", *receptor);
+        for (size_t i = 0; i < fn->parametros.size(); ++i)
+            definirVariavel(fn->parametros[i], argumentos[i]);
+
+        Valor resultado;
+        NoAST* corpo = fn->corpoAST;
+        try {
+            for (size_t i = 0; i < corpo->propriedades.size(); ++i) {
+                auto it = corpo->propriedades.find(std::to_string(i));
+                if (it != corpo->propriedades.end() && it->second)
+                    resultado = executarNo(it->second.get());
+            }
+            for (auto& instrucao : corpo->filhos) {
+                if (instrucao->tipo != NO_IDENTIFICADOR)
+                    resultado = executarNo(instrucao.get());
+            }
+        } catch (const RetornoBR& retorno) {
+            resultado = retorno.valor;
+        }
+        return resultado;
+    }
+
+    Valor instanciarClasse(const std::shared_ptr<ClasseBR>& classe,
+                           const std::vector<Valor>& argumentos, int linha) {
+        if (!classe) throw ErroRuntime("Classe inválida", linha);
+        Valor instancia = Valor::criarInstancia(classe);
+        std::string construtor;
+        if (classe->metodos.count("construtor")) construtor = "construtor";
+        else if (classe->metodos.count("inicializar")) construtor = "inicializar";
+        else if (classe->metodos.count("__init__")) construtor = "__init__";
+        if (!construtor.empty()) {
+            chamarMetodoObjeto(instancia, construtor,
+                const_cast<std::vector<Valor>&>(argumentos), linha);
+        } else if (!argumentos.empty()) {
+            throw ErroRuntime("A classe '" + classe->nome + "' não possui construtor que aceite argumentos", linha);
+        }
+        return instancia;
     }
     
     Valor chamarFuncao(const std::string& nome, std::vector<Valor>& args, int linha) {
@@ -1700,25 +1887,11 @@ private:
             if (encontrado != it->end()) { funcVal = encontrado->second; break; }
         }
         
-        if (funcVal.tipo == VAL_FUNCAO && funcVal.funcao && funcVal.funcao->corpoAST) {
-            auto fn = funcVal.funcao; callDepth++;
-            escopos.push_back({});
-            for (size_t i = 0; i < fn->parametros.size() && i < args.size(); i++)
-                definirVariavel(fn->parametros[i], args[i]);
-            Valor resultado;
-            NoAST* corpoNo = fn->corpoAST;
-            if (corpoNo->tipo == NO_FUNCAO) {
-                for (size_t i = 0; i < corpoNo->propriedades.size(); i++) {
-                    auto& par = corpoNo->propriedades[std::to_string(i)];
-                    if (par) resultado = executarNo(par.get());
-                }
-                for (auto& f : corpoNo->filhos)
-                    if (f->tipo != NO_IDENTIFICADOR) resultado = executarNo(f.get());
-            }
-            escopos.pop_back(); callDepth--;
-            return resultado;
-        }
-        throw ErroRuntime("Função '" + nome + "' não encontrada", linha);
+        if (funcVal.tipo == VAL_FUNCAO && funcVal.funcao)
+            return executarCorpoFuncao(funcVal.funcao, args, linha);
+        if (funcVal.tipo == VAL_CLASSE && funcVal.classe)
+            return instanciarClasse(funcVal.classe, args, linha);
+        throw ErroRuntime("Função ou classe '" + nome + "' não encontrada", linha);
     }
     
     Valor chamarMetodoObjeto(Valor& obj, const std::string& metodo, std::vector<Valor>& args, int linha) {
@@ -1748,73 +1921,98 @@ private:
             if (metodo == "chaves") { auto lista = Valor::criarLista(); for (auto& [k, v] : obj.registro) lista.lista.push_back(Valor::criarTexto(k)); return lista; }
             if (metodo == "valores") { auto lista = Valor::criarLista(); for (auto& [k, v] : obj.registro) lista.lista.push_back(v); return lista; }
         }
-        if (obj.tipo == VAL_CLASSE && obj.classe) {
+        if (obj.tipo == VAL_INSTANCIA && obj.classe) {
             auto it = obj.classe->metodos.find(metodo);
-            if (it != obj.classe->metodos.end() && it->second->corpoAST) {
-                auto fn = it->second;
-                escopos.push_back({});
-                definirVariavel("isto", obj);
-                for (size_t i = 0; i < fn->parametros.size() && i < args.size(); i++)
-                    definirVariavel(fn->parametros[i], args[i]);
-                Valor resultado;
-                NoAST* corpoNo = fn->corpoAST;
-                if (corpoNo->tipo == NO_FUNCAO) {
-                    for (size_t i = 0; i < corpoNo->propriedades.size(); i++) {
-                        auto& par = corpoNo->propriedades[std::to_string(i)];
-                        if (par) resultado = executarNo(par.get());
-                    }
-                    for (auto& f : corpoNo->filhos)
-                        if (f->tipo != NO_IDENTIFICADOR) resultado = executarNo(f.get());
-                }
-                escopos.pop_back();
-                return resultado;
-            }
+            if (it != obj.classe->metodos.end())
+                return executarCorpoFuncao(it->second, args, linha, &obj);
         }
         if (obj.tipo == VAL_MODULO && obj.modulo) {
             auto it = obj.modulo->exportacoes.find(metodo);
-            if (it != obj.modulo->exportacoes.end() && it->second.tipo == VAL_FUNCAO)
+            if (it != obj.modulo->exportacoes.end()) {
+                if (it->second.tipo == VAL_FUNCAO && it->second.funcao)
+                    return executarCorpoFuncao(it->second.funcao, args, linha);
+                if (it->second.tipo == VAL_CLASSE && it->second.classe)
+                    return instanciarClasse(it->second.classe, args, linha);
                 return it->second;
+            }
         }
         throw ErroRuntime("Método '" + metodo + "' não encontrado no objeto", linha);
     }
     
     Valor importarModulo(const std::string& nome, const std::string& alias) {
-        std::string nomeReal = nome, nomeLocal = alias.empty() ? nome : alias;
-        if (nomeReal.size() > 3 && nomeReal.substr(nomeReal.size() - 3) == ".br") nomeReal = nomeReal.substr(0, nomeReal.size() - 3);
-        if (nomeReal.size() >= 2 && nomeReal[0] == '"' && nomeReal[nomeReal.size()-1] == '"') nomeReal = nomeReal.substr(1, nomeReal.size() - 2);
-        
-        if (nomeReal == "arquivo") {
-            auto mod = std::make_shared<ModuloBR>("arquivo");
-            definirVariavel(nomeLocal, Valor::criarModulo(mod));
+        std::string nomeReal = nome;
+        std::string nomeLocal = alias.empty() ? nomeReal : alias;
+        if (nomeReal.size() > 3 && nomeReal.substr(nomeReal.size() - 3) == ".br")
+            nomeReal = nomeReal.substr(0, nomeReal.size() - 3);
+        if (nomeReal.size() >= 2 && nomeReal.front() == '"' && nomeReal.back() == '"')
+            nomeReal = nomeReal.substr(1, nomeReal.size() - 2);
+
+        auto existente = modulos.find(nomeReal);
+        if (existente != modulos.end()) {
+            if (existente->second->carregando)
+                throw ErroRuntime("Importação circular detectada ao carregar o módulo '" + nomeReal + "'");
+            definirVariavel(nomeLocal, Valor::criarModulo(existente->second));
             return Valor::criarNulo();
         }
-        
+
         std::vector<std::string> caminhos = {
             nomeReal + ".br", "lib/" + nomeReal + ".br", "../lib/" + nomeReal + ".br",
             diretorioBase + "/" + nomeReal + ".br", diretorioBase + "/lib/" + nomeReal + ".br"
         };
-        
-        for (auto& caminho : caminhos) {
-            if (ServicoArquivo::existe(caminho)) {
-                try {
-                    std::string codigo = ServicoArquivo::ler(caminho);
-                    LexerBR lexer(codigo); auto tokens = lexer.tokenizar();
-                    ParserBR parser(tokens); auto ast = parser.parse();
-                    auto mod = std::make_shared<ModuloBR>(nomeReal); mod->caminho = caminho;
-                    for (auto& f : ast->filhos) {
-                        if (f->tipo == NO_FUNCAO) {
-                            auto fn = std::make_shared<FuncaoBR>(f->nome);
-                            for (auto& p : f->filhos) if (p->tipo == NO_IDENTIFICADOR) fn->parametros.push_back(p->nome);
-                            fn->corpoAST = f.get();
-                            mod->exportacoes[f->nome] = Valor::criarFuncao(fn);
+
+        std::string caminhoEncontrado;
+        for (const auto& caminho : caminhos) {
+            if (ServicoArquivo::existe(caminho)) { caminhoEncontrado = caminho; break; }
+        }
+        if (caminhoEncontrado.empty())
+            throw ErroRuntime("Módulo '" + nomeReal + "' não encontrado");
+
+        std::string codigo = ServicoArquivo::ler(caminhoEncontrado);
+        LexerBR lexer(codigo);
+        auto tokens = lexer.tokenizar();
+        ParserBR parser(tokens);
+        auto arvoreUnica = parser.parse();
+        if (parser.temErros())
+            throw ErroRuntime("O módulo '" + nomeReal + "' contém erros de sintaxe");
+
+        auto mod = std::make_shared<ModuloBR>(nomeReal);
+        mod->caminho = caminhoEncontrado;
+        mod->arvore = std::shared_ptr<NoAST>(arvoreUnica.release());
+        mod->carregando = true;
+        modulos[nomeReal] = mod;
+
+        try {
+            {
+                GuardaPilhaEscoposBR guarda(escopos);
+                escopos.emplace_back();
+                executarNo(mod->arvore.get());
+                mod->ambiente = escopos.back();
+            }
+            for (auto& [exportado, valor] : mod->ambiente) {
+                mod->exportacoes[exportado] = valor;
+                if (valor.tipo == VAL_FUNCAO && valor.funcao) {
+                    valor.funcao->donoAST = mod->arvore;
+                    valor.funcao->modulo = mod;
+                    mod->exportacoes[exportado] = valor;
+                } else if (valor.tipo == VAL_CLASSE && valor.classe) {
+                    valor.classe->donoAST = mod->arvore;
+                    valor.classe->modulo = mod;
+                    for (auto& [nomeMetodo, metodo] : valor.classe->metodos) {
+                        if (metodo) {
+                            metodo->donoAST = mod->arvore;
+                            metodo->modulo = mod;
                         }
                     }
-                    definirVariavel(nomeLocal, Valor::criarModulo(mod));
-                    return Valor::criarNulo();
-                } catch (...) { return Valor::criarNulo(); }
+                    mod->exportacoes[exportado] = valor;
+                }
             }
+            mod->carregando = false;
+            definirVariavel(nomeLocal, Valor::criarModulo(mod));
+            return Valor::criarNulo();
+        } catch (...) {
+            modulos.erase(nomeReal);
+            throw;
         }
-        return Valor::criarNulo();
     }
     
     Valor chamarServicoNativo(const std::string& servico, const std::string& metodo, const std::vector<Valor>& args) {
@@ -1874,6 +2072,9 @@ public:
     
     Valor executar(NoAST* ast) {
         try { return executarNo(ast); }
+        catch (const RetornoBR&) {
+            throw ErroRuntime("'devolva' não pode ser usado fora de uma função ou tarefa");
+        }
         catch (const ErroRuntime& e) {
             std::cerr << "Erro [Linha " << e.linha << "]: " << e.mensagem << std::endl;
             throw;

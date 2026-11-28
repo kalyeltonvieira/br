@@ -1,86 +1,64 @@
-# Makefile para Runtime Nativo BR
+# Runtime C++ nativo da Linguagem BR.
+# Execute dentro de runtime/ ou use: make -C runtime build
 
-CC = g++
-CXXFLAGS = -std=c++17 -Wall -Wextra -O2
-LDFLAGS = 
+CXX ?= g++
+ROOT := ..
+OUT_DIR := $(ROOT)/bin
+OBJ_DIR := $(ROOT)/build/runtime
+TARGET := $(OUT_DIR)/br$(if $(filter Windows_NT,$(OS)),.exe,)
 
-# Detect Windows
-ifdef OS
-   RM = del /Q
-   FIXPATH = $(subst /,\,$1)
-   MKDIR = mkdir
+CXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra
+CPPFLAGS += -Iinclude
+LDLIBS +=
+
+ifeq ($(OS),Windows_NT)
+    LDLIBS += -lws2_32 -luser32 -lgdi32
 else
-   RM = rm -f
-   FIXPATH = $1
-   MKDIR = mkdir -p
+    CXXFLAGS += -pthread
+    LDLIBS += -pthread
 endif
 
-# Diretórios
-SRC_DIR = src
-OBJ_DIR = obj
-BIN_DIR = bin
-INC_DIR = include
-LIB_DIR = lib
+# sqlite_servico.cpp é incluído pelo main.cpp por compatibilidade com a
+# implementação embutida existente; não deve ser compilado como outra unidade.
+SOURCES := \
+    src/main.cpp \
+    src/servico_arquivo.cpp \
+    src/servico_rede.cpp \
+    src/servico_gui.cpp \
+    src/jit_compiler.cpp \
+    src/garbage_collector.cpp \
+    src/memory_pool.cpp \
+    src/string_pool.cpp \
+    src/jit_optimizing.cpp \
+    src/inline_cache.cpp \
+    src/type_specialization.cpp \
+    src/compilation_cache.cpp
 
-# Arquivos fonte
-SOURCES = $(wildcard $(SRC_DIR)/*.cpp)
-OBJECTS = $(patsubst $(SRC_DIR)/%.cpp,$(OBJ_DIR)/%.o,$(SOURCES))
+OBJECTS := $(patsubst src/%.cpp,$(OBJ_DIR)/%.o,$(SOURCES))
 
-# Nome do executável
-TARGET = $(BIN_DIR)/br
+.PHONY: all build clean test help
+all: build
 
-# Regra principal
-all: $(TARGET)
+build: $(TARGET)
 
-# Linkagem
-$(TARGET): $(OBJECTS) | $(BIN_DIR)
-	$(CC) $(CXXFLAGS) $^ -o $@ $(LDFLAGS) -lws2_32
+$(TARGET): $(OBJECTS) | $(OUT_DIR)
+	$(CXX) $(OBJECTS) -o $@ $(LDLIBS)
+	@echo "Runtime nativo BR criado em $(TARGET)"
 
-# Compilação de objetos
-$(OBJ_DIR)/%.o: $(SRC_DIR)/%.cpp | $(OBJ_DIR)
-	$(CC) $(CXXFLAGS) -I$(INC_DIR) -c $< -o $@
+$(OBJ_DIR)/%.o: src/%.cpp
+	@mkdir -p $(OBJ_DIR)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
-# Criar diretórios necessários
-$(BIN_DIR):
-	$(MKDIR) $(call FIXPATH,$(BIN_DIR))
+$(OUT_DIR):
+	@mkdir -p $(OUT_DIR)
 
-$(OBJ_DIR):
-	$(MKDIR) $(call FIXPATH,$(OBJ_DIR))
+test: build
+	$(TARGET) runtime/tests/fase1_nativa.br
 
-# Limpeza
 clean:
-	-$(RM) $(call FIXPATH,$(OBJ_DIR)\*.o) 2>nul
-	-$(RM) $(call FIXPATH,$(BIN_DIR)\br.exe) 2>nul
+	@rm -rf $(OBJ_DIR) $(TARGET)
 
-# Testes
-test: $(TARGET)
-	@echo "Testando runtime BR..."
-	@$(call FIXPATH,$(TARGET)) --version
-	@echo "Teste básico concluído."
-
-# Desenvolvimento (com debug)
-debug: CXXFLAGS += -g -DDEBUG
-debug: clean all
-
-# Release (otimizado)
-release: CXXFLAGS += -O3 -DNDEBUG
-release: clean all
-
-# Compilação rápida para desenvolvimento
-dev: $(TARGET)
-	@echo "Compilação rápida concluída."
-
-# Ajuda
 help:
-	@echo "Makefile para Runtime Nativo BR"
-	@echo ""
-	@echo "Comandos disponíveis:"
-	@echo "  make all        Compila o runtime (padrão)"
-	@echo "  make clean      Limpa arquivos compilados"
-	@echo "  make test       Executa testes básicos"
-	@echo "  make debug      Compila com símbolos de debug"
-	@echo "  make release    Compila otimizado para release"
-	@echo "  make dev        Compilação rápida para desenvolvimento"
-	@echo "  make help       Exibe esta ajuda"
-
-.PHONY: all clean test debug release dev help
+	@echo "make build  - compila o runtime C++ nativo"
+	@echo "make test   - executa o teste nativo da Fase 1"
+	@echo "make clean  - remove os artefatos gerados"
