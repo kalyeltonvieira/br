@@ -58,6 +58,21 @@ perfil é {nome: "BR", versao: 1}
 perfil.versao é 2
 espere perfil.versao igual a 2
 
+itens é [1, 2, 3]
+itens.adicionar(4)
+espere itens.tamanho igual a 4
+valorDefinido é itens.definir(1, 20)
+espere valorDefinido igual a 20
+espere itens[1] igual a 20
+removido é itens.remover(0)
+espere removido igual a 1
+espere itens[0] igual a 20
+itens.inserir(1, 30)
+espere itens[1] igual a 30
+itens[0] é 99
+espere itens[0] igual a 99
+espere itens.contem(30)
+
 tente
     valorInvalido é 10 / 0
 capture mensagem
