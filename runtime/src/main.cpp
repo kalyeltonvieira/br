@@ -279,7 +279,8 @@ private:
         {"enquanto", "enquanto"}, {"para", "para"}, {"cada", "cada"},
         {"em", "em"}, {"repita", "repita"}, {"vezes", "vezes"},
         {"conte", "conte"}, {"de", "de"}, {"até", "ate"}, {"ate", "ate"},
-        {"como", "como"}, {"escolha", "escolha"}, {"caso", "caso"},
+        {"como", "como"}, {"maior", "maior"}, {"menor", "menor"}, {"que", "que"},
+        {"escolha", "escolha"}, {"caso", "caso"},
         {"padrao", "padrao"}, {"padrão", "padrao"},
         {"tente", "tente"}, {"capture", "capture"},
         {"execute", "execute"}, {"paralelo", "paralelo"},
@@ -597,24 +598,34 @@ std::unique_ptr<NoAST> ParserBR::expressaoLogica() {
 
 std::unique_ptr<NoAST> ParserBR::expressaoComparacao() {
     auto esq = expressaoSoma();
-    static const std::vector<std::string> comparadores = {
-        "igual", "maior que", "menor que", "==", "!=", ">", "<", ">=", "<="
-    };
     while (true) {
-        bool encontrou = false;
-        for (auto& c : comparadores) {
-            if ((verificar(OPERADOR) && atual().valor == c) || verificarPalavra(c)) { encontrou = true; break; }
+        std::string op;
+        if (verificarPalavra("maior") && pos + 1 < tokens.size() &&
+            tokens[pos + 1].tipo == PALAVRA_RESERVADA && tokens[pos + 1].valor == "que") {
+            avancarToken(); avancarToken();
+            op = ">";
+        } else if (verificarPalavra("menor") && pos + 1 < tokens.size() &&
+                   tokens[pos + 1].tipo == PALAVRA_RESERVADA && tokens[pos + 1].valor == "que") {
+            avancarToken(); avancarToken();
+            op = "<";
+        } else if (verificarPalavra("igual")) {
+            avancarToken();
+            if (verificarPalavra("a")) avancarToken();
+            op = "==";
+        } else if (verificar(OPERADOR) &&
+                   (atual().valor == "==" || atual().valor == "!=" ||
+                    atual().valor == ">" || atual().valor == "<" ||
+                    atual().valor == ">=" || atual().valor == "<=")) {
+            op = avancarToken().valor;
+        } else {
+            break;
         }
-        if (!encontrou) break;
-        std::string op = avancarToken().valor;
-        if (op == "igual" && verificarPalavra("a")) { avancarToken(); op = "=="; }
-        else if (op == "maior" && verificarPalavra("que")) { avancarToken(); op = ">"; }
-        else if (op == "menor" && verificarPalavra("que")) { avancarToken(); op = "<"; }
-        else if (op == "nao") { op = "!="; }
+
         auto dir = expressaoSoma();
         auto no = criarNo(NO_OPERACAO_BINARIA);
         no->operador = op;
-        no->filhos.push_back(std::move(esq)); no->filhos.push_back(std::move(dir));
+        no->filhos.push_back(std::move(esq));
+        no->filhos.push_back(std::move(dir));
         esq = std::move(no);
     }
     return esq;
@@ -721,8 +732,9 @@ std::unique_ptr<NoAST> ParserBR::chamada() {
             while (!fimInstrucao() && !verificar(PAREN_DIR) && !verificar(VIRGULA)) {
                 if (verificar(PALAVRA_RESERVADA)) {
                     std::string v = atual().valor;
-                    if (v == "e" || v == "fim" || v == "entao" || v == "senao" || v == "como") break;
-                    if (v == "ate" || v == "de" || v == "em") break;
+                    if (v == "e" || v == "fim" || v == "entao" || v == "senao" || v == "como" ||
+                        v == "igual" || v == "maior" || v == "menor" || v == "nao") break;
+                    if (v == "ate" || v == "de" || v == "em" || v == "que") break;
                     if (v == "vezes") break;
                 }
                 args.push_back(expressao());
@@ -1471,14 +1483,20 @@ private:
                 return Valor::criarNulo();
             }
             case NO_TENTE_CAPTURE: {
-                try {
-                    return executarBloco(no->filhos[0].get());
-                } catch (const std::exception& e) {
-                    if (no->filhos.size() < 2) throw;
+                auto executarCaptura = [&](const std::string& mensagem) -> Valor {
+                    if (no->filhos.size() < 2)
+                        throw ErroRuntime(mensagem, no->linha, no->coluna);
                     GuardaPilhaEscoposBR guarda(escopos);
                     escopos.emplace_back();
-                    definirVariavel(no->nome, Valor::criarTexto(e.what()));
+                    definirVariavel(no->nome, Valor::criarTexto(mensagem));
                     return executarBloco(no->filhos[1].get());
+                };
+                try {
+                    return executarBloco(no->filhos[0].get());
+                } catch (const ErroRuntime& e) {
+                    return executarCaptura(e.mensagem);
+                } catch (const std::exception& e) {
+                    return executarCaptura(e.what());
                 }
             }
             case NO_ESPERE: {

@@ -11,6 +11,8 @@ fim
 
 resultado é dobrar(21)
 espere resultado igual a 42
+espere 9 maior que 4
+espere 2 menor que 7
 
 classe Contador
     função construtor recebendo inicial
