@@ -58,6 +58,10 @@ jobs:
             exit 1
           fi
           grep -q "Importação circular" cycle.out
+          ./bin/br --quiet runtime/tests/fase4_recursos_adicionais.br > source-recursos.out
+          ./bin/br compilar runtime/tests/fase4_recursos_adicionais.br -o build/fase4_recursos_adicionais.brc
+          ./bin/br --quiet build/fase4_recursos_adicionais.brc > bytecode-recursos.out
+          diff -u source-recursos.out bytecode-recursos.out
 
   runtime-nativo-windows:
     runs-on: windows-latest
@@ -110,3 +114,10 @@ jobs:
           if ($cycleExitCode -eq 0) { throw "A importação circular deveria falhar" }
           if ($cycleText -notmatch "circular") { throw "O erro de ciclo não foi identificado corretamente" }
           $global:LASTEXITCODE = 0
+          $sourceRecursos = & .\bin\br.exe --quiet runtime\tests\fase4_recursos_adicionais.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada dos recursos adicionais falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase4_recursos_adicionais.br -o build\fase4_recursos_adicionais.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 dos recursos adicionais falhou" }
+          $bytecodeRecursos = & .\bin\br.exe --quiet build\fase4_recursos_adicionais.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 dos recursos adicionais falhou" }
+          if (($sourceRecursos -join "`n") -cne ($bytecodeRecursos -join "`n")) { throw "A saída dos recursos adicionais BR e BRC1 divergiu" }
