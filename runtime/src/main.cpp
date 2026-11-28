@@ -2096,7 +2096,7 @@ public:
 enum OpBRC : uint8_t {
     BC_LINE=1, BC_CONST, BC_LOAD, BC_STORE, BC_POP, BC_ADD, BC_SUB, BC_MUL,
     BC_DIV, BC_EQ, BC_NE, BC_GT, BC_LT, BC_GE, BC_LE, BC_NEG, BC_NOT,
-    BC_PRINT, BC_JUMP, BC_JUMP_FALSE, BC_CALL, BC_RETURN, BC_ASSERT, BC_HALT
+    BC_PRINT, BC_JUMP, BC_JUMP_FALSE, BC_CALL, BC_RETURN, BC_ASSERT, BC_HALT, BC_SCOPE_IN, BC_SCOPE_OUT
 };
 static void bc8(std::vector<uint8_t>& b,uint8_t v){b.push_back(v);}
 static void bc16(std::vector<uint8_t>& b,uint16_t v){b.push_back(v>>8);b.push_back(v);}
@@ -2207,7 +2207,8 @@ void CompiladorBRC1::expr(const NoAST*n){
 void CompiladorBRC1::stmt(const NoAST*n){
     if(!n)return;linha(n);
     switch(n->tipo){
-        case NO_PROGRAMA:case NO_BLOCO:for(const auto&x:n->filhos)if(x)stmt(x.get());return;
+        case NO_PROGRAMA:for(const auto&x:n->filhos)if(x)stmt(x.get());return;
+        case NO_BLOCO:op(BC_SCOPE_IN);for(const auto&x:n->filhos)if(x)stmt(x.get());op(BC_SCOPE_OUT);return;
         case NO_DECLARACAO:case NO_CONSTANTE:case NO_ATRIBUICAO:
             if(n->nome=="__propriedade__"||n->filhos.empty())falha(n,"atribuição não suportada");expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(n->nome)));return;
         case NO_MOSTRE:if(n->filhos.empty())falha(n,"mostre sem expressão");expr(n->filhos[0].get());op(BC_PRINT);return;
@@ -2220,9 +2221,9 @@ void CompiladorBRC1::stmt(const NoAST*n){
         case NO_ENQUANTO:{
             if(n->filhos.size()<2)falha(n,"enquanto incompleto");size_t inicio=out->size();expr(n->filhos[0].get());size_t fim=salto(BC_JUMP_FALSE);stmt(n->filhos[1].get());op(BC_JUMP);arg(static_cast<uint32_t>(inicio));corrigir(fim);return;}
         case NO_REPITA:{
-            if(n->filhos.size()<2)falha(n,"repita incompleto");std::string v="$br_repeat_"+std::to_string(temp++);expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(v)));
+            if(n->filhos.size()<2)falha(n,"repita incompleto");op(BC_SCOPE_IN);std::string v="$br_repeat_"+std::to_string(temp++);expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(v)));
             size_t inicio=out->size();opArg(BC_LOAD,static_cast<uint32_t>(texto(v)));opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(0))));op(BC_GT);size_t fim=salto(BC_JUMP_FALSE);
-            stmt(n->filhos[1].get());opArg(BC_LOAD,static_cast<uint32_t>(texto(v)));opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(1))));op(BC_SUB);opArg(BC_STORE,static_cast<uint32_t>(texto(v)));op(BC_JUMP);arg(static_cast<uint32_t>(inicio));corrigir(fim);return;}
+            stmt(n->filhos[1].get());opArg(BC_LOAD,static_cast<uint32_t>(texto(v)));opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(1))));op(BC_SUB);opArg(BC_STORE,static_cast<uint32_t>(texto(v)));op(BC_JUMP);arg(static_cast<uint32_t>(inicio));corrigir(fim);op(BC_SCOPE_OUT);return;}
         case NO_ESPERE:if(n->filhos.empty())falha(n,"espere sem condição");expr(n->filhos[0].get());op(BC_ASSERT);return;
         default:falha(n,"instrução ainda não suportada pelo BRC1 v1");
     }
@@ -2241,7 +2242,7 @@ class VMBRC1 {
                 case BC_CONST:case BC_LOAD:case BC_STORE:{if(a()>=nc)throw std::runtime_error("BRC1: constante referenciada não existe");break;}
                 case BC_CALL:{uint32_t i=a();(void)a();if(i>=nc)throw std::runtime_error("BRC1: nome de função inválido");break;}
                 case BC_JUMP:case BC_JUMP_FALSE:saltos.push_back(a());break;
-                case BC_POP:case BC_ADD:case BC_SUB:case BC_MUL:case BC_DIV:case BC_EQ:case BC_NE:case BC_GT:case BC_LT:case BC_GE:case BC_LE:case BC_NEG:case BC_NOT:case BC_PRINT:case BC_RETURN:case BC_ASSERT:case BC_HALT:break;
+                case BC_POP:case BC_ADD:case BC_SUB:case BC_MUL:case BC_DIV:case BC_EQ:case BC_NE:case BC_GT:case BC_LT:case BC_GE:case BC_LE:case BC_NEG:case BC_NOT:case BC_PRINT:case BC_RETURN:case BC_ASSERT:case BC_HALT:case BC_SCOPE_IN:case BC_SCOPE_OUT:break;
                 default:throw std::runtime_error("BRC1: opcode inválido "+std::to_string(o));
             }}
         limites.insert(c.size());for(uint32_t d:saltos)if(d>c.size()||!limites.count(d))throw std::runtime_error("BRC1: destino de salto inválido");
@@ -2259,14 +2260,14 @@ class VMBRC1 {
         throw ErroRuntime("Função '"+name+"' não encontrada no BRC1");
     }
     Valor executar(const std::vector<uint8_t>&code,std::map<std::string,Valor>&globals,std::map<std::string,Valor>*locals,bool inFunction){
-        std::vector<Valor>s;size_t ip=0;int line=0;
+        std::vector<Valor>s;std::vector<std::map<std::string,Valor>> scopes;if(locals)scopes.push_back(*locals);size_t ip=0;int line=0;
         auto push=[&](const Valor&v){if(s.size()>=MAX_PILHA)throw ErroRuntime("Pilha BRC1 excedida",line);s.push_back(v);};
-        auto get=[&](const std::string&n)->Valor{if(locals){auto i=locals->find(n);if(i!=locals->end())return i->second;}auto g=globals.find(n);if(g!=globals.end())return g->second;throw ErroRuntime("Variável '"+n+"' não definida no BRC1",line);};
+        auto get=[&](const std::string&n)->Valor{for(auto i=scopes.rbegin();i!=scopes.rend();++i){auto x=i->find(n);if(x!=i->end())return x->second;}auto g=globals.find(n);if(g!=globals.end())return g->second;throw ErroRuntime("Variável '"+n+"' não definida no BRC1",line);};
         while(ip<code.size()){uint8_t o=code[ip++];switch(o){
             case BC_LINE:line=static_cast<int>(read32(code,ip));break;
             case BC_CONST:push(cst(read32(code,ip)));break;
             case BC_LOAD:{const Valor&n=cst(read32(code,ip));if(n.tipo!=VAL_TEXTO)throw ErroRuntime("Nome de variável inválido",line);push(get(n.texto));break;}
-            case BC_STORE:{const Valor&n=cst(read32(code,ip));if(n.tipo!=VAL_TEXTO)throw ErroRuntime("Nome de atribuição inválido",line);Valor v=pop(s);if(locals)(*locals)[n.texto]=v;else globals[n.texto]=v;break;}
+            case BC_STORE:{const Valor&n=cst(read32(code,ip));if(n.tipo!=VAL_TEXTO)throw ErroRuntime("Nome de atribuição inválido",line);Valor v=pop(s);if(scopes.empty())globals[n.texto]=v;else scopes.back()[n.texto]=v;break;}
             case BC_POP:(void)pop(s);break;
             case BC_ADD:case BC_SUB:case BC_MUL:case BC_DIV:case BC_EQ:case BC_NE:case BC_GT:case BC_LT:case BC_GE:case BC_LE:{
                 Valor b=pop(s),a=pop(s);
@@ -2288,6 +2289,8 @@ class VMBRC1 {
             case BC_CALL:{const Valor&n=cst(read32(code,ip));uint32_t count=read32(code,ip);if(n.tipo!=VAL_TEXTO||count>s.size())throw ErroRuntime("Chamada inválida no BRC1",line);std::vector<Valor>a(count);for(size_t i=count;i>0;--i)a[i-1]=pop(s);push(chamar(n.texto,a,globals));break;}
             case BC_RETURN:if(!inFunction)throw ErroRuntime("'devolva' fora de função no BRC1",line);return s.empty()?Valor::criarNulo():pop(s);
             case BC_ASSERT:if(!pop(s).paraBooleano())throw ErroRuntime("A condição de 'espere' falhou",line);break;
+            case BC_SCOPE_IN:scopes.emplace_back();break;
+            case BC_SCOPE_OUT:if(scopes.empty())throw ErroRuntime("Escopo BRC1 inválido",line);scopes.pop_back();break;
             case BC_HALT:return s.empty()?Valor::criarNulo():s.back();
             default:throw ErroRuntime("Opcode não implementado",line);
         }}return s.empty()?Valor::criarNulo():s.back();
