@@ -48,6 +48,16 @@ jobs:
           ./bin/br compilar runtime/tests/fase3_objetos.br -o build/fase3_objetos.brc
           ./bin/br --quiet build/fase3_objetos.brc > bytecode-fase3.out
           diff -u source-fase3.out bytecode-fase3.out
+          ./bin/br --quiet runtime/tests/fase4_modulos.br > source-fase4.out
+          ./bin/br compilar runtime/tests/fase4_modulos.br -o build/fase4_modulos.brc
+          ./bin/br --quiet build/fase4_modulos.brc > bytecode-fase4.out
+          diff -u source-fase4.out bytecode-fase4.out
+          ./bin/br compilar runtime/tests/fase4_ciclo.br -o build/fase4_ciclo.brc
+          if ./bin/br --quiet build/fase4_ciclo.brc > cycle.out 2>&1; then
+            echo "A importação circular deveria falhar" >&2
+            exit 1
+          fi
+          grep -q "Importação circular" cycle.out
 
   runtime-nativo-windows:
     runs-on: windows-latest
@@ -83,3 +93,15 @@ jobs:
           $bytecodeFase3 = & .\bin\br.exe --quiet build\fase3_objetos.brc
           if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 3 falhou" }
           if (($sourceFase3 -join "`n") -cne ($bytecodeFase3 -join "`n")) { throw "A saída de objetos/coleções BR e BRC1 divergiu" }
+          $sourceFase4 = & .\bin\br.exe --quiet runtime\tests\fase4_modulos.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada de módulos falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase4_modulos.br -o build\fase4_modulos.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 de módulos falhou" }
+          $bytecodeFase4 = & .\bin\br.exe --quiet build\fase4_modulos.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 de módulos falhou" }
+          if (($sourceFase4 -join "`n") -cne ($bytecodeFase4 -join "`n")) { throw "A saída de módulos BR e BRC1 divergiu" }
+          & .\bin\br.exe compilar runtime\tests\fase4_ciclo.br -o build\fase4_ciclo.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação do teste de ciclo falhou" }
+          $cycleOutput = & .\bin\br.exe --quiet build\fase4_ciclo.brc 2>&1
+          if ($LASTEXITCODE -eq 0) { throw "A importação circular deveria falhar" }
+          if (($cycleOutput -join "`n") -notmatch "Importação circular") { throw "O erro de ciclo não foi identificado corretamente" }
