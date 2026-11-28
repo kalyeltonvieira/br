@@ -1494,7 +1494,10 @@ private:
                     for (size_t i = 1; i < no->filhos.size(); i++) args.push_back(executarNo(no->filhos[i].get()));
                     if (callee->tipo == NO_ACESSO_PROPRIEDADE && !callee->filhos.empty()) {
                         auto receptor = executarNo(callee->filhos[0].get());
-                        return chamarMetodoObjeto(receptor, callee->valTexto, args, no->linha);
+                        Valor resultado=chamarMetodoObjeto(receptor, callee->valTexto, args, no->linha);
+                        if(callee->filhos[0]->tipo==NO_IDENTIFICADOR&&receptor.tipo==VAL_LISTA)
+                            atribuirVariavel(callee->filhos[0]->nome,receptor);
+                        return resultado;
                     }
                     auto valorChamada = executarNo(callee);
                     if (valorChamada.tipo == VAL_FUNCAO && valorChamada.funcao)
@@ -2680,7 +2683,15 @@ void CompiladorBRC1::expr(const NoAST*n){
                     }
                     expr(destino->filhos[0].get());
                     for(size_t i=1;i<n->filhos.size();++i)expr(n->filhos[i].get());
-                    op(BC_METHOD);arg(static_cast<uint32_t>(texto(destino->valTexto)));arg(static_cast<uint32_t>(n->filhos.size()-1));return;
+                    if(destino->filhos[0]->tipo==NO_IDENTIFICADOR) {
+                        op(BC_METHOD_ROOT);arg(static_cast<uint32_t>(texto(destino->valTexto)));
+                        arg(static_cast<uint32_t>(n->filhos.size()-1));
+                        arg(static_cast<uint32_t>(texto(nomeGlobal(destino->filhos[0]->nome))));
+                    } else {
+                        op(BC_METHOD);arg(static_cast<uint32_t>(texto(destino->valTexto)));
+                        arg(static_cast<uint32_t>(n->filhos.size()-1));
+                    }
+                    return;
                 }
                 falha(n,"chamada indireta não suportada pelo BRC1 v1.1");
             }
@@ -2699,8 +2710,12 @@ void CompiladorBRC1::stmt(const NoAST*n){
             expr(n->filhos[0].get());opArg(BC_DEFINE,static_cast<uint32_t>(texto(nomeGlobal(n->nome))));return;
         case NO_ATRIBUICAO:
             if(n->nome=="__propriedade__"||n->nome=="__indice__") {
-                if(n->filhos.size()!=2||!n->filhos[0]||n->filhos[0]->tipo!=NO_ACESSO_PROPRIEDADE||n->filhos[0]->filhos.empty())
-                    falha(n,"atribuição de propriedade inválida");
+                if(n->filhos.size()!=2||!n->filhos[0]||n->filhos[0]->filhos.empty())
+                    falha(n,"atribuição inválida");
+                if(n->nome=="__indice__"&&n->filhos[0]->tipo!=NO_ACESSO_INDICE)
+                    falha(n,"alvo de índice inválido");
+                if(n->nome=="__propriedade__"&&n->filhos[0]->tipo!=NO_ACESSO_PROPRIEDADE)
+                    falha(n,"alvo de propriedade inválido");
                 const NoAST* receptor=n->filhos[0]->filhos[0].get();
                 if(n->nome=="__indice__") {
                     if(n->filhos[0]->tipo!=NO_ACESSO_INDICE||n->filhos[0]->filhos.size()!=2)
