@@ -1301,7 +1301,8 @@ std::unique_ptr<NoAST> ParserBR::parseAtribuicaoOuDeclaracao() {
         try {
             auto expr = chamada();
             if (verificarPalavra("é") || (verificar(OPERADOR) && atual().valor == "=")) {
-                avancarToken(); auto no = criarNo(NO_ATRIBUICAO); no->nome = "__propriedade__";
+                avancarToken(); auto no = criarNo(NO_ATRIBUICAO);
+                no->nome = expr && expr->tipo==NO_ACESSO_INDICE ? "__indice__" : "__propriedade__";
                 no->filhos.push_back(std::move(expr)); no->filhos.push_back(expressao());
                 return no;
             }
@@ -1369,10 +1370,21 @@ private:
                 throw ErroRuntime("Operador unário desconhecido: " + no->operador, no->linha, no->coluna);
             }
             case NO_ATRIBUICAO: {
-                if (no->nome == "__propriedade__") {
+                if (no->nome == "__propriedade__" || no->nome == "__indice__") {
                     NoAST* acesso = no->filhos[0].get();
                     auto valor = executarNo(no->filhos[1].get());
-                    if (acesso->tipo == NO_ACESSO_PROPRIEDADE && !acesso->filhos.empty()) {
+                    if (no->nome=="__indice__" && acesso->tipo==NO_ACESSO_INDICE &&
+                        acesso->filhos.size()==2) {
+                        Valor alvo=executarNo(acesso->filhos[0].get());
+                        int indice=static_cast<int>(executarNo(acesso->filhos[1].get()).paraNumero());
+                        if(alvo.tipo!=VAL_LISTA)throw ErroRuntime("Atribuição por índice exige lista",no->linha,no->coluna);
+                        if(indice<0||indice>=static_cast<int>(alvo.lista.size()))
+                            throw ErroRuntime("Índice fora da lista",no->linha,no->coluna);
+                        alvo.lista[static_cast<size_t>(indice)]=valor;
+                        if(acesso->filhos[0]->tipo==NO_IDENTIFICADOR)
+                            atribuirVariavel(acesso->filhos[0]->nome,alvo);
+                        else throw ErroRuntime("Atribuição por índice exige variável de lista",no->linha,no->coluna);
+                    } else if (acesso->tipo == NO_ACESSO_PROPRIEDADE && !acesso->filhos.empty()) {
                         auto alvo = executarNo(acesso->filhos[0].get());
                         const std::string& prop = acesso->valTexto;
                         if (alvo.tipo == VAL_REGISTRO) {
@@ -1499,7 +1511,10 @@ private:
                 auto obj = executarNo(no->filhos[0].get());
                 std::vector<Valor> args;
                 for (size_t i = 1; i < no->filhos.size(); i++) args.push_back(executarNo(no->filhos[i].get()));
-                return chamarMetodoObjeto(obj, no->nome, args, no->linha);
+                Valor resultado=chamarMetodoObjeto(obj, no->nome, args, no->linha);
+                if(no->filhos[0]->tipo==NO_IDENTIFICADOR&&obj.tipo==VAL_LISTA)
+                    atribuirVariavel(no->filhos[0]->nome,obj);
+                return resultado;
             }
             case NO_MOSTRE: {
                 auto val = executarNo(no->filhos[0].get());
@@ -2039,6 +2054,26 @@ private:
         if (obj.tipo == VAL_LISTA) {
             if (metodo == "tamanho" || metodo == "comprimento") return Valor::criarInteiro((int64_t)obj.lista.size());
             if (metodo == "adicionar" || metodo == "adicione") { if (!args.empty()) obj.lista.push_back(args[0]); return obj; }
+            if (metodo == "definir" && args.size()>=2) {
+                int idx=static_cast<int>(args[0].paraNumero());
+                if(idx<0||idx>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista",0);
+                obj.lista[static_cast<size_t>(idx)]=args[1];return args[1];
+            }
+            if (metodo == "inserir" && args.size()>=2) {
+                int idx=static_cast<int>(args[0].paraNumero());
+                if(idx<0||idx>static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista",0);
+                obj.lista.insert(obj.lista.begin()+idx,args[1]);return obj;
+            }
+            if (metodo == "remover" && !args.empty()) {
+                int idx=static_cast<int>(args[0].paraNumero());
+                if(idx<0||idx>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista",0);
+                Valor removido=obj.lista[static_cast<size_t>(idx)];obj.lista.erase(obj.lista.begin()+idx);return removido;
+            }
+            if (metodo == "limpar") {obj.lista.clear();return Valor::criarNulo();}
+            if (metodo == "contem" && !args.empty()) {
+                return Valor::criarBooleano(std::any_of(obj.lista.begin(),obj.lista.end(),
+                    [&](const Valor& item){return item.paraTexto()==args[0].paraTexto();}));
+            }
             if (metodo == "obter" && !args.empty()) {
                 int idx = (int)args[0].paraNumero();
                 return (idx >= 0 && idx < (int)obj.lista.size()) ? obj.lista[idx] : Valor::criarNulo();
