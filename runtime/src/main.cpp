@@ -1157,8 +1157,11 @@ std::unique_ptr<NoAST> ParserBR::parseTenteCapture() {
 std::unique_ptr<NoAST> ParserBR::parseLance() {
     avancarToken();
     auto no=criarNo(NO_LANCE);
-    if(fimInstrucao())no->filhos.push_back(std::make_unique<NoAST>(NO_TEXTO_LITERAL,no->linha,no->coluna));
-    else no->filhos.push_back(expressao());
+    if(fimInstrucao()) {
+        auto mensagem=criarNo(NO_TEXTO_LITERAL);
+        mensagem->valTexto="Erro lançado";
+        no->filhos.push_back(std::move(mensagem));
+    } else no->filhos.push_back(expressao());
     return no;
 }
 
