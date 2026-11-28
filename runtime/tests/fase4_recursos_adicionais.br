@@ -38,7 +38,7 @@ espere gerados.tamanho igual a 3
 espere gerados[0] igual a 4
 espere gerados[2] igual a 6
 
-dobrados é lista[item * 2 para item em [1, 2, 3, 4] se item maior que 2]
+dobrados é [item * 2 para item em [1, 2, 3, 4] se item maior que 2]
 espere dobrados.tamanho igual a 2
 espere dobrados[0] igual a 6
 
