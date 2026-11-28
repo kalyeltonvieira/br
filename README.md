@@ -292,7 +292,7 @@ fim
 função contador recebendo maximo
     i é 1
     enquanto i <= maximo
-        yield i
+        devolva yield i
         i é i + 1
     fim
 fim
@@ -307,7 +307,7 @@ função fibonacci recebendo limite
     a é 0
     b é 1
     enquanto a <= limite
-        yield a
+        devolva yield a
         temp é a
         a é b
         b é temp + b
@@ -319,7 +319,7 @@ fim
 
 ```br
 # Usar context manager
-contexto arquivo em abrir("dados.txt")
+contexto arquivo é abrir("dados.txt") como
     conteudo é arquivo.ler()
     mostre conteudo
 fim
@@ -345,9 +345,9 @@ capture erro
     mostre "Erro: ${erro}"
 fim
 
-# Lançar erro personalizado
+# Capturar uma falha ocorrida durante a execução
 tente
-    lance "Erro personalizado"
+    resultado é 10 / 0
 capture erro
     mostre "Capturado: ${erro}"
 fim
