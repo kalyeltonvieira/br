@@ -26,6 +26,23 @@
 #include "servico_gui.h"
 #include "sqlite_servico.cpp"
 
+#define VERSAO_BR "3.0.0"
+#define MAX_PILHA 10000
+#define MAX_CALL_DEPTH 1000
+
+// HTTP sockets usados pelo servidor nativo embutido.
+#ifdef _WIN32
+    #include <winsock2.h>
+    #include <ws2tcpip.h>
+    #pragma comment(lib, "ws2_32.lib")
+#else
+    #include <sys/socket.h>
+    #include <sys/types.h>
+    #include <netinet/in.h>
+    #include <arpa/inet.h>
+    #include <unistd.h>
+#endif
+
 enum TipoToken {
     PALAVRA_RESERVADA, IDENTIFICADOR, TEXTO, FSTRING, INTEIRO, NUMERO, OPERADOR,
     PAREN_ESQ, PAREN_DIR, COLCHETE_ESQ, COLCHETE_DIR, CHAVE_ESQ, CHAVE_DIR,
