@@ -1395,7 +1395,7 @@ private:
                     return valor;
                 }
                 auto valor = executarNo(no->filhos[0].get());
-                definirVariavel(no->nome, valor);
+                atribuirVariavel(no->nome, valor);
                 return valor;
             }
             case NO_DECLARACAO: case NO_CONSTANTE: {
@@ -1774,6 +1774,14 @@ private:
     void definirVariavel(const std::string& nome, const Valor& val) {
         if (escopos.empty()) escopos.emplace_back();
         escopos.back()[nome] = val;
+    }
+
+    void atribuirVariavel(const std::string& nome, const Valor& val) {
+        for (auto it=escopos.rbegin();it!=escopos.rend();++it) {
+            auto existente=it->find(nome);
+            if(existente!=it->end()){existente->second=val;return;}
+        }
+        definirVariavel(nome,val);
     }
 
     bool temMetodo(const Valor& objeto, const std::string& nome) const {
@@ -2226,7 +2234,7 @@ enum OpBRC : uint8_t {
     BC_PRINT, BC_JUMP, BC_JUMP_FALSE, BC_CALL, BC_RETURN, BC_ASSERT, BC_HALT, BC_SCOPE_IN, BC_SCOPE_OUT,
     BC_LIST, BC_RECORD, BC_PROPERTY, BC_INDEX, BC_SET_PROPERTY, BC_METHOD, BC_CLASS, BC_IMPORT,
     BC_LIST_NEW, BC_LIST_APPEND, BC_SET_PROPERTY_ROOT, BC_AWAIT, BC_YIELD,
-    BC_TRY_BEGIN, BC_TRY_END, BC_RETHROW, BC_CONTEXT_ENTER, BC_CONTEXT_EXIT
+    BC_TRY_BEGIN, BC_TRY_END, BC_RETHROW, BC_CONTEXT_ENTER, BC_CONTEXT_EXIT, BC_DEFINE
 };
 static void bc8(std::vector<uint8_t>& b,uint8_t v){b.push_back(v);}
 static void bc16(std::vector<uint8_t>& b,uint16_t v){b.push_back(v>>8);b.push_back(v);}
@@ -2632,7 +2640,7 @@ void CompiladorBRC1::stmt(const NoAST*n){
         case NO_BLOCO:op(BC_SCOPE_IN);for(const auto&x:n->filhos)if(x)stmt(x.get());op(BC_SCOPE_OUT);return;
         case NO_DECLARACAO:case NO_CONSTANTE:
             if(n->filhos.empty())falha(n,"declaração sem valor");
-            expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(nomeGlobal(n->nome))));return;
+            expr(n->filhos[0].get());opArg(BC_DEFINE,static_cast<uint32_t>(texto(nomeGlobal(n->nome))));return;
         case NO_ATRIBUICAO:
             if(n->nome=="__propriedade__") {
                 if(n->filhos.size()!=2||!n->filhos[0]||n->filhos[0]->tipo!=NO_ACESSO_PROPRIEDADE||n->filhos[0]->filhos.empty())
@@ -2769,6 +2777,7 @@ class VMBRC1 {
                 case BC_SET_PROPERTY_ROOT:{uint32_t prop=a(),root=a();if(prop>=nc||root>=nc)throw std::runtime_error("BRC1: constante de atribuição inválida");break;}
                 case BC_CONTEXT_ENTER:{uint32_t recurso=a(),variavel=a();if(recurso>=nc||variavel>=nc)throw std::runtime_error("BRC1: metadado de contexto inválido");break;}
                 case BC_CONTEXT_EXIT:{if(a()>=nc)throw std::runtime_error("BRC1: receptor de contexto inválido");break;}
+                case BC_DEFINE:{if(a()>=nc)throw std::runtime_error("BRC1: variável declarada inválida");break;}
                 case BC_CALL:case BC_METHOD:{uint32_t i=a();(void)a();if(i>=nc)throw std::runtime_error("BRC1: nome de função/método inválido");break;}
                 case BC_JUMP:case BC_JUMP_FALSE:saltos.push_back(a());break;
                 case BC_TRY_BEGIN:{saltos.push_back(a());if(a()>=nc)throw std::runtime_error("BRC1: variável de captura inválida");break;}
@@ -2879,7 +2888,30 @@ class VMBRC1 {
             case BC_LINE:line=static_cast<int>(read32(code,ip));break;
             case BC_CONST:push(cst(read32(code,ip)));break;
             case BC_LOAD:{const Valor&n=cst(read32(code,ip));if(n.tipo!=VAL_TEXTO)throw ErroRuntime("Nome de variável inválido",line);push(get(n.texto));break;}
-            case BC_STORE:{const Valor&n=cst(read32(code,ip));if(n.tipo!=VAL_TEXTO)throw ErroRuntime("Nome de atribuição inválido",line);Valor v=pop(s);if(scopes.empty())globals[n.texto]=v;else scopes.back()[n.texto]=v;break;}
+            case BC_STORE:{
+                const Valor&n=cst(read32(code,ip));
+                if(n.tipo!=VAL_TEXTO)throw ErroRuntime("Nome de atribuição inválido",line);
+                Valor v=pop(s);bool atualizado=false;
+                for(auto it=scopes.rbegin();it!=scopes.rend();++it) {
+                    auto existente=it->find(n.texto);
+                    if(existente!=it->end()){existente->second=v;atualizado=true;break;}
+                }
+                if(!atualizado) {
+                    auto global=globals.find(n.texto);
+                    if(global!=globals.end())global->second=v;
+                    else if(scopes.empty())globals[n.texto]=v;
+                    else scopes.back()[n.texto]=v;
+                }
+                break;
+            }
+            case BC_DEFINE:{
+                const Valor&n=cst(read32(code,ip));
+                if(n.tipo!=VAL_TEXTO)throw ErroRuntime("Nome de declaração inválido",line);
+                Valor v=pop(s);
+                if(scopes.empty())globals[n.texto]=v;
+                else scopes.back()[n.texto]=v;
+                break;
+            }
             case BC_POP:(void)pop(s);break;
             case BC_LIST_NEW:push(Valor::criarLista());break;
             case BC_LIST_APPEND: {
