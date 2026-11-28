@@ -5,7 +5,8 @@ importar "modulos/matematica" como matematica
 
 se verdadeiro entao
     importar "modulos/constantes" como constanteLocal
-    fim
+    espere constanteLocal.duplicar(4) igual a 8
+fim
 
 função usarModuloLocal
     importar "modulos/constantes" como constanteDaFuncao
@@ -15,7 +16,6 @@ fim
 de "modulos/constantes" importe "multiplicador" e "duplicar"
 
 espere matematica.calcular(10) igual a 21
-espere constanteLocal.duplicar(4) igual a 8
 espere usarModuloLocal() igual a 2
 espere multiplicador igual a 2
 espere duplicar(6) igual a 12
