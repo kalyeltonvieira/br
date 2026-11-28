@@ -2224,7 +2224,7 @@ class CompiladorBRC1 {
     }
     static void coletarGlobais(NoAST* ast,std::set<std::string>& saida) {
         if(!ast)return;
-        for(const auto& n:ast->filhos)if(n && (n->tipo==NO_DECLARACAO||n->tipo==NO_CONSTANTE||n->tipo==NO_FUNCAO||n->tipo==NO_CLASSE))
+        for(const auto& n:ast->filhos)if(n && (n->tipo==NO_DECLARACAO||n->tipo==NO_CONSTANTE||n->tipo==NO_FUNCAO||n->tipo==NO_TAREFA||n->tipo==NO_CLASSE))
             saida.insert(n->nome);
     }
     static void coletarLocaisRec(NoAST* no,std::set<std::string>& saida) {
@@ -2232,6 +2232,14 @@ class CompiladorBRC1 {
         if(no->tipo==NO_DECLARACAO||no->tipo==NO_CONSTANTE)saida.insert(no->nome);
         for(const auto& f:no->filhos)if(f)coletarLocaisRec(f.get(),saida);
         for(const auto& kv:no->propriedades)if(kv.second)coletarLocaisRec(kv.second.get(),saida);
+    }
+    static bool contemYield(const NoAST* no,bool raiz=true) {
+        if(!no)return false;
+        if(no->tipo==NO_YIELD)return true;
+        if(!raiz&&(no->tipo==NO_FUNCAO||no->tipo==NO_TAREFA))return false;
+        for(const auto& f:no->filhos)if(f&&contemYield(f.get(),false))return true;
+        for(const auto& kv:no->propriedades)if(kv.second&&contemYield(kv.second.get(),false))return true;
+        return false;
     }
     std::filesystem::path resolverModulo(const std::string& solicitado,const std::string& diretorioImportador) const {
         std::filesystem::path pedido(solicitado);
@@ -2326,12 +2334,13 @@ class CompiladorBRC1 {
             aliasesAtuais=modulo.aliases;importsAtuais=modulo.imports;simbolosAtuais=modulo.simbolos;locaisAtuais.clear();
             for(const auto& n:modulo.ast->filhos)if(n) {
                 if(n->tipo==NO_FUNCAO)func(n.get(),nomeGlobal(n->nome));
+                else if(n->tipo==NO_TAREFA)func(n.get(),nomeGlobal(n->nome),true);
                 else if(n->tipo==NO_CLASSE)classe(n.get());
             }
             FuncaoBC inicializador;inicializador.nome=modulo.initFunction;
             auto* anterior=out;bool emFuncaoAnterior=emFuncao;auto locaisAntigos=locaisAtuais;
             locaisAtuais.clear();out=&inicializador.codigo;emFuncao=false;
-            for(const auto& n:modulo.ast->filhos)if(n&&n->tipo!=NO_FUNCAO)stmt(n.get());
+            for(const auto& n:modulo.ast->filhos)if(n&&n->tipo!=NO_FUNCAO&&n->tipo!=NO_TAREFA)stmt(n.get());
             opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));op(BC_RETURN);
             out=anterior;emFuncao=emFuncaoAnterior;locaisAtuais=std::move(locaisAntigos);
             if(!nomes.insert(inicializador.nome).second)throw std::runtime_error("BRC1: inicializador duplicado");
@@ -2351,11 +2360,11 @@ public:
         importsAtuais=std::move(importsRaiz);aliasesAtuais=std::move(aliasesRaiz);simbolosAtuais=std::move(simbolosRaiz);
         for(const auto& n:ast->filhos)if(n) {
             if(n->tipo==NO_FUNCAO)func(n.get(),n->nome);
+            else if(n->tipo==NO_TAREFA)func(n.get(),n->nome,true);
             else if(n->tipo==NO_CLASSE)classe(n.get());
-            else if(n->tipo==NO_TAREFA)falha(n.get(),"tarefas assíncronas ainda não suportadas");
         }
         out=&principal;emFuncao=false;
-        for(const auto& n:ast->filhos)if(n&&n->tipo!=NO_FUNCAO)stmt(n.get());
+        for(const auto& n:ast->filhos)if(n&&n->tipo!=NO_FUNCAO&&n->tipo!=NO_TAREFA)stmt(n.get());
         op(BC_HALT);
     }
     void salvar(const std::string& path)const{
@@ -2369,7 +2378,7 @@ public:
             else throw std::runtime_error("Constante não serializável no BRC1");
         }
         bc32(p,static_cast<uint32_t>(funcoes.size()));
-        for(const auto& f:funcoes){bcstr(p,f.nome);bc32(p,static_cast<uint32_t>(f.params.size()));for(const auto& x:f.params)bcstr(p,x);bc32(p,static_cast<uint32_t>(f.codigo.size()));p.insert(p.end(),f.codigo.begin(),f.codigo.end());}
+        for(const auto& f:funcoes){bcstr(p,f.nome);bc32(p,static_cast<uint32_t>(f.params.size()));for(const auto& x:f.params)bcstr(p,x);bc32(p,static_cast<uint32_t>(f.codigo.size()));p.insert(p.end(),f.codigo.begin(),f.codigo.end());bc8(p,f.tarefa?1:0);bc8(p,f.geradora?1:0);}
         bc32(p,static_cast<uint32_t>(classes.size()));
         for(const auto& item:classes) {
             const auto& c=item.second;
@@ -2386,16 +2395,17 @@ public:
             for(const auto& nome:m.globais){bcstr(p,nome);bcstr(p,m.prefixo+nome);}
         }
         bc32(p,static_cast<uint32_t>(principal.size()));p.insert(p.end(),principal.begin(),principal.end());
-        std::vector<uint8_t>b={'B','R','C','1'};bc16(b,1);bc16(b,2);bc32(b,static_cast<uint32_t>(p.size()));bc32(b,bcHash(p));b.insert(b.end(),p.begin(),p.end());
+        std::vector<uint8_t>b={'B','R','C','1'};bc16(b,1);bc16(b,3);bc32(b,static_cast<uint32_t>(p.size()));bc32(b,bcHash(p));b.insert(b.end(),p.begin(),p.end());
         std::ofstream f(path,std::ios::binary|std::ios::trunc);if(!f)throw std::runtime_error("Não foi possível criar "+path);
         f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));if(!f)throw std::runtime_error("Falha ao gravar "+path);
     }
     size_t constantesCount()const{return constantes.size();}size_t funcoesCount()const{return funcoes.size();}size_t classesCount()const{return classes.size();}size_t modulosCount()const{return modulos.size();}size_t bytesCount()const{return principal.size();}
 };
-void CompiladorBRC1::func(const NoAST*n,const std::string& nomeCodigo){
+void CompiladorBRC1::func(const NoAST*n,const std::string& nomeCodigo,bool tarefa){
     if(!n||nomeCodigo.empty())falha(n,"função sem nome");
     if(!nomes.insert(nomeCodigo).second)falha(n,"função duplicada "+nomeCodigo);
-    FuncaoBC f;f.nome=nomeCodigo;for(const auto&p:n->filhos){if(!p||p->tipo!=NO_IDENTIFICADOR)falha(n,"parâmetro inválido");f.params.push_back(p->nome);}
+    FuncaoBC f;f.nome=nomeCodigo;f.tarefa=tarefa;f.geradora=contemYield(n);
+    for(const auto&p:n->filhos){if(!p||p->tipo!=NO_IDENTIFICADOR)falha(n,"parâmetro inválido");f.params.push_back(p->nome);}
     auto* antigo=out;bool antiga=emFuncao;auto locaisAntigos=locaisAtuais;locaisAtuais.clear();
     for(const auto& p:f.params)locaisAtuais.insert(p);
     for(const auto& kv:n->propriedades)if(kv.second)coletarLocaisRec(kv.second.get(),locaisAtuais);
@@ -2731,7 +2741,7 @@ public:
         std::vector<uint8_t>b((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>());
         if(b.size()<16||b.size()>64u*1024u*1024u)throw std::runtime_error("BRC1: tamanho de arquivo inválido");
         if(b[0]!='B'||b[1]!='R'||b[2]!='C'||b[3]!='1')throw std::runtime_error("Assinatura BRC1 ausente");
-        std::vector<uint8_t>hb(b.begin()+4,b.begin()+16);BCReader h(hb);uint16_t major=h.u16(),minor=h.u16();if(major!=1||minor>2)throw std::runtime_error("Versão BRC1 não suportada");
+        std::vector<uint8_t>hb(b.begin()+4,b.begin()+16);BCReader h(hb);uint16_t major=h.u16(),minor=h.u16();if(major!=1||minor>3)throw std::runtime_error("Versão BRC1 não suportada");
         uint32_t size=h.u32(),hash=h.u32();if(size!=b.size()-16)throw std::runtime_error("Tamanho BRC1 inconsistente");
         std::vector<uint8_t>p(b.begin()+16,b.end());if(bcHash(p)!=hash)throw std::runtime_error("Checksum BRC1 inválido");
         BCReader r(p);uint32_t nc=r.u32();if(nc>1000000)throw std::runtime_error("Tabela de constantes BRC1 muito grande");
@@ -2741,7 +2751,7 @@ public:
             else if(t==2)v=Valor::criarTexto(r.str());else if(t==3){uint8_t x=r.u8();if(x>1)throw std::runtime_error("Booleano BRC1 inválido");v=Valor::criarBooleano(x!=0);}
             else if(t==4)v=Valor::criarNulo();else throw std::runtime_error("Tipo de constante BRC1 desconhecido");constantes.push_back(v);}
         uint32_t nf=r.u32();if(nf>100000)throw std::runtime_error("Muitas funções BRC1");funcoes.clear();
-        for(uint32_t i=0;i<nf;++i){FuncaoBC x;x.nome=r.str();uint32_t np=r.u32();if(np>10000)throw std::runtime_error("Muitos parâmetros BRC1");for(uint32_t j=0;j<np;++j)x.params.push_back(r.str());uint32_t n=r.u32();if(n>16u*1024u*1024u)throw std::runtime_error("Função BRC1 grande demais");x.codigo=r.bytes(n);validar(x.codigo,constantes.size());if(funcoes.count(x.nome))throw std::runtime_error("Função duplicada no BRC1");funcoes.emplace(x.nome,std::move(x));}
+        for(uint32_t i=0;i<nf;++i){FuncaoBC x;x.nome=r.str();uint32_t np=r.u32();if(np>10000)throw std::runtime_error("Muitos parâmetros BRC1");for(uint32_t j=0;j<np;++j)x.params.push_back(r.str());uint32_t n=r.u32();if(n>16u*1024u*1024u)throw std::runtime_error("Função BRC1 grande demais");x.codigo=r.bytes(n);if(minor>=3){uint8_t tarefa=r.u8(),geradora=r.u8();if(tarefa>1||geradora>1)throw std::runtime_error("Flags de função BRC1 inválidas");x.tarefa=tarefa!=0;x.geradora=geradora!=0;}validar(x.codigo,constantes.size());if(funcoes.count(x.nome))throw std::runtime_error("Função duplicada no BRC1");funcoes.emplace(x.nome,std::move(x));}
         if(minor>=1) {
             uint32_t nc=r.u32();if(nc>100000)throw std::runtime_error("Muitas classes BRC1");classes.clear();
             for(uint32_t i=0;i<nc;++i) {
