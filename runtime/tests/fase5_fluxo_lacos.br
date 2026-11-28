@@ -1,0 +1,74 @@
+# Fase 5: interrupção e avanço de iteração em .br e BRC1.
+
+somaEnquanto é 0
+contadorEnquanto é 0
+enquanto contadorEnquanto < 8
+    contadorEnquanto é contadorEnquanto + 1
+    se contadorEnquanto == 2
+        prossiga
+    fim
+    se contadorEnquanto == 6
+        interrompa
+    fim
+    somaEnquanto é somaEnquanto + contadorEnquanto
+fim
+espere somaEnquanto igual a 13
+mostre "enquanto=" + somaEnquanto
+
+somaParaCada é 0
+para cada item em [1, 2, 3, 4, 5]
+    se item == 2
+        prossiga
+    fim
+    se item == 5
+        interrompa
+    fim
+    somaParaCada é somaParaCada + item
+fim
+espere somaParaCada igual a 8
+mostre "para cada=" + somaParaCada
+
+contadorRepita é 0
+somaRepita é 0
+repita 6 vezes
+    contadorRepita é contadorRepita + 1
+    se contadorRepita == 2
+        prossiga
+    fim
+    se contadorRepita == 5
+        interrompa
+    fim
+    somaRepita é somaRepita + contadorRepita
+fim
+espere somaRepita igual a 8
+mostre "repita=" + somaRepita
+
+somaConte é 0
+conte de 1 até 7 como indice
+    se indice == 2
+        prossiga
+    fim
+    se indice == 6
+        interrompa
+    fim
+    somaConte é somaConte + indice
+fim
+espere somaConte igual a 13
+mostre "conte=" + somaConte
+
+somaAninhada é 0
+para cada externo em [1, 2]
+    para cada interno em [1, 2, 3]
+        se interno == 2
+            prossiga
+        fim
+        se externo == 2
+            se interno == 3
+                interrompa
+            fim
+        fim
+        somaAninhada é somaAninhada + externo * 10 + interno
+    fim
+fim
+espere somaAninhada igual a 45
+mostre "aninhados=" + somaAninhada

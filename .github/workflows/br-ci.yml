@@ -68,6 +68,33 @@ jobs:
           ./bin/br --quiet build/fase4_tarefas_em_classes.brc > bytecode-tarefas.out
           diff -u source-tarefas.out bytecode-tarefas.out
 
+          ./bin/br --quiet runtime/tests/fase5_fluxo_lacos.br > source-fluxo.out
+          ./bin/br compilar runtime/tests/fase5_fluxo_lacos.br -o build/fase5_fluxo_lacos.brc
+          ./bin/br --quiet build/fase5_fluxo_lacos.brc > bytecode-fluxo.out
+          diff -u source-fluxo.out bytecode-fluxo.out
+
+          if ./bin/br --quiet runtime/tests/fase5_interrompa_fora_laco.br > interrompa-fonte.out 2>&1; then
+            echo "interrompa fora de laço deveria falhar no interpretador" >&2
+            exit 1
+          fi
+          grep -q "dentro de um laço" interrompa-fonte.out
+          if ./bin/br compilar runtime/tests/fase5_interrompa_fora_laco.br -o build/fase5_interrompa_invalido.brc > interrompa-compilador.out 2>&1; then
+            echo "interrompa fora de laço deveria falhar no BRC1" >&2
+            exit 1
+          fi
+          grep -q "dentro de um laço" interrompa-compilador.out
+
+          if ./bin/br --quiet runtime/tests/fase5_prossiga_fora_laco.br > prossiga-fonte.out 2>&1; then
+            echo "prossiga fora de laço deveria falhar no interpretador" >&2
+            exit 1
+          fi
+          grep -q "dentro de um laço" prossiga-fonte.out
+          if ./bin/br compilar runtime/tests/fase5_prossiga_fora_laco.br -o build/fase5_prossiga_invalido.brc > prossiga-compilador.out 2>&1; then
+            echo "prossiga fora de laço deveria falhar no BRC1" >&2
+            exit 1
+          fi
+          grep -q "dentro de um laço" prossiga-compilador.out
+
   runtime-nativo-windows:
     runs-on: windows-latest
     steps:
@@ -134,3 +161,29 @@ jobs:
           $bytecodeTarefas = & .\bin\br.exe --quiet build\fase4_tarefas_em_classes.brc
           if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 de tarefas em classes falhou" }
           if (($sourceTarefas -join "`n") -cne ($bytecodeTarefas -join "`n")) { throw "A saída de tarefas em classes BR e BRC1 divergiu" }
+
+          $sourceFluxo = & .\bin\br.exe --quiet runtime\tests\fase5_fluxo_lacos.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada do fluxo de laços falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase5_fluxo_lacos.br -o build\fase5_fluxo_lacos.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 do fluxo de laços falhou" }
+          $bytecodeFluxo = & .\bin\br.exe --quiet build\fase5_fluxo_lacos.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 do fluxo de laços falhou" }
+          if (($sourceFluxo -join "`n") -cne ($bytecodeFluxo -join "`n")) { throw "A saída do fluxo de laços BR e BRC1 divergiu" }
+
+          $fonteInterrompa = & .\bin\br.exe --quiet runtime\tests\fase5_interrompa_fora_laco.br 2>&1
+          $codigoInterrompaFonte = $LASTEXITCODE
+          $textoInterrompaFonte = [string]::Join(" ", @($fonteInterrompa | ForEach-Object { [string]$_ }))
+          if ($codigoInterrompaFonte -eq 0 -or $textoInterrompaFonte -notmatch "dentro de um laço") { throw "interrompa fora de laço não foi rejeitado pelo interpretador" }
+          $compilaInterrompa = & .\bin\br.exe compilar runtime\tests\fase5_interrompa_fora_laco.br -o build\fase5_interrompa_invalido.brc 2>&1
+          $codigoCompilaInterrompa = $LASTEXITCODE
+          $textoCompilaInterrompa = [string]::Join(" ", @($compilaInterrompa | ForEach-Object { [string]$_ }))
+          if ($codigoCompilaInterrompa -eq 0 -or $textoCompilaInterrompa -notmatch "dentro de um laço") { throw "interrompa fora de laço não foi rejeitado pelo BRC1" }
+
+          $fonteProssiga = & .\bin\br.exe --quiet runtime\tests\fase5_prossiga_fora_laco.br 2>&1
+          $codigoProssigaFonte = $LASTEXITCODE
+          $textoProssigaFonte = [string]::Join(" ", @($fonteProssiga | ForEach-Object { [string]$_ }))
+          if ($codigoProssigaFonte -eq 0 -or $textoProssigaFonte -notmatch "dentro de um laço") { throw "prossiga fora de laço não foi rejeitado pelo interpretador" }
+          $compilaProssiga = & .\bin\br.exe compilar runtime\tests\fase5_prossiga_fora_laco.br -o build\fase5_prossiga_invalido.brc 2>&1
+          $codigoCompilaProssiga = $LASTEXITCODE
+          $textoCompilaProssiga = [string]::Join(" ", @($compilaProssiga | ForEach-Object { [string]$_ }))
+          if ($codigoCompilaProssiga -eq 0 -or $textoCompilaProssiga -notmatch "dentro de um laço") { throw "prossiga fora de laço não foi rejeitado pelo BRC1" }

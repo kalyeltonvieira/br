@@ -61,6 +61,7 @@ O leitor mantém compatibilidade com arquivos BRC1 v1.0 a v1.5.
 - Módulos embutidos no `.brc`, dependências transitivas, imports relativos ao módulo importador, aliases, imports seletivos e cache de inicialização.
 - Imports seletivos com `de "modulo" importe simbolo`, inclusive dentro de blocos e funções; detecção de ciclos.
 - Tarefas declaradas com `tarefa`, inclusive como métodos de classe (com herança), executadas em thread de trabalho, e sincronização com `aguarde`.
+- Controle de fluxo de laços com `interrompa` (encerra o laço mais interno) e `prossiga` (avança para a próxima iteração), nos quatro tipos de laço. O compilador valida o contexto e desenrola escopos e recursos `contexto` ao sair.
 - `execute em paralelo`: compila cada instrução do bloco como uma unidade independente, executa em threads com snapshot dos escopos e coleta os resultados em ordem de declaração.
 - Generators com `yield`, coletados como lista ordenada.
 - List comprehensions com filtro: `[expressao para item em colecao se condicao]`.
@@ -76,7 +77,7 @@ não devem ser confundidos com suporte integral do runtime interpretado:
 - `aguarde` bloqueia até a tarefa terminar; ainda não existe scheduler cooperativo, cancelamento ou integração com I/O assíncrono.
 - Declarações de tarefa aninhadas dentro de funções ou de outras tarefas ainda não são suportadas.
 - `execute em paralelo` usa snapshots isolados: mutações realizadas pelas threads não são mescladas de volta ao escopo original. A ordem de escrita concorrente no terminal pode variar. O bloco continua sendo uma instrução, não uma expressão que expõe a lista de resultados.
-- Decorators, f-strings, pattern matching, break/continue, generators lazy e outras construções da gramática ainda não fazem parte do subconjunto compilado.
+- Decorators, f-strings, pattern matching, generators lazy e outras construções da gramática ainda não fazem parte do subconjunto compilado.
 - O protocolo `contexto` reconhece `entrar` e `sair`; ainda não implementa supressão de exceções pelo retorno do método de saída.
 - Campos tipados declarados diretamente no corpo da classe ainda não fazem parte do subconjunto; campos dinâmicos podem ser criados com `isto.campo é valor`.
 
@@ -97,6 +98,8 @@ a saída:
   paralelo, generators, comprehensions, mutação de listas/registros, captura e contexto.
 - `runtime/tests/fase4_tarefas_em_classes.br`: métodos de tarefa em classes e herança,
   resultados assíncronos e propagação de exceções.
+- `runtime/tests/fase5_fluxo_lacos.br`: interrupção, avanço de iteração, laços aninhados e equivalência entre fonte e BRC1.
+- `runtime/tests/fase5_interrompa_fora_laco.br` e `fase5_prossiga_fora_laco.br`: rejeição de controle de laço fora de laços.
 - `runtime/tests/fase1_nativa.br`: runtime nativo e serviços.
 
 O workflow `BR CI` valida o build e a equivalência BRC1 em Linux e Windows/MinGW,

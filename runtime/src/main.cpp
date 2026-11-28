@@ -211,6 +211,22 @@ struct RetornoBR {
     explicit RetornoBR(const Valor& v) : valor(v) {}
 };
 
+struct InterromperBR {};
+struct ProsseguirBR {};
+
+struct GuardaNivelLacoBR {
+    int& profundidade;
+    explicit GuardaNivelLacoBR(int& p) : profundidade(p) { ++profundidade; }
+    ~GuardaNivelLacoBR() { --profundidade; }
+};
+
+struct GuardaProfundidadeLacosBR {
+    int& profundidade;
+    int anterior;
+    explicit GuardaProfundidadeLacosBR(int& p) : profundidade(p), anterior(p) { profundidade = 0; }
+    ~GuardaProfundidadeLacosBR() { profundidade = anterior; }
+};
+
 using PilhaEscoposBR = std::vector<std::map<std::string, Valor>>;
 
 struct GuardaPilhaEscoposBR {
@@ -258,7 +274,7 @@ enum TipoNo {
     NO_CLASSE, NO_IMPORTAR,
     NO_IA_PERGUNTE, NO_IA_AGENTE,
     NO_AGUARDE, NO_EXPRESSAO_STMT,
-    NO_DECORATOR, NO_YIELD, NO_CONTEXT_MANAGER
+    NO_DECORATOR, NO_YIELD, NO_CONTEXT_MANAGER, NO_PARE, NO_PROSSIGA
 };
 
 struct NoAST {
@@ -301,6 +317,7 @@ private:
         {"se", "se"}, {"então", "entao"}, {"entao", "entao"},
         {"senão", "senao"}, {"senao", "senao"},
         {"enquanto", "enquanto"}, {"para", "para"}, {"cada", "cada"},
+        {"interrompa", "interrompa"}, {"prossiga", "prossiga"},
         {"em", "em"}, {"repita", "repita"}, {"vezes", "vezes"},
         {"conte", "conte"}, {"de", "de"}, {"até", "ate"}, {"ate", "ate"},
         {"como", "como"}, {"maior", "maior"}, {"menor", "menor"}, {"que", "que"},
@@ -982,6 +999,8 @@ std::unique_ptr<NoAST> ParserBR::declaracao() {
     if (verificarPalavra("para")) return parseParaCada();
     if (verificarPalavra("repita")) return parseRepita();
     if (verificarPalavra("conte")) return parseConte();
+    if (verificarPalavra("interrompa")) { auto no = criarNo(NO_PARE); avancarToken(); return no; }
+    if (verificarPalavra("prossiga")) { auto no = criarNo(NO_PROSSIGA); avancarToken(); return no; }
     if (verificarPalavra("contexto")) return parseContextManager();
     if (verificarPalavra("tente")) return parseTenteCapture();
     if (verificarPalavra("lance")) return parseLance();
@@ -1336,6 +1355,7 @@ private:
     std::vector<Valor> pilhaReceptores;
     std::vector<std::vector<Valor>*> pilhasGeradores;
     int callDepth;
+    int profundidadeLacos = 0;
     std::string diretorioBase;
     
     Valor executarNo(NoAST* no) {
@@ -1549,6 +1569,14 @@ private:
                 }
                 return val;
             }
+            case NO_PARE:
+                if (profundidadeLacos <= 0)
+                    throw ErroRuntime("'interrompa' só pode ser usado dentro de um laço", no->linha, no->coluna);
+                throw InterromperBR{};
+            case NO_PROSSIGA:
+                if (profundidadeLacos <= 0)
+                    throw ErroRuntime("'prossiga' só pode ser usado dentro de um laço", no->linha, no->coluna);
+                throw ProsseguirBR{};
             case NO_DEVOLVA: {
                 // O sinal de retorno sobe até executarCorpoFuncao. Se não houver
                 // função/tarefa para consumi-lo, VMBR::executar rejeita o retorno
@@ -1575,8 +1603,16 @@ private:
             }
             case NO_ENQUANTO: {
                 Valor resultado;
-                while (executarNo(no->filhos[0].get()).paraBooleano())
-                    resultado = executarBloco(no->filhos[1].get());
+                while (executarNo(no->filhos[0].get()).paraBooleano()) {
+                    try {
+                        GuardaNivelLacoBR guardaLaco(profundidadeLacos);
+                        resultado = executarBloco(no->filhos[1].get());
+                    } catch (const ProsseguirBR&) {
+                        continue;
+                    } catch (const InterromperBR&) {
+                        break;
+                    }
+                }
                 return resultado;
             }
             case NO_PARA_CADA: {
@@ -1584,10 +1620,17 @@ private:
                 Valor resultado;
                 if (lista.tipo == VAL_LISTA) {
                     for (auto& item : lista.lista) {
-                        escopos.push_back({});
-                        definirVariavel(no->nome, item);
-                        resultado = executarBloco(no->filhos[1].get());
-                        escopos.pop_back();
+                        try {
+                            GuardaNivelLacoBR guardaLaco(profundidadeLacos);
+                            GuardaPilhaEscoposBR guardaEscopos(escopos);
+                            escopos.push_back({});
+                            definirVariavel(no->nome, item);
+                            resultado = executarBloco(no->filhos[1].get());
+                        } catch (const ProsseguirBR&) {
+                            continue;
+                        } catch (const InterromperBR&) {
+                            break;
+                        }
                     }
                 }
                 return resultado;
@@ -1595,7 +1638,16 @@ private:
             case NO_REPITA: {
                 auto vezes = executarNo(no->filhos[0].get());
                 int n = (int)vezes.paraNumero();
-                for (int i = 0; i < n; i++) executarBloco(no->filhos[1].get());
+                for (int i = 0; i < n; i++) {
+                    try {
+                        GuardaNivelLacoBR guardaLaco(profundidadeLacos);
+                        executarBloco(no->filhos[1].get());
+                    } catch (const ProsseguirBR&) {
+                        continue;
+                    } catch (const InterromperBR&) {
+                        break;
+                    }
+                }
                 return Valor::criarNulo();
             }
             case NO_CONTE: {
@@ -1603,10 +1655,17 @@ private:
                 auto fim = executarNo(no->filhos[1].get());
                 Valor resultado;
                 for (int i = (int)inicio.paraNumero(); i <= (int)fim.paraNumero(); i++) {
-                    escopos.push_back({});
-                    definirVariavel(no->nome, Valor::criarInteiro(i));
-                    resultado = executarBloco(no->filhos[2].get());
-                    escopos.pop_back();
+                    try {
+                        GuardaNivelLacoBR guardaLaco(profundidadeLacos);
+                        GuardaPilhaEscoposBR guardaEscopos(escopos);
+                        escopos.push_back({});
+                        definirVariavel(no->nome, Valor::criarInteiro(i));
+                        resultado = executarBloco(no->filhos[2].get());
+                    } catch (const ProsseguirBR&) {
+                        continue;
+                    } catch (const InterromperBR&) {
+                        break;
+                    }
                 }
                 return resultado;
             }
@@ -1784,6 +1843,7 @@ private:
                             VMBR trabalhador(base);
                             trabalhador.escopos = ambiente;
                             trabalhador.modulos = cacheModulos;
+                            trabalhador.profundidadeLacos = 0;
                             return trabalhador.executarNo(instrucaoPtr);
                         }));
                 }
@@ -1861,6 +1921,7 @@ private:
         GuardaPilhaValoresBR guardaReceptores(pilhaReceptores);
         if (receptor) pilhaReceptores.push_back(*receptor);
         GuardaPilhaEscoposBR guardaEscopos(escopos);
+        GuardaProfundidadeLacosBR guardaLacos(profundidadeLacos);
         if (auto modulo = fn->modulo.lock()) escopos.push_back(modulo->ambiente);
         escopos.emplace_back();
         if (receptor) definirVariavel("isto", *receptor);
@@ -2347,6 +2408,17 @@ struct ModuloRuntimeBC {
 };
 
 class CompiladorBRC1 {
+    struct ContextoLacoBRC1 {
+        std::vector<size_t> saltosInterrompa;
+        std::vector<size_t> saltosProssiga;
+        size_t profundidadeDesenrolamento = 0;
+    };
+    struct AcaoDesenrolamentoBRC1 {
+        enum class Tipo { Escopo, Captura, Contexto } tipo;
+        std::string recurso;
+    };
+    std::vector<ContextoLacoBRC1> lacos;
+    std::vector<AcaoDesenrolamentoBRC1> desenrolamentos;
     std::vector<Valor> constantes;std::vector<FuncaoBC> funcoes;std::set<std::string> nomes;std::map<std::string,ClasseBC> classes;
     std::vector<ModuloBC> modulos;std::map<std::string,uint32_t> indiceModulos;
     std::map<std::string,uint32_t> importsAtuais,aliasesAtuais;
@@ -2365,7 +2437,29 @@ class CompiladorBRC1 {
     void opArg(uint8_t x,uint32_t y){op(x);arg(y);}
     void linha(const NoAST*n){if(n&&n->linha>0)opArg(BC_LINE,static_cast<uint32_t>(n->linha));}
     size_t salto(uint8_t x){op(x);size_t p=out->size();arg(0);return p;}
-    void corrigir(size_t p){uint32_t d=static_cast<uint32_t>(out->size());(*out)[p]=d>>24;(*out)[p+1]=d>>16;(*out)[p+2]=d>>8;(*out)[p+3]=d;}
+    void corrigirPara(size_t p,size_t destino){
+        if(p+4>out->size())throw std::runtime_error("BRC1: posição de salto inválida durante a compilação");
+        uint32_t d=static_cast<uint32_t>(destino);
+        (*out)[p]=d>>24;(*out)[p+1]=d>>16;(*out)[p+2]=d>>8;(*out)[p+3]=d;
+    }
+    void corrigir(size_t p){corrigirPara(p,out->size());}
+    void entrarLaco(){ContextoLacoBRC1 c;c.profundidadeDesenrolamento=desenrolamentos.size();lacos.push_back(std::move(c));}
+    void resolverLaco(size_t destinoProssiga,size_t destinoInterrompa){
+        if(lacos.empty())throw std::runtime_error("BRC1: pilha de laços inconsistente");
+        auto contexto=std::move(lacos.back());lacos.pop_back();
+        for(size_t p:contexto.saltosProssiga)corrigirPara(p,destinoProssiga);
+        for(size_t p:contexto.saltosInterrompa)corrigirPara(p,destinoInterrompa);
+    }
+    void desenrolarRegioesLaco(){
+        if(lacos.empty())return;
+        const size_t base=lacos.back().profundidadeDesenrolamento;
+        for(size_t i=desenrolamentos.size();i>base;--i){
+            const auto& acao=desenrolamentos[i-1];
+            if(acao.tipo==AcaoDesenrolamentoBRC1::Tipo::Escopo)op(BC_SCOPE_OUT);
+            else if(acao.tipo==AcaoDesenrolamentoBRC1::Tipo::Captura)op(BC_TRY_END);
+            else {op(BC_TRY_END);op(BC_CONTEXT_EXIT);arg(static_cast<uint32_t>(texto(acao.recurso)));op(BC_SCOPE_OUT);}
+        }
+    }
     [[noreturn]] void falha(const NoAST*n,const std::string& m)const{throw std::runtime_error("BRC1 linha "+std::to_string(n?n->linha:0)+": "+m);}
     void expr(const NoAST*n);void stmt(const NoAST*n);
     void func(const NoAST*n,const std::string& nomeCodigo,bool tarefa=false);
@@ -2506,7 +2600,7 @@ class CompiladorBRC1 {
     }
 public:
     void compilar(NoAST* ast,const std::string& caminhoFonte="."){
-        constantes.clear();funcoes.clear();nomes.clear();classes.clear();modulos.clear();indiceModulos.clear();principal.clear();
+        constantes.clear();funcoes.clear();nomes.clear();classes.clear();modulos.clear();indiceModulos.clear();principal.clear();lacos.clear();desenrolamentos.clear();
         out=&principal;emFuncao=false;temp=0;diretorioRaiz=caminhoFonte;
         if(!ast||ast->tipo!=NO_PROGRAMA)throw std::runtime_error("AST inválida para BRC1");
         prepararImportsRaiz(ast,diretorioRaiz);
@@ -2563,6 +2657,8 @@ void CompiladorBRC1::func(const NoAST*n,const std::string& nomeCodigo,bool taref
     FuncaoBC f;f.nome=nomeCodigo;f.tarefa=tarefa;f.geradora=contemYield(n);
     for(const auto&p:n->filhos){if(!p||p->tipo!=NO_IDENTIFICADOR)falha(n,"parâmetro inválido");f.params.push_back(p->nome);}
     auto* antigo=out;bool antiga=emFuncao;auto locaisAntigos=locaisAtuais;locaisAtuais.clear();
+    std::vector<ContextoLacoBRC1> lacosAntigos;lacos.swap(lacosAntigos);
+    std::vector<AcaoDesenrolamentoBRC1> desenrolamentosAntigos;desenrolamentos.swap(desenrolamentosAntigos);
     for(const auto& p:f.params)locaisAtuais.insert(p);
     for(const auto& kv:n->propriedades)if(kv.second)coletarLocaisRec(kv.second.get(),locaisAtuais);
     out=&f.codigo;emFuncao=true;
@@ -2571,7 +2667,9 @@ void CompiladorBRC1::func(const NoAST*n,const std::string& nomeCodigo,bool taref
     std::sort(corpo.begin(),corpo.end(),[](const auto&a,const auto&b){return a.first<b.first;});
     for(const auto&x:corpo)stmt(x.second);
     opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));op(BC_RETURN);
-    out=antigo;emFuncao=antiga;locaisAtuais=std::move(locaisAntigos);funcoes.push_back(std::move(f));
+    out=antigo;emFuncao=antiga;locaisAtuais=std::move(locaisAntigos);
+    lacos.swap(lacosAntigos);desenrolamentos.swap(desenrolamentosAntigos);
+    funcoes.push_back(std::move(f));
 }
 void CompiladorBRC1::classe(const NoAST*n) {
     if(!n||n->nome.empty())falha(n,"classe sem nome");
@@ -2722,7 +2820,19 @@ void CompiladorBRC1::stmt(const NoAST*n){
     if(!n)return;linha(n);
     switch(n->tipo){
         case NO_PROGRAMA:for(const auto&x:n->filhos)if(x)stmt(x.get());return;
-        case NO_BLOCO:op(BC_SCOPE_IN);for(const auto&x:n->filhos)if(x)stmt(x.get());op(BC_SCOPE_OUT);return;
+        case NO_BLOCO:
+            op(BC_SCOPE_IN);
+            desenrolamentos.push_back({AcaoDesenrolamentoBRC1::Tipo::Escopo,{}});
+            for(const auto&x:n->filhos)if(x)stmt(x.get());
+            desenrolamentos.pop_back();op(BC_SCOPE_OUT);return;
+        case NO_PARE:case NO_PROSSIGA: {
+            if(lacos.empty())falha(n,n->tipo==NO_PARE?"'interrompa' só pode ser usado dentro de um laço":"'prossiga' só pode ser usado dentro de um laço");
+            desenrolarRegioesLaco();
+            const size_t destino=salto(BC_JUMP);
+            if(n->tipo==NO_PARE)lacos.back().saltosInterrompa.push_back(destino);
+            else lacos.back().saltosProssiga.push_back(destino);
+            return;
+        }
         case NO_DECLARACAO:case NO_CONSTANTE:
             if(n->filhos.empty())falha(n,"declaração sem valor");
             expr(n->filhos[0].get());opArg(BC_DEFINE,static_cast<uint32_t>(texto(nomeGlobal(n->nome))));return;
@@ -2782,10 +2892,13 @@ void CompiladorBRC1::stmt(const NoAST*n){
                 if(!nomes.insert(nome).second)falha(n,"nome interno de execução paralela duplicado");
                 FuncaoBC unidade;unidade.nome=nome;
                 auto* saidaAnterior=out;const bool funcaoAnterior=emFuncao;
+                std::vector<ContextoLacoBRC1> lacosAnteriores;lacos.swap(lacosAnteriores);
+                std::vector<AcaoDesenrolamentoBRC1> desenrolamentosAnteriores;desenrolamentos.swap(desenrolamentosAnteriores);
                 out=&unidade.codigo;emFuncao=false;
                 stmt(instrucao.get());
                 op(BC_HALT);
                 out=saidaAnterior;emFuncao=funcaoAnterior;
+                lacos.swap(lacosAnteriores);desenrolamentos.swap(desenrolamentosAnteriores);
                 funcoes.push_back(std::move(unidade));
                 nomesParalelos.push_back(nome);
             }
@@ -2804,7 +2917,10 @@ void CompiladorBRC1::stmt(const NoAST*n){
             if(n->filhos.size()<2)falha(n,"se incompleto");expr(n->filhos[0].get());size_t noSenao=salto(BC_JUMP_FALSE);stmt(n->filhos[1].get());
             if(n->filhos.size()>2&&n->filhos[2]){size_t fim=salto(BC_JUMP);corrigir(noSenao);stmt(n->filhos[2].get());corrigir(fim);}else corrigir(noSenao);return;}
         case NO_ENQUANTO:{
-            if(n->filhos.size()<2)falha(n,"enquanto incompleto");size_t inicio=out->size();expr(n->filhos[0].get());size_t fim=salto(BC_JUMP_FALSE);stmt(n->filhos[1].get());op(BC_JUMP);arg(static_cast<uint32_t>(inicio));corrigir(fim);return;}
+            if(n->filhos.size()<2)falha(n,"enquanto incompleto");
+            const size_t inicio=out->size();expr(n->filhos[0].get());const size_t fim=salto(BC_JUMP_FALSE);
+            entrarLaco();stmt(n->filhos[1].get());op(BC_JUMP);arg(static_cast<uint32_t>(inicio));
+            corrigir(fim);const size_t saida=out->size();resolverLaco(inicio,saida);return;}
         case NO_PARA_CADA: {
             if(n->filhos.size()<2)falha(n,"para cada incompleto");
             const std::string sufixo=std::to_string(temp++);
@@ -2823,11 +2939,13 @@ void CompiladorBRC1::stmt(const NoAST*n){
             opArg(BC_LOAD,static_cast<uint32_t>(texto(colecao)));
             opArg(BC_LOAD,static_cast<uint32_t>(texto(indice)));op(BC_INDEX);
             opArg(BC_STORE,static_cast<uint32_t>(texto(n->nome)));
-            stmt(n->filhos[1].get());
+            entrarLaco();stmt(n->filhos[1].get());
+            const size_t destinoProssiga=out->size();
             opArg(BC_LOAD,static_cast<uint32_t>(texto(indice)));
             opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(1))));
             op(BC_ADD);opArg(BC_STORE,static_cast<uint32_t>(texto(indice)));
             op(BC_JUMP);arg(static_cast<uint32_t>(inicio));corrigir(fim);
+            const size_t saida=out->size();resolverLaco(destinoProssiga,saida);
             op(BC_SCOPE_OUT);return;
         }
         case NO_CONTE: {
@@ -2845,23 +2963,28 @@ void CompiladorBRC1::stmt(const NoAST*n){
             const size_t fim=salto(BC_JUMP_FALSE);
             opArg(BC_LOAD,static_cast<uint32_t>(texto(atual)));
             opArg(BC_STORE,static_cast<uint32_t>(texto(n->nome)));
-            stmt(n->filhos[2].get());
+            entrarLaco();stmt(n->filhos[2].get());
+            const size_t destinoProssiga=out->size();
             opArg(BC_LOAD,static_cast<uint32_t>(texto(atual)));
             opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(1))));
             op(BC_ADD);opArg(BC_STORE,static_cast<uint32_t>(texto(atual)));
             op(BC_JUMP);arg(static_cast<uint32_t>(inicio));corrigir(fim);
+            const size_t saida=out->size();resolverLaco(destinoProssiga,saida);
             op(BC_SCOPE_OUT);return;
         }
         case NO_REPITA:{
             if(n->filhos.size()<2)falha(n,"repita incompleto");op(BC_SCOPE_IN);std::string v="$br_repeat_"+std::to_string(temp++);expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(v)));
             size_t inicio=out->size();opArg(BC_LOAD,static_cast<uint32_t>(texto(v)));opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(0))));op(BC_GT);size_t fim=salto(BC_JUMP_FALSE);
-            stmt(n->filhos[1].get());opArg(BC_LOAD,static_cast<uint32_t>(texto(v)));opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(1))));op(BC_SUB);opArg(BC_STORE,static_cast<uint32_t>(texto(v)));op(BC_JUMP);arg(static_cast<uint32_t>(inicio));corrigir(fim);op(BC_SCOPE_OUT);return;}
+            entrarLaco();stmt(n->filhos[1].get());const size_t destinoProssiga=out->size();
+            opArg(BC_LOAD,static_cast<uint32_t>(texto(v)));opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(1))));op(BC_SUB);opArg(BC_STORE,static_cast<uint32_t>(texto(v)));op(BC_JUMP);arg(static_cast<uint32_t>(inicio));corrigir(fim);
+            const size_t saida=out->size();resolverLaco(destinoProssiga,saida);op(BC_SCOPE_OUT);return;}
         case NO_TENTE_CAPTURE: {
             if(n->filhos.empty())falha(n,"tente sem bloco");
             if(n->filhos.size()<2||!n->filhos[1])falha(n,"tente no BRC1 exige um bloco capture");
             op(BC_TRY_BEGIN);const size_t handler=out->size();arg(0);
             arg(static_cast<uint32_t>(texto(n->nome.empty()?"erro":n->nome)));
-            stmt(n->filhos[0].get());op(BC_TRY_END);
+            desenrolamentos.push_back({AcaoDesenrolamentoBRC1::Tipo::Captura,{}});
+            stmt(n->filhos[0].get());desenrolamentos.pop_back();op(BC_TRY_END);
             const size_t fim=salto(BC_JUMP);
             corrigir(handler);stmt(n->filhos[1].get());corrigir(fim);return;
         }
@@ -2876,7 +2999,8 @@ void CompiladorBRC1::stmt(const NoAST*n){
             arg(static_cast<uint32_t>(texto(n->nome)));
             op(BC_TRY_BEGIN);const size_t handler=out->size();arg(0);
             arg(static_cast<uint32_t>(texto(erro)));
-            stmt(n->filhos[1].get());op(BC_TRY_END);
+            desenrolamentos.push_back({AcaoDesenrolamentoBRC1::Tipo::Contexto,recurso});
+            stmt(n->filhos[1].get());desenrolamentos.pop_back();op(BC_TRY_END);
             op(BC_CONTEXT_EXIT);arg(static_cast<uint32_t>(texto(recurso)));
             op(BC_SCOPE_OUT);
             const size_t fim=salto(BC_JUMP);
