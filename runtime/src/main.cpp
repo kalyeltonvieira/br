@@ -226,6 +226,17 @@ struct GuardaProfundidadeChamadaBR {
     ~GuardaProfundidadeChamadaBR() { --profundidade; }
 };
 
+struct GuardaPilhaValoresBR {
+    std::vector<Valor>& pilha;
+    size_t profundidade;
+    explicit GuardaPilhaValoresBR(std::vector<Valor>& p) : pilha(p), profundidade(p.size()) {}
+    ~GuardaPilhaValoresBR() {
+        while (pilha.size() > profundidade) pilha.pop_back();
+    }
+    GuardaPilhaValoresBR(const GuardaPilhaValoresBR&) = delete;
+    GuardaPilhaValoresBR& operator=(const GuardaPilhaValoresBR&) = delete;
+};
+
 enum TipoNo {
     NO_PROGRAMA, NO_BLOCO, NO_NUMERO_INT, NO_NUMERO_DEC, NO_TEXTO_LITERAL,
     NO_BOOLEANO, NO_NULO, NO_IDENTIFICADOR,
@@ -1235,6 +1246,7 @@ private:
     std::vector<std::map<std::string, Valor>> escopos;
     std::vector<Valor> bancoDados;
     std::map<std::string, std::shared_ptr<ModuloBR>> modulos;
+    std::vector<Valor> pilhaReceptores;
     int callDepth;
     std::string diretorioBase;
     
@@ -1248,6 +1260,8 @@ private:
             case NO_BOOLEANO: return Valor::criarBooleano(no->valBooleano);
             case NO_NULO: return Valor::criarNulo();
             case NO_IDENTIFICADOR: {
+                if (no->nome == "isto" && !pilhaReceptores.empty())
+                    return pilhaReceptores.back();
                 for (auto it = escopos.rbegin(); it != escopos.rend(); ++it) {
                     auto encontrado = it->find(no->nome);
                     if (encontrado != it->end()) return encontrado->second;
@@ -1689,6 +1703,8 @@ private:
         }
 
         GuardaProfundidadeChamadaBR guardaChamada(callDepth);
+        GuardaPilhaValoresBR guardaReceptores(pilhaReceptores);
+        if (receptor) pilhaReceptores.push_back(*receptor);
         GuardaPilhaEscoposBR guardaEscopos(escopos);
         if (auto modulo = fn->modulo.lock()) escopos.push_back(modulo->ambiente);
         escopos.emplace_back();
