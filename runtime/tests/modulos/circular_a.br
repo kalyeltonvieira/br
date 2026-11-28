@@ -1,0 +1,5 @@
+importar "circular_b" como b
+
+função valor_a
+    devolva 1
+fim
