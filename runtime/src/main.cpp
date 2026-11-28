@@ -2271,8 +2271,10 @@ public:
         out=&principal;emFuncao=false;temp=0;diretorioRaiz=caminhoFonte;
         if(!ast||ast->tipo!=NO_PROGRAMA)throw std::runtime_error("AST inválida para BRC1");
         prepararImportsRaiz(ast,diretorioRaiz);
+        auto importsRaiz=importsAtuais;auto aliasesRaiz=aliasesAtuais;
         compilarModulos();
         prefixoAtual.clear();globaisAtuais.clear();locaisAtuais.clear();
+        importsAtuais=std::move(importsRaiz);aliasesAtuais=std::move(aliasesRaiz);
         for(const auto& n:ast->filhos)if(n) {
             if(n->tipo==NO_FUNCAO)func(n.get(),n->nome);
             else if(n->tipo==NO_CLASSE)classe(n.get());
@@ -2465,11 +2467,13 @@ void CompiladorBRC1::stmt(const NoAST*n){
 }
 
 class VMBRC1 {
-    std::vector<Valor> constantes;std::map<std::string,FuncaoBC> funcoes;std::map<std::string,ClasseBC> classes;std::vector<uint8_t> principal;int depth=0;
+    std::vector<Valor> constantes;std::map<std::string,FuncaoBC> funcoes;std::map<std::string,ClasseBC> classes;
+    std::vector<ModuloRuntimeBC> modulos;std::vector<uint8_t> estadoModulos;
+    std::vector<uint8_t> principal;int depth=0;
     static uint32_t read32(const std::vector<uint8_t>&c,size_t&ip){if(ip+4>c.size())throw std::runtime_error("Bytecode truncado");uint32_t v=(uint32_t(c[ip])<<24)|(uint32_t(c[ip+1])<<16)|(uint32_t(c[ip+2])<<8)|c[ip+3];ip+=4;return v;}
     const Valor& cst(uint32_t i)const{if(i>=constantes.size())throw std::runtime_error("Índice de constante inválido");return constantes[i];}
     static Valor pop(std::vector<Valor>&s){if(s.empty())throw std::runtime_error("Pilha BRC1 vazia");Valor v=s.back();s.pop_back();return v;}
-    static void validar(const std::vector<uint8_t>&c,size_t nc){
+    static void validar(const std::vector<uint8_t>&c,size_t nc,size_t nmods=static_cast<size_t>(-1)){
         std::set<size_t> limites;std::vector<uint32_t> saltos;size_t ip=0;
         while(ip<c.size()){limites.insert(ip);uint8_t o=c[ip++];auto a=[&](){return read32(c,ip);};
             switch(o){
@@ -2477,6 +2481,7 @@ class VMBRC1 {
                 case BC_CONST:case BC_LOAD:case BC_STORE:case BC_PROPERTY:case BC_SET_PROPERTY:case BC_CLASS:{if(a()>=nc)throw std::runtime_error("BRC1: constante referenciada não existe");break;}
                 case BC_CALL:case BC_METHOD:{uint32_t i=a();(void)a();if(i>=nc)throw std::runtime_error("BRC1: nome de função/método inválido");break;}
                 case BC_JUMP:case BC_JUMP_FALSE:saltos.push_back(a());break;
+                case BC_IMPORT:{uint32_t id=a();if(nmods!=static_cast<size_t>(-1)&&id>=nmods)throw std::runtime_error("BRC1: índice de módulo inválido");break;}
                 case BC_LIST:case BC_RECORD:{uint32_t total=a();if(total>100000)throw std::runtime_error("BRC1: coleção grande demais");if(o==BC_RECORD)for(uint32_t i=0;i<total;++i)if(a()>=nc)throw std::runtime_error("BRC1: chave de registro inválida");break;}
                 case BC_INDEX:case BC_POP:case BC_ADD:case BC_SUB:case BC_MUL:case BC_DIV:case BC_EQ:case BC_NE:case BC_GT:case BC_LT:case BC_GE:case BC_LE:case BC_NEG:case BC_NOT:case BC_PRINT:case BC_RETURN:case BC_ASSERT:case BC_HALT:case BC_SCOPE_IN:case BC_SCOPE_OUT:break;
                 default:throw std::runtime_error("BRC1: opcode inválido "+std::to_string(o));
@@ -2563,6 +2568,23 @@ class VMBRC1 {
             case BC_JUMP:ip=read32(code,ip);break;
             case BC_JUMP_FALSE:{uint32_t d=read32(code,ip);if(!pop(s).paraBooleano())ip=d;break;}
             case BC_CALL:{const Valor&n=cst(read32(code,ip));uint32_t count=read32(code,ip);if(n.tipo!=VAL_TEXTO||count>s.size())throw ErroRuntime("Chamada inválida no BRC1",line);std::vector<Valor>a(count);for(size_t i=count;i>0;--i)a[i-1]=pop(s);push(chamar(n.texto,a,globals));break;}
+            case BC_IMPORT: {
+                uint32_t id=read32(code,ip);
+                if(id>=modulos.size())throw ErroRuntime("Índice de módulo inválido no BRC1",line);
+                if(estadoModulos[id]==2)break;
+                if(estadoModulos[id]==1)throw ErroRuntime("Importação circular detectada no módulo '"+modulos[id].caminho+"'",line);
+                estadoModulos[id]=1;
+                try {
+                    auto inicializador=funcoes.find(modulos[id].initFunction);
+                    if(inicializador==funcoes.end())throw ErroRuntime("Inicializador do módulo ausente: "+modulos[id].caminho,line);
+                    (void)chamar(modulos[id].initFunction,std::vector<Valor>{},globals);
+                    estadoModulos[id]=2;
+                } catch(...) {
+                    estadoModulos[id]=0;
+                    throw;
+                }
+                break;
+            }
             case BC_RETURN:if(!inFunction)throw ErroRuntime("'devolva' fora de função no BRC1",line);return s.empty()?Valor::criarNulo():pop(s);
             case BC_ASSERT:if(!pop(s).paraBooleano())throw ErroRuntime("A condição de 'espere' falhou",line);break;
             case BC_LIST: {
@@ -2630,7 +2652,7 @@ public:
         std::vector<uint8_t>b((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>());
         if(b.size()<16||b.size()>64u*1024u*1024u)throw std::runtime_error("BRC1: tamanho de arquivo inválido");
         if(b[0]!='B'||b[1]!='R'||b[2]!='C'||b[3]!='1')throw std::runtime_error("Assinatura BRC1 ausente");
-        std::vector<uint8_t>hb(b.begin()+4,b.begin()+16);BCReader h(hb);uint16_t major=h.u16(),minor=h.u16();if(major!=1||minor>1)throw std::runtime_error("Versão BRC1 não suportada");
+        std::vector<uint8_t>hb(b.begin()+4,b.begin()+16);BCReader h(hb);uint16_t major=h.u16(),minor=h.u16();if(major!=1||minor>2)throw std::runtime_error("Versão BRC1 não suportada");
         uint32_t size=h.u32(),hash=h.u32();if(size!=b.size()-16)throw std::runtime_error("Tamanho BRC1 inconsistente");
         std::vector<uint8_t>p(b.begin()+16,b.end());if(bcHash(p)!=hash)throw std::runtime_error("Checksum BRC1 inválido");
         BCReader r(p);uint32_t nc=r.u32();if(nc>1000000)throw std::runtime_error("Tabela de constantes BRC1 muito grande");
@@ -2653,9 +2675,27 @@ public:
             }
             for(const auto& c:classes)for(const auto&m:c.second.metodos)if(!funcoes.count(m.second))throw std::runtime_error("Bytecode do método "+m.first+" não encontrado");
         } else classes.clear();
-        uint32_t n=r.u32();if(n>16u*1024u*1024u)throw std::runtime_error("Código principal BRC1 grande demais");principal=r.bytes(n);if(r.left()!=0)throw std::runtime_error("Bytes excedentes no BRC1");validar(principal,constantes.size());
+        modulos.clear();estadoModulos.clear();
+        if(minor>=2) {
+            uint32_t totalModulos=r.u32();if(totalModulos>100000)throw std::runtime_error("Muitos módulos BRC1");
+            for(uint32_t i=0;i<totalModulos;++i) {
+                ModuloRuntimeBC m;m.caminho=r.str();m.initFunction=r.str();
+                uint32_t totalExportacoes=r.u32();if(totalExportacoes>100000)throw std::runtime_error("Muitas exportações no módulo BRC1");
+                for(uint32_t j=0;j<totalExportacoes;++j) {
+                    std::string nome=r.str(),destino=r.str();
+                    if(!m.exportacoes.emplace(nome,destino).second)throw std::runtime_error("Exportação duplicada no módulo BRC1");
+                }
+                if(!funcoes.count(m.initFunction))throw std::runtime_error("Inicializador do módulo não existe: "+m.caminho);
+                for(const auto& item:m.exportacoes)if(item.second.empty())throw std::runtime_error("Destino de exportação vazio no módulo BRC1");
+                modulos.push_back(std::move(m));
+            }
+        }
+        uint32_t n=r.u32();if(n>16u*1024u*1024u)throw std::runtime_error("Código principal BRC1 grande demais");principal=r.bytes(n);if(r.left()!=0)throw std::runtime_error("Bytes excedentes no BRC1");
+        for(const auto& f:funcoes)validar(f.second.codigo,constantes.size(),modulos.size());
+        validar(principal,constantes.size(),modulos.size());
+        estadoModulos.assign(modulos.size(),0);
     }
-    void executar(){std::map<std::string,Valor>g;executar(principal,g,nullptr,false);}
+    void executar(){std::map<std::string,Valor>g;estadoModulos.assign(modulos.size(),0);executar(principal,g,nullptr,false);}
 };
 
 // ===================== HTTP SERVER =====================
@@ -2857,8 +2897,10 @@ int main(int argc, char* argv[]) {
             std::string fonte=ServicoArquivo::ler(origem);if(fonte.empty()){std::cerr<<"Arquivo vazio."<<std::endl;return 1;}
             LexerBR lexer(fonte);auto tokens=lexer.tokenizar();ParserBR parser(tokens);auto ast=parser.parse();
             if(parser.temErros()){for(const auto&e:parser.getErros())std::cerr<<e<<std::endl;return 1;}
-            CompiladorBRC1 c;c.compilar(ast.get());c.salvar(destino);
-            std::cout<<"BRC1 criado: "<<destino<<" | constantes "<<c.constantesCount()<<" | funções "<<c.funcoesCount()<<" | classes "<<c.classesCount()<<" | código "<<c.bytesCount()<<" bytes"<<std::endl;return 0;
+            std::filesystem::path fontePath(origem);
+            std::string diretorioFonte=fontePath.parent_path().empty()?std::string("."):fontePath.parent_path().generic_string();
+            CompiladorBRC1 c;c.compilar(ast.get(),diretorioFonte);c.salvar(destino);
+            std::cout<<"BRC1 criado: "<<destino<<" | constantes "<<c.constantesCount()<<" | funções "<<c.funcoesCount()<<" | classes "<<c.classesCount()<<" | módulos "<<c.modulosCount()<<" | código "<<c.bytesCount()<<" bytes"<<std::endl;return 0;
         }
         if(comando=="--quiet"&&argc<3){std::cerr<<"Uso: br --quiet <arquivo.br|arquivo.brc>"<<std::endl;return 2;}
         if (comando == "-i") { executarREPL(); return 0; }
