@@ -823,7 +823,7 @@ std::unique_ptr<NoAST> ParserBR::primario() {
     if (verificar(PAREN_ESQ)) { avancarToken(); auto e = expressao(); consumir(PAREN_DIR, "Esperava ')'"); return e; }
         if (verificar(COLCHETE_ESQ)) return parseListaInline();
         if (verificar(CHAVE_ESQ)) return parseRegistroInline();
-        if (verificarPalavra("lista")) {
+        if (atual().valor=="lista" && (verificar(PALAVRA_RESERVADA)||verificar(IDENTIFICADOR))) {
             avancarToken();
             if (verificar(COLCHETE_ESQ)) {
                 auto no = criarNo(NO_LISTA_COMPREHENSION);
