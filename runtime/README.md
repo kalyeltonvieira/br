@@ -49,12 +49,43 @@ pelo executável oficial nesta fase**: os headers e interfaces existentes ainda
 não formam um conjunto compilável e integrado. Eles permanecem fora do alvo do
 runtime até serem corrigidos e validados separadamente.
 
+## Compilador e bytecode BRC1
+
+Compile um arquivo usando exatamente o mesmo lexer e parser C++ usados pelo
+runtime interpretado:
+
+```bat
+bin\\br.exe compilar programa.br -o programa.brc
+bin\\br.exe programa.brc
+```
+
+Linux:
+
+```sh
+./bin/br compilar programa.br -o programa.brc
+./bin/br programa.brc
+```
+
+O formato BRC1 v1 tem assinatura, versão, tamanho do payload e checksum FNV-1a.
+Campos numéricos são serializados em big-endian; a VM valida limites, constantes,
+opcodes e destinos de salto antes de executar. A CI compara a saída da execução
+de um mesmo programa `.br` e `.brc` em Linux e Windows.
+
+Para testes automatizados sem os banners do lançador, use `br --quiet arquivo`.
+O subconjunto do compilador é intencionalmente menor que o interpretador; recursos
+não suportados são rejeitados com diagnóstico em vez de serem simulados.
+
 ## Sem promessas de recursos incompletos
 
-O compilador BRC1, JIT, generators com suspensão/retomada real, GUI
-multiplataforma e provedores de IA continuam sendo frentes separadas. A presença
-de arquivos ou interfaces desses recursos não significa que estejam concluídos
-ou integrados ao caminho principal de execução.
+O compilador e a VM BRC1 agora fazem parte do executável oficial. A Fase 2 oferece
+um subconjunto deliberado da linguagem compilado a partir da AST do runtime:
+funções com parâmetros e retorno, variáveis, operações aritméticas e comparações,
+condicionais, laços `enquanto` e `repita`, `mostre` e `espere`.
+
+O BRC1 v1 ainda não compila classes, herança, módulos/importação, listas e
+registros, propriedades, tarefas/async, contexto, exceções ou generators. Nesses
+casos, o compilador informa a linha e interrompe a compilação; ele não cria
+bytecode parcial nem recorre ao Python.
 
 ## Testes nativos
 
