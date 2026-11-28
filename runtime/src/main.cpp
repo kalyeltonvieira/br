@@ -2550,6 +2550,8 @@ void CompiladorBRC1::expr(const NoAST*n){
             op(BC_LIST_NEW);opArg(BC_STORE,static_cast<uint32_t>(texto(resultado)));
             opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(0))));
             opArg(BC_STORE,static_cast<uint32_t>(texto(indice)));
+            opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));
+            opArg(BC_DEFINE,static_cast<uint32_t>(texto(n->nome)));
             const size_t inicio=out->size();
             opArg(BC_LOAD,static_cast<uint32_t>(texto(indice)));
             opArg(BC_LOAD,static_cast<uint32_t>(texto(colecao)));
@@ -2685,6 +2687,8 @@ void CompiladorBRC1::stmt(const NoAST*n){
             expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(colecao)));
             opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(0))));
             opArg(BC_STORE,static_cast<uint32_t>(texto(indice)));
+            opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));
+            opArg(BC_DEFINE,static_cast<uint32_t>(texto(n->nome)));
             const size_t inicio=out->size();
             opArg(BC_LOAD,static_cast<uint32_t>(texto(indice)));
             opArg(BC_LOAD,static_cast<uint32_t>(texto(colecao)));
@@ -2707,6 +2711,8 @@ void CompiladorBRC1::stmt(const NoAST*n){
             op(BC_SCOPE_IN);
             expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(atual)));
             expr(n->filhos[1].get());opArg(BC_STORE,static_cast<uint32_t>(texto(fimValor)));
+            opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));
+            opArg(BC_DEFINE,static_cast<uint32_t>(texto(n->nome)));
             const size_t inicio=out->size();
             opArg(BC_LOAD,static_cast<uint32_t>(texto(atual)));
             opArg(BC_LOAD,static_cast<uint32_t>(texto(fimValor)));op(BC_LE);
