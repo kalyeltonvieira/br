@@ -44,6 +44,10 @@ jobs:
           ./bin/br compilar runtime/tests/fase2_bytecode.br -o build/fase2_bytecode.brc
           ./bin/br --quiet build/fase2_bytecode.brc > bytecode.out
           diff -u source.out bytecode.out
+          ./bin/br --quiet runtime/tests/fase3_objetos.br > source-fase3.out
+          ./bin/br compilar runtime/tests/fase3_objetos.br -o build/fase3_objetos.brc
+          ./bin/br --quiet build/fase3_objetos.brc > bytecode-fase3.out
+          diff -u source-fase3.out bytecode-fase3.out
 
   runtime-nativo-windows:
     runs-on: windows-latest
@@ -72,3 +76,10 @@ jobs:
           $bytecodeOutput = & .\bin\br.exe --quiet build\fase2_bytecode.brc
           if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 falhou" }
           if (($sourceOutput -join "`n") -cne ($bytecodeOutput -join "`n")) { throw "A saída BR e BRC1 divergiu" }
+          $sourceFase3 = & .\bin\br.exe --quiet runtime\tests\fase3_objetos.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 3 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase3_objetos.br -o build\fase3_objetos.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 3 falhou" }
+          $bytecodeFase3 = & .\bin\br.exe --quiet build\fase3_objetos.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 3 falhou" }
+          if (($sourceFase3 -join "`n") -cne ($bytecodeFase3 -join "`n")) { throw "A saída de objetos/coleções BR e BRC1 divergiu" }
