@@ -1,0 +1,36 @@
+# Fase 3: classes, objetos, listas, registros e propriedades no BRC1.
+
+classe Contador
+    função construtor recebendo inicial
+        isto.valor é inicial
+    fim
+
+    função somar recebendo quantidade
+        isto.valor é isto.valor + quantidade
+        devolva isto.valor
+    fim
+fim
+
+classe ContadorAvancado herda Contador
+    função dobrar
+        isto.valor é isto.valor * 2
+        devolva isto.valor
+    fim
+fim
+
+contador é ContadorAvancado(5)
+soma é contador.somar(3)
+espere soma igual a 8
+dobro é contador.dobrar()
+espere dobro igual a 16
+mostre contador.valor
+
+numeros é [10, 20, 30]
+espere numeros[1] igual a 20
+mostre numeros.tamanho
+mostre numeros.obter(2)
+
+perfil é {nome: "Linguagem BR", versao: 3}
+espere perfil.versao igual a 3
+mostre perfil.nome
+mostre perfil.versao
