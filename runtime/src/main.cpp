@@ -1414,16 +1414,23 @@ private:
                 auto lista = Valor::criarLista();
                 auto colecao = executarNo(no->filhos[1].get());
                 if (colecao.tipo == VAL_LISTA) {
-                    for (auto& item : colecao.lista) {
-                        escopos.push_back({});
+                    for (const auto& item : colecao.lista) {
+                        escopos.emplace_back();
+                        struct GuardaEscopoComprehensionBR {
+                            std::vector<std::map<std::string,Valor>>& escopos;
+                            ~GuardaEscopoComprehensionBR(){if(!escopos.empty())escopos.pop_back();}
+                        } guardaEscopo{escopos};
                         definirVariavel(no->nome, item);
                         bool incluir = true;
-                        if (no->filhos.size() >= 3) {
-                            try { incluir = executarNo(no->filhos[2].get()).paraBooleano(); }
-                            catch (...) { incluir = false; }
+                        if (no->filhos.size() >= 3 && no->filhos[2]) {
+                            try {
+                                const NoAST* condicao=no->filhos[2].get();
+                                if(condicao->tipo==NO_SE && !condicao->filhos.empty())
+                                    incluir=executarNo(condicao->filhos[0].get()).paraBooleano();
+                                else incluir=executarNo(no->filhos[2].get()).paraBooleano();
+                            } catch (...) { incluir = false; }
                         }
                         if (incluir) lista.lista.push_back(executarNo(no->filhos[0].get()));
-                        escopos.pop_back();
                     }
                 }
                 return lista;
