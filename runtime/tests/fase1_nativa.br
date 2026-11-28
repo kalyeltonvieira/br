@@ -63,6 +63,12 @@ contexto ativo é recurso como
     espere estado igual a "em uso"
 fim
 
+tente
+    falhar é 1 / 0
+capture erro
+    espere erro contem "Divisão por zero"
+fim
+
 execute em paralelo
     resultado_a é dobrar(2)
     resultado_b é dobrar(3)

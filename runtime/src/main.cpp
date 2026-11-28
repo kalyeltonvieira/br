@@ -737,6 +737,12 @@ std::unique_ptr<NoAST> ParserBR::chamada() {
 
 std::unique_ptr<NoAST> ParserBR::primario() {
     pularNovasLinhas();
+    if (verificarPalavra("aguarde")) {
+        avancarToken();
+        auto no = criarNo(NO_AGUARDE);
+        no->filhos.push_back(expressao());
+        return no;
+    }
     if (verificarPalavra("nulo")) { avancarToken(); return criarNo(NO_NULO); }
     if (verificarPalavra("verdadeiro")) { avancarToken(); auto no = criarNo(NO_BOOLEANO); no->valBooleano = true; return no; }
     if (verificarPalavra("falso")) { avancarToken(); auto no = criarNo(NO_BOOLEANO); no->valBooleano = false; return no; }
@@ -1458,15 +1464,24 @@ private:
                 return Valor::criarNulo();
             }
             case NO_TENTE_CAPTURE: {
-                try { return executarBloco(no->filhos[0].get()); }
-                catch (const std::exception& e) {
+                try {
+                    return executarBloco(no->filhos[0].get());
+                } catch (const std::exception& e) {
+                    if (no->filhos.size() < 2) throw;
                     GuardaPilhaEscoposBR guarda(escopos);
                     escopos.emplace_back();
                     definirVariavel(no->nome, Valor::criarTexto(e.what()));
                     return executarBloco(no->filhos[1].get());
                 }
             }
-            case NO_ESPERE: return executarNo(no->filhos[0].get());
+            case NO_ESPERE: {
+                if (no->filhos.empty())
+                    throw ErroRuntime("A instrução 'espere' exige uma condição", no->linha, no->coluna);
+                auto condicao = executarNo(no->filhos[0].get());
+                if (!condicao.paraBooleano())
+                    throw ErroRuntime("Falha na asserção 'espere'", no->linha, no->coluna);
+                return condicao;
+            }
             case NO_AGUARDE: {
                 auto aguardado = executarNo(no->filhos[0].get());
                 if (aguardado.tipo == VAL_TAREFA && aguardado.tarefa) {
@@ -2232,7 +2247,11 @@ int main(int argc, char* argv[]) {
         ParserBR parser(tokens); auto ast = parser.parse();
         if (parser.temErros()) { for (auto& e : parser.getErros()) std::cerr << e << std::endl; return 1; }
         
-        VMBR vm(caminho);
+        std::string diretorioBase = ".";
+        const size_t separador = caminho.find_last_of("/\\");
+        if (separador != std::string::npos)
+            diretorioBase = caminho.substr(0, separador);
+        VMBR vm(diretorioBase);
         vm.executar(ast.get());
         
         std::cout << "----------------------------------------" << std::endl;
