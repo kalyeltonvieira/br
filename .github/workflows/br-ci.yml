@@ -168,7 +168,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 do fluxo de laços falhou" }
           $bytecodeFluxo = & .\bin\br.exe --quiet build\fase5_fluxo_lacos.brc
           if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 do fluxo de laços falhou" }
-          if (($sourceFluxo -join "`n") -cne ($bytecodeFluxo -join "`n")) { throw "A saída do fluxo de laços BR e BRC1 divergiu" }
+          $sourceFluxoTexto = [string]::Join("`n", @($sourceFluxo | ForEach-Object { [string]$_ }))
+          $bytecodeFluxoTexto = [string]::Join("`n", @($bytecodeFluxo | ForEach-Object { [string]$_ }))
+          Write-Host "Saída interpretada (Fase 5):"
+          Write-Host $sourceFluxoTexto
+          Write-Host "Saída BRC1 (Fase 5):"
+          Write-Host $bytecodeFluxoTexto
+          if ($sourceFluxoTexto -cne $bytecodeFluxoTexto) { throw "A saída do fluxo de laços BR e BRC1 divergiu" }
 
           $fonteInterrompa = & .\bin\br.exe --quiet runtime\tests\fase5_interrompa_fora_laco.br 2>&1
           $codigoInterrompaFonte = $LASTEXITCODE
