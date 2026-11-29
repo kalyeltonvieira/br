@@ -848,6 +848,7 @@ struct GeradorBR {
     Valor atual;
     std::exception_ptr erro;
     bool iniciado=false, concluido=false, cancelado=false, disponivel=false;
+    bool itemEntregue=false, retomadaSolicitada=false;
 
     GeradorBR() = default;
     explicit GeradorBR(std::function<void(GeradorBR*)> fn) : produtor(std::move(fn)) {}
@@ -865,13 +866,19 @@ struct GeradorBR {
         std::unique_lock<std::mutex> guarda(mutex);
         condicao.wait(guarda,[this]{return cancelado||!disponivel;});
         if(cancelado) throw CancelarGeradorBR{};
-        atual=valor; disponivel=true; condicao.notify_all();
-        condicao.wait(guarda,[this]{return cancelado||!disponivel;});
+        atual=valor; disponivel=true; retomadaSolicitada=false; condicao.notify_all();
+        condicao.wait(guarda,[this]{return cancelado||retomadaSolicitada;});
         if(cancelado) throw CancelarGeradorBR{};
+        retomadaSolicitada=false;
     }
     bool proximo(Valor& valor) {
         {
             std::lock_guard<std::mutex> guarda(mutex);
+            if(itemEntregue) {
+                retomadaSolicitada=true;
+                itemEntregue=false;
+                condicao.notify_all();
+            }
             if(!iniciado) {
                 iniciado=true;
                 try {
@@ -887,7 +894,7 @@ struct GeradorBR {
         }
         std::unique_lock<std::mutex> guarda(mutex);
         condicao.wait(guarda,[this]{return disponivel||concluido||cancelado;});
-        if(disponivel) { valor=atual; disponivel=false; condicao.notify_all(); return true; }
+        if(disponivel) { valor=atual; disponivel=false; itemEntregue=true; condicao.notify_all(); return true; }
         const auto falha=erro; guarda.unlock();
         if(falha) std::rethrow_exception(falha);
         return false;
