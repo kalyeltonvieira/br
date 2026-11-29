@@ -42,7 +42,7 @@ fim
 
 funcao ordenar recebendo consulta e campo e direcao
     itens é consulta.ordenar
-    ordem é {coluna: campo, direcao: direcao}
+    ordem é campo + "|" + direcao
     itens.adicionar(ordem)
     consulta.ordenar é itens
     devolva consulta

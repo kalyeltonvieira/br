@@ -486,10 +486,20 @@ static std::string montarConsultaEstruturadaSQLite(const Valor& consulta,std::ve
         sql<<" ORDER BY ";
         for(size_t i=0;i<ordenar.lista.size();++i) {
             const auto& ordem=ordenar.lista[i];
-            if(ordem.tipo!=VAL_REGISTRO) throw std::runtime_error("Cada ordenação deve ser um registro");
-            std::string campo=textoCampoConsultaSQLite(ordem,"campo");
-            if(campo.empty()) campo=textoCampoConsultaSQLite(ordem,"coluna","",true);
-            std::string direcao=textoCampoConsultaSQLite(ordem,"direcao","ASC");
+            std::string campo,direcao="ASC";
+            if(ordem.tipo==VAL_REGISTRO) {
+                campo=textoCampoConsultaSQLite(ordem,"campo");
+                if(campo.empty()) campo=textoCampoConsultaSQLite(ordem,"coluna","",true);
+                direcao=textoCampoConsultaSQLite(ordem,"direcao","ASC");
+            } else if(ordem.tipo==VAL_TEXTO) {
+                const size_t separador=ordem.texto.rfind('|');
+                if(separador==std::string::npos || separador==0 || separador+1>=ordem.texto.size())
+                    throw std::runtime_error("Ordenação textual deve usar campo|ASC ou campo|DESC");
+                campo=ordem.texto.substr(0,separador);
+                direcao=ordem.texto.substr(separador+1);
+            } else {
+                throw std::runtime_error("Cada ordenação deve ser texto ou registro");
+            }
             std::transform(direcao.begin(),direcao.end(),direcao.begin(),
                 [](unsigned char c){return static_cast<char>(std::tolower(c));});
             if(direcao!="asc" && direcao!="desc") throw std::runtime_error("Direção de ordenação permitida: ASC ou DESC");
