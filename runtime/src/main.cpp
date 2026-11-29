@@ -222,9 +222,10 @@ struct Valor {
     }
 };
 
+using EscoposCompartilhadosBRC1 = std::vector<std::shared_ptr<std::map<std::string, Valor>>>;
 struct ClosureBRC1 {
     std::string nomeCodigo;
-    std::vector<std::shared_ptr<std::map<std::string, Valor>>> ambientes;
+    EscoposCompartilhadosBRC1 ambientes;
 };
 
 static Valor mapaHTTPParaRegistro(const std::map<std::string, std::string>& mapa) {
@@ -4058,18 +4059,19 @@ class VMBRC1 {
         limites.insert(c.size());for(uint32_t d:saltos)if(d>c.size()||!limites.count(d))throw std::runtime_error("BRC1: destino de salto inválido");
     }
     Valor executarFuncaoBC(const FuncaoBC& funcao,std::map<std::string,Valor>& globals,
-                           std::map<std::string,Valor> local) {
+                           std::map<std::string,Valor> local,
+                           const EscoposCompartilhadosBRC1& ambientesCapturados = {}) {
         if(funcao.geradora) {
             VMBRC1 trabalhador=*this;
             const auto codigo=funcao.codigo;
             auto copiaGlobais=globals;
             auto gerador=std::make_shared<GeradorBR>();
             gerador->produtor = [trabalhador=std::move(trabalhador),codigo,
-                                 copiaGlobais=std::move(copiaGlobais),local=std::move(local)](GeradorBR* estado) mutable {
+                                 copiaGlobais=std::move(copiaGlobais),local=std::move(local),ambientesCapturados](GeradorBR* estado) mutable {
                 auto vm=trabalhador;
                 auto globaisGerador=copiaGlobais;
                 auto locaisGerador=local;
-                (void)vm.executar(codigo,globaisGerador,&locaisGerador,true,estado);
+                (void)vm.executar(codigo,globaisGerador,&locaisGerador,true,estado,ambientesCapturados);
             };
             return Valor::criarGerador(std::move(gerador));
         }
@@ -4080,12 +4082,12 @@ class VMBRC1 {
             auto copiaGlobais=globals;
             tarefa->futuro=std::async(std::launch::async,
                 [trabalhador=std::move(trabalhador),codigo,copiaGlobais=std::move(copiaGlobais),
-                 local=std::move(local)]() mutable {
-                    return trabalhador.executar(codigo,copiaGlobais,&local,true);
+                 local=std::move(local),ambientesCapturados]() mutable {
+                    return trabalhador.executar(codigo,copiaGlobais,&local,true,nullptr,ambientesCapturados);
                 }).share();
             return Valor::criarTarefa(tarefa);
         }
-        return executar(funcao.codigo,globals,&local,true);
+        return executar(funcao.codigo,globals,&local,true,nullptr,ambientesCapturados);
     }
     Valor chamarMetodo(Valor&obj,const std::string&nome,const std::vector<Valor>&args,std::map<std::string,Valor>&globals) {
         if(obj.tipo==VAL_INTEIRO) {
@@ -4354,10 +4356,13 @@ class VMBRC1 {
     }
     Valor executar(const std::vector<uint8_t>&code,std::map<std::string,Valor>&globals,
                     std::map<std::string,Valor>*locals,bool inFunction,
-                    GeradorBR* geradorAtual=nullptr){
-        std::vector<Valor>s;std::vector<std::map<std::string,Valor>> scopes;if(locals)scopes.push_back(*locals);size_t ip=0;int line=0;
+                    GeradorBR* geradorAtual=nullptr,
+                    const EscoposCompartilhadosBRC1& ambientesCapturados = {}){
+        std::vector<Valor>s;EscoposCompartilhadosBRC1 scopes=ambientesCapturados;
+        if(locals)scopes.push_back(std::make_shared<std::map<std::string,Valor>>(*locals));
+        size_t ip=0;int line=0;
         auto push=[&](const Valor&v){if(s.size()>=MAX_PILHA)throw ErroRuntime("Pilha BRC1 excedida",line);s.push_back(v);};
-        auto get=[&](const std::string&n)->Valor{for(auto i=scopes.rbegin();i!=scopes.rend();++i){auto x=i->find(n);if(x!=i->end())return x->second;}auto g=globals.find(n);if(g!=globals.end())return g->second;throw ErroRuntime("Variável '"+n+"' não definida no BRC1",line);};
+        auto get=[&](const std::string&n)->Valor{for(auto i=scopes.rbegin();i!=scopes.rend();++i){auto x=(*i)->find(n);if(x!=(*i)->end())return x->second;}auto g=globals.find(n);if(g!=globals.end())return g->second;throw ErroRuntime("Variável '"+n+"' não definida no BRC1",line);};
         struct HandlerBC {uint32_t destino;std::string variavel;size_t pilha;size_t escopos;};
         std::vector<HandlerBC> handlers;
         std::string ultimaCaptura;
@@ -4372,14 +4377,14 @@ class VMBRC1 {
                 if(n.tipo!=VAL_TEXTO)throw ErroRuntime("Nome de atribuição inválido",line);
                 Valor v=pop(s);bool atualizado=false;
                 for(auto it=scopes.rbegin();it!=scopes.rend();++it) {
-                    auto existente=it->find(n.texto);
-                    if(existente!=it->end()){existente->second=v;atualizado=true;break;}
+                    auto existente=(*it)->find(n.texto);
+                    if(existente!=(*it)->end()){existente->second=v;atualizado=true;break;}
                 }
                 if(!atualizado) {
                     auto global=globals.find(n.texto);
                     if(global!=globals.end())global->second=v;
                     else if(scopes.empty())globals[n.texto]=v;
-                    else scopes.back()[n.texto]=v;
+                    else (*scopes.back())[n.texto]=v;
                 }
                 break;
             }
@@ -4388,7 +4393,7 @@ class VMBRC1 {
                 if(n.tipo!=VAL_TEXTO)throw ErroRuntime("Nome de declaração inválido",line);
                 Valor v=pop(s);
                 if(scopes.empty())globals[n.texto]=v;
-                else scopes.back()[n.texto]=v;
+                else (*scopes.back())[n.texto]=v;
                 break;
             }
             case BC_POP:(void)pop(s);break;
@@ -4428,7 +4433,7 @@ class VMBRC1 {
                 }
                 std::map<std::string,Valor> ambiente;
                 for(const auto& escopo:scopes)
-                    for(const auto& item:escopo)ambiente[item.first]=item.second;
+                    for(const auto& item:*escopo)ambiente[item.first]=item.second;
                 auto copiaGlobais=globals;
                 std::vector<std::future<Valor>> futuros;
                 futuros.reserve(total);
@@ -4501,7 +4506,7 @@ class VMBRC1 {
                     valorContexto=chamarMetodo(recurso,"entrar",{},globals);
                 if(valorContexto.tipo==VAL_NULO)valorContexto=recurso;
                 if(scopes.empty())globals[nomeVariavel.texto]=valorContexto;
-                else scopes.back()[nomeVariavel.texto]=valorContexto;
+                else (*scopes.back())[nomeVariavel.texto]=valorContexto;
                 break;
             }
             case BC_CONTEXT_EXIT: {
@@ -4564,8 +4569,8 @@ class VMBRC1 {
                 else throw ErroRuntime("Atribuição de propriedade exige registro ou instância",line);
                 bool atualizado=false;
                 for(auto it=scopes.rbegin();it!=scopes.rend();++it) {
-                    auto local=it->find(root.texto);
-                    if(local!=it->end()){local->second=obj;atualizado=true;break;}
+                    auto local=(*it)->find(root.texto);
+                    if(local!=(*it)->end()){local->second=obj;atualizado=true;break;}
                 }
                 if(!atualizado)globals[root.texto]=obj;
                 break;
@@ -4580,14 +4585,14 @@ class VMBRC1 {
                 obj.lista[static_cast<size_t>(i)]=value;
                 bool atualizado=false;
                 for(auto it=scopes.rbegin();it!=scopes.rend();++it) {
-                    auto local=it->find(root.texto);
-                    if(local!=it->end()){local->second=obj;atualizado=true;break;}
+                    auto local=(*it)->find(root.texto);
+                    if(local!=(*it)->end()){local->second=obj;atualizado=true;break;}
                 }
                 if(!atualizado) {
                     auto global=globals.find(root.texto);
                     if(global!=globals.end())global->second=obj;
                     else if(scopes.empty())globals[root.texto]=obj;
-                    else scopes.back()[root.texto]=obj;
+                    else (*scopes.back())[root.texto]=obj;
                 }
                 break;
             }
@@ -4614,14 +4619,14 @@ class VMBRC1 {
                 Valor resultado=chamarMetodo(obj,name.texto,args,globals);
                 bool atualizado=false;
                 for(auto it=scopes.rbegin();it!=scopes.rend();++it) {
-                    auto local=it->find(root.texto);
-                    if(local!=it->end()){local->second=obj;atualizado=true;break;}
+                    auto local=(*it)->find(root.texto);
+                    if(local!=(*it)->end()){local->second=obj;atualizado=true;break;}
                 }
                 if(!atualizado) {
                     auto global=globals.find(root.texto);
                     if(global!=globals.end())global->second=obj;
                     else if(scopes.empty())globals[root.texto]=obj;
-                    else scopes.back()[root.texto]=obj;
+                    else (*scopes.back())[root.texto]=obj;
                 }
                 push(resultado);break;
             }
@@ -4642,7 +4647,7 @@ class VMBRC1 {
                 }
                 globals[meta->second.nome]=Valor::criarClasse(cls);break;
             }
-            case BC_SCOPE_IN:scopes.emplace_back();break;
+            case BC_SCOPE_IN:scopes.push_back(std::make_shared<std::map<std::string,Valor>>());break;
             case BC_SCOPE_OUT:if(scopes.empty())throw ErroRuntime("Escopo BRC1 inválido",line);scopes.pop_back();break;
             case BC_HALT:return s.empty()?Valor::criarNulo():s.back();
             default:throw ErroRuntime("Opcode não implementado",line);
@@ -4655,7 +4660,7 @@ class VMBRC1 {
               ultimaCaptura=erro.mensagem;
               Valor mensagem=Valor::criarTexto(erro.mensagem);
               if(scopes.empty())globals[handler.variavel]=mensagem;
-              else scopes.back()[handler.variavel]=mensagem;
+              else (*scopes.back())[handler.variavel]=mensagem;
               ip=handler.destino;
           } catch(const std::exception& erro) {
               if(handlers.empty())throw;
@@ -4665,7 +4670,7 @@ class VMBRC1 {
               ultimaCaptura=erro.what();
               Valor mensagem=Valor::criarTexto(ultimaCaptura);
               if(scopes.empty())globals[handler.variavel]=mensagem;
-              else scopes.back()[handler.variavel]=mensagem;
+              else (*scopes.back())[handler.variavel]=mensagem;
               ip=handler.destino;
           }
         }
