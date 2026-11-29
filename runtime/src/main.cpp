@@ -266,6 +266,23 @@ static RespostaServidor valorParaRespostaHTTP(const Valor& valor) {
     return resposta;
 }
 
+static bool valorParaDecisaoMiddlewareHTTP(const Valor& valor, RespostaServidor& resposta) {
+    if (valor.tipo == VAL_BOOLEANO) {
+        if (valor.booleano) return true;
+        resposta = RespostaServidor::erro(403, "Acesso bloqueado pelo middleware");
+        resposta.tipo_conteudo = "text/plain; charset=utf-8";
+        return false;
+    }
+    if (valor.tipo == VAL_TEXTO || valor.tipo == VAL_REGISTRO) {
+        resposta = valorParaRespostaHTTP(valor);
+        return false;
+    }
+    resposta = RespostaServidor::erro(500,
+        "Middleware deve devolver verdadeiro, falso, texto ou registro de resposta");
+    resposta.tipo_conteudo = "text/plain; charset=utf-8";
+    return false;
+}
+
 static ParametroSQLite parametroSQLiteDeValor(const Valor& valor) {
     ParametroSQLite p;
     switch(valor.tipo) {
@@ -2656,6 +2673,47 @@ private:
                 });
             return Valor::criarBooleano(adicionada);
         }
+        if (nome == "servidor_middleware" && args.size() == 2) {
+            if (args[0].tipo != VAL_INTEIRO)
+                throw ErroRuntime("servidor_middleware exige o identificador do servidor", linha);
+            std::shared_ptr<FuncaoBR> manipulador;
+            if (args[1].tipo == VAL_FUNCAO) manipulador = args[1].funcao;
+            else if (args[1].tipo == VAL_TEXTO) {
+                for (auto escopo = escopos.rbegin(); escopo != escopos.rend() && !manipulador; ++escopo) {
+                    auto item = escopo->find(args[1].texto);
+                    if (item != escopo->end() && item->second.tipo == VAL_FUNCAO)
+                        manipulador = item->second.funcao;
+                }
+            }
+            if (!manipulador || !manipulador->corpoAST)
+                throw ErroRuntime("Middleware deve ser uma função BR existente", linha);
+
+            const auto escoposHTTP = escopos;
+            const auto modulosHTTP = modulos;
+            const std::string baseHTTP = diretorioBase;
+            const int id = static_cast<int>(args[0].paraNumero());
+            const bool adicionada = ServicoRede::adicionar_middleware(id,
+                [manipulador, escoposHTTP, modulosHTTP, baseHTTP](
+                    const RequisicaoHTTP& requisicao, RespostaServidor& resposta) {
+                    try {
+                        VMBR trabalhador(baseHTTP);
+                        trabalhador.escopos = escoposHTTP;
+                        trabalhador.modulos = modulosHTTP;
+                        const Valor argumento = requisicaoHTTPParaValor(requisicao);
+                        const Valor retorno = trabalhador.executarCorpoFuncao(manipulador, {argumento}, 0);
+                        return valorParaDecisaoMiddlewareHTTP(retorno, resposta);
+                    } catch (const std::exception& erro) {
+                        resposta = RespostaServidor::erroInterno();
+                        resposta.conteudo = "Falha no middleware BR: " + std::string(erro.what());
+                        return false;
+                    } catch (...) {
+                        resposta = RespostaServidor::erroInterno();
+                        resposta.conteudo = "Falha desconhecida no middleware BR";
+                        return false;
+                    }
+                });
+            return Valor::criarBooleano(adicionada);
+        }
         if (nome == "servidor_iniciar" && args.size() == 1)
             return Valor::criarBooleano(ServicoRede::iniciar_servidor(static_cast<int>(args[0].paraNumero())));
         if (nome == "servidor_parar" && args.size() == 1)
@@ -2694,6 +2752,10 @@ private:
             if (metodo == "rota" && args.size() == 3) {
                 chamada = {obj, args[0], args[1], args[2]};
                 return chamarFuncao("servidor_rota", chamada, linha);
+            }
+            if (metodo == "middleware" && args.size() == 1) {
+                chamada = {obj, args[0]};
+                return chamarFuncao("servidor_middleware", chamada, linha);
             }
             if ((metodo == "inicie" || metodo == "iniciar") && args.empty()) {
                 chamada = {obj};
@@ -3675,6 +3737,10 @@ class VMBRC1 {
                 chamada={obj,args[0],args[1],args[2]};
                 return chamar("servidor_rota",chamada,globals);
             }
+            if(nome=="middleware"&&args.size()==1) {
+                chamada={obj,args[0]};
+                return chamar("servidor_middleware",chamada,globals);
+            }
             if((nome=="inicie"||nome=="iniciar")&&args.empty())
                 return chamar("servidor_iniciar",std::vector<Valor>{obj},globals);
             if((nome=="pare"||nome=="parar")&&args.empty())
@@ -3765,14 +3831,45 @@ class VMBRC1 {
                 throw ErroRuntime("Manipulador HTTP '"+nomeHandler+"' não foi compilado no BRC1");
             const int id=static_cast<int>(args[0].paraNumero());
             const std::string metodoHTTP=args[1].texto,caminhoHTTP=args[2].texto;
-            VMBRC1 trabalhador=*this;
+            const VMBRC1 modelo=*this;
             const auto ambienteHTTP=globals;
             const bool adicionada=ServicoRede::adicionar_rota(id,metodoHTTP,caminhoHTTP,
-                [trabalhador=std::move(trabalhador),ambienteHTTP,nomeHandler](const RequisicaoHTTP& requisicao) mutable {
+                [modelo,ambienteHTTP,nomeHandler](const RequisicaoHTTP& requisicao) {
+                    VMBRC1 trabalhador=modelo;
                     auto ambienteRequisicao=ambienteHTTP;
                     const Valor argumento=requisicaoHTTPParaValor(requisicao);
                     const Valor retorno=trabalhador.chamar(nomeHandler,{argumento},ambienteRequisicao);
                     return valorParaRespostaHTTP(retorno);
+                });
+            return Valor::criarBooleano(adicionada);
+        }
+        if(name=="servidor_middleware"&&args.size()==2) {
+            if(args[0].tipo!=VAL_INTEIRO||args[1].tipo!=VAL_TEXTO)
+                throw ErroRuntime("servidor_middleware no BRC1 exige id e nome da função");
+            const std::string nomeMiddleware=args[1].texto;
+            if(funcoes.find(nomeMiddleware)==funcoes.end())
+                throw ErroRuntime("Middleware '"+nomeMiddleware+"' não foi compilado no BRC1");
+            const int id=static_cast<int>(args[0].paraNumero());
+            VMBRC1 modelo=*this;
+            const auto ambienteHTTP=globals;
+            const bool adicionada=ServicoRede::adicionar_middleware(id,
+                [modelo,ambienteHTTP,nomeMiddleware](
+                    const RequisicaoHTTP& requisicao, RespostaServidor& resposta) {
+                    try {
+                        VMBRC1 trabalhador=modelo;
+                        auto ambienteRequisicao=ambienteHTTP;
+                        const Valor argumento=requisicaoHTTPParaValor(requisicao);
+                        const Valor retorno=trabalhador.chamar(nomeMiddleware,{argumento},ambienteRequisicao);
+                        return valorParaDecisaoMiddlewareHTTP(retorno,resposta);
+                    } catch (const std::exception& erro) {
+                        resposta=RespostaServidor::erroInterno();
+                        resposta.conteudo="Falha no middleware BRC1: "+std::string(erro.what());
+                        return false;
+                    } catch (...) {
+                        resposta=RespostaServidor::erroInterno();
+                        resposta.conteudo="Falha desconhecida no middleware BRC1";
+                        return false;
+                    }
                 });
             return Valor::criarBooleano(adicionada);
         }

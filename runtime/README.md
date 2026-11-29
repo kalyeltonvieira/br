@@ -218,6 +218,8 @@ a saída:
   DISTINCT, agrupamento, ordenação, paginação e resistência a injeção SQL.
 - `runtime/tests/fase9_http_servidor.br`: servidor HTTP, handlers BR, parâmetros,
   query strings, respostas estruturadas, porta efêmera e encerramento.
+- `runtime/tests/fase10_middleware_http.br`: cadeia de middlewares BR, passagem,
+  bloqueio, respostas antecipadas, ordem e curto-circuito.
 - `runtime/tests/fase1_nativa.br`: runtime nativo e serviços.
 
 O workflow `BR CI` valida o build e a equivalência BRC1 em Linux e Windows/MinGW,
@@ -240,3 +242,13 @@ Um manipulador pode devolver texto simples ou um registro com codigo, corpo,
 tipo_conteudo e cabecalhos. O parser limita requisições a 1 MiB, aplica timeout
 de leitura e rejeita Transfer-Encoding chunked. HTTPS/TLS, WebSockets, multipart,
 streaming, keep-alive e pool limitado de workers permanecem fora desta fase.
+
+
+### Fase 10: cadeia de middlewares HTTP
+
+`http.middleware(servidor, "nome_da_funcao")` registra interceptadores BR que
+recebem o registro da requisição antes de qualquer rota. Retorne `verdadeiro`
+para continuar; `falso` bloqueia com HTTP 403; texto ou registro de resposta
+interrompe a cadeia e responde imediatamente. Middlewares executam em ordem de
+registro, inclusive antes do tratamento OPTIONS. Exceções são convertidas em
+HTTP 500. Registre os middlewares antes de iniciar o servidor.

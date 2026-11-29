@@ -832,28 +832,45 @@ namespace {
             return;
         }
 
-        if (req.metodo == "OPTIONS") {
-            RespostaServidor resp;
-            resp.codigo = 204;
-            resp.conteudo = "";
-            std::string resposta = construirRespostaHTTP(resp);
-            ServicoRede::enviar_socket_publico(socket_cliente, resposta);
+        RespostaServidor resposta;
+        bool rota_encontrada = false;
+        bool middleware_interrompeu = false;
+
+        for (auto& middleware : servidor->middlewares) {
+            bool continuar = false;
+            try {
+                continuar = middleware(req, resposta);
+            } catch (const std::exception& erro) {
+                resposta = RespostaServidor::erroInterno();
+                resposta.conteudo = "Falha no middleware HTTP: " + std::string(erro.what());
+            } catch (...) {
+                resposta = RespostaServidor::erroInterno();
+                resposta.conteudo = "Falha desconhecida no middleware HTTP";
+            }
+            if (!continuar) {
+                middleware_interrompeu = true;
+                break;
+            }
+        }
+
+        if (middleware_interrompeu) {
+            const std::string resposta_str = construirRespostaHTTP(resposta);
+            ServicoRede::enviar_socket_publico(socket_cliente, resposta_str);
             fechar_socket_plataforma(socket_cliente);
             return;
         }
-        
-        RespostaServidor resposta;
-        bool rota_encontrada = false;
-        
-        for (auto& middleware : servidor->middlewares) {
-            if (!middleware(req, resposta)) {
-                std::string resposta_str = construirRespostaHTTP(resposta);
-                ServicoRede::enviar_socket_publico(socket_cliente, resposta_str);
-                fechar_socket_plataforma(socket_cliente);
-                return;
-            }
+
+        // OPTIONS também percorre a cadeia; se nenhum middleware responder,
+        // permanece disponível a resposta preflight padrão.
+        if (req.metodo == "OPTIONS") {
+            resposta.codigo = 204;
+            resposta.conteudo = "";
+            const std::string resposta_str = construirRespostaHTTP(resposta);
+            ServicoRede::enviar_socket_publico(socket_cliente, resposta_str);
+            fechar_socket_plataforma(socket_cliente);
+            return;
         }
-        
+
         for (auto& rota : servidor->rotas) {
             if (paraMinusculas(rota.metodo) != paraMinusculas(req.metodo)) continue;
             

@@ -1,0 +1,60 @@
+# Fase 10: cadeia de middlewares HTTP antes das rotas.
+
+importar "../lib/http_servidor" como http
+
+funcao responder_rota recebendo requisicao
+    devolva "ROTA EXECUTADA"
+fim
+
+funcao middleware_protecao recebendo requisicao
+    se requisicao.caminho igual a "/restrito" entao
+        devolva {codigo: 401, corpo: "nao autorizado", tipo_conteudo: "text/plain"}
+    fim
+    se requisicao.caminho igual a "/nega" entao
+        devolva falso
+    fim
+    se requisicao.caminho igual a "/cadeia" entao
+        devolva {codigo: 403, corpo: "primeiro middleware", tipo_conteudo: "text/plain"}
+    fim
+    devolva verdadeiro
+fim
+
+funcao middleware_segundo recebendo requisicao
+    se requisicao.caminho igual a "/cadeia" entao
+        devolva {codigo: 403, corpo: "segundo middleware", tipo_conteudo: "text/plain"}
+    fim
+    se requisicao.caminho igual a "/segundo" entao
+        devolva {codigo: 401, corpo: "bloqueado no segundo", tipo_conteudo: "text/plain"}
+    fim
+    devolva verdadeiro
+fim
+
+servidor é http.criar(0)
+espere servidor maior que 0
+espere http.middleware(servidor, "middleware_protecao")
+espere http.middleware(servidor, "middleware_segundo")
+espere http.obter(servidor, "/livre", "responder_rota")
+espere http.obter(servidor, "/restrito", "responder_rota")
+espere http.obter(servidor, "/nega", "responder_rota")
+espere http.obter(servidor, "/cadeia", "responder_rota")
+espere http.obter(servidor, "/segundo", "responder_rota")
+
+numeroPorta é http.obter_porta(servidor)
+espere numeroPorta maior que 0
+espere http.iniciar(servidor)
+
+base é "http://127.0.0.1:" + numeroPorta
+respostaLivre é http_get(base + "/livre")
+respostaRestrita é http_get(base + "/restrito")
+respostaNegada é http_get(base + "/nega")
+respostaCadeia é http_get(base + "/cadeia")
+respostaSegundo é http_get(base + "/segundo")
+
+espere respostaLivre igual a "ROTA EXECUTADA"
+espere respostaRestrita igual a "nao autorizado"
+espere respostaNegada igual a "Acesso bloqueado pelo middleware"
+espere respostaCadeia igual a "primeiro middleware"
+espere respostaSegundo igual a "bloqueado no segundo"
+
+espere http.parar(servidor)
+mostre "Fase 10: cadeia de middlewares, bloqueio, respostas e ordem aprovados"

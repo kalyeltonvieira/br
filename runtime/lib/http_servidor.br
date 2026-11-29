@@ -33,6 +33,10 @@ funcao obter recebendo servidor e caminho e manipulador
     devolva servidor_rota(servidor, "GET", caminho, manipulador)
 fim
 
+funcao middleware recebendo servidor e manipulador
+    devolva servidor_middleware(servidor, manipulador)
+fim
+
 funcao postar recebendo servidor e caminho e manipulador
     devolva servidor_rota(servidor, "POST", caminho, manipulador)
 fim

@@ -115,6 +115,11 @@ jobs:
           ./bin/br --quiet build/fase9_http_servidor.brc > bytecode-fase9.out
           diff -u source-fase9.out bytecode-fase9.out
 
+          ./bin/br --quiet runtime/tests/fase10_middleware_http.br > source-fase10.out
+          ./bin/br compilar runtime/tests/fase10_middleware_http.br -o build/fase10_middleware_http.brc
+          ./bin/br --quiet build/fase10_middleware_http.brc > bytecode-fase10.out
+          diff -u source-fase10.out bytecode-fase10.out
+
   runtime-nativo-windows:
     runs-on: windows-latest
     steps:
@@ -264,3 +269,13 @@ jobs:
           $sourceFase9Texto = [string]::Join("`n", @($sourceFase9 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
           $bytecodeFase9Texto = [string]::Join("`n", @($bytecodeFase9 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
           if ($sourceFase9Texto -cne $bytecodeFase9Texto) { throw "A saída da Fase 9 BR e BRC1 divergiu" }
+
+          $sourceFase10 = & .\bin\br.exe --quiet runtime\tests\fase10_middleware_http.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 10 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase10_middleware_http.br -o build\fase10_middleware_http.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 10 falhou" }
+          $bytecodeFase10 = & .\bin\br.exe --quiet build\fase10_middleware_http.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 10 falhou" }
+          $sourceFase10Texto = [string]::Join("`n", @($sourceFase10 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase10Texto = [string]::Join("`n", @($bytecodeFase10 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase10Texto -cne $bytecodeFase10Texto) { throw "A saída da Fase 10 BR e BRC1 divergiu" }
