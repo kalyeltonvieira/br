@@ -15,17 +15,22 @@ if errorlevel 1 (
 if not exist "build\runtime" mkdir "build\runtime"
 if not exist "bin" mkdir "bin"
 
-rem Descobre a raiz MINGW a partir da DLL do SQLite instalada pelo MSYS2.
-set "SQLITE_DLL="
-for /f "delims=" %%I in ('where libsqlite3-0.dll 2^>nul') do if not defined SQLITE_DLL set "SQLITE_DLL=%%I"
-if not defined SQLITE_DLL (
-    echo ERRO: libsqlite3-0.dll nao encontrada. Instale mingw-w64-x86_64-sqlite3.
+rem Descobre a raiz MINGW pela localização do g++ (DLLs não são localizadas por where/PATHEXT).
+set "MINGW_GXX="
+for /f "delims=" %%I in ('where g++ 2^>nul') do if not defined MINGW_GXX set "MINGW_GXX=%%I"
+if not defined MINGW_GXX (
+    echo ERRO: g++ nao encontrado no PATH.
     goto :erro
 )
-for %%I in ("%SQLITE_DLL%") do set "SQLITE_BIN=%%~dpI"
-for %%I in ("%SQLITE_BIN%..") do set "MINGW_ROOT=%%~fI"
+for %%I in ("%MINGW_GXX%") do set "MINGW_BIN=%%~dpI"
+for %%I in ("%MINGW_BIN%..") do set "MINGW_ROOT=%%~fI"
+set "SQLITE_DLL=%MINGW_BIN%libsqlite3-0.dll"
 if not exist "%MINGW_ROOT%\include\sqlite3.h" (
     echo ERRO: sqlite3.h nao encontrado em "%MINGW_ROOT%\include".
+    goto :erro
+)
+if not exist "%SQLITE_DLL%" (
+    echo ERRO: SQLite DLL nao encontrada em "%SQLITE_DLL%".
     goto :erro
 )
 
