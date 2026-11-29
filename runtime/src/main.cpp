@@ -2717,9 +2717,16 @@ private:
         auto ambienteAtivoAnterior = ambienteLexicoAtivo;
         const bool jaNoAmbienteCapturado = fn->ambienteCapturado &&
             fn->ambienteCapturado == ambienteLexicoAtivo;
-        if (fn->ambienteCapturado && !jaNoAmbienteCapturado)
-            escopos = *fn->ambienteCapturado;
+        const auto escoposAnteriores = escopos;
+        const bool restaurarEscoposChamador = fn->ambienteCapturado && !jaNoAmbienteCapturado;
+        if (restaurarEscoposChamador) escopos = *fn->ambienteCapturado;
         const size_t quantidadeEscoposCapturados = fn->ambienteCapturado ? escopos.size() : 0;
+        struct GuardaAmbienteChamadorBR {
+            std::vector<std::map<std::string, Valor>>& atual;
+            const std::vector<std::map<std::string, Valor>>& anterior;
+            bool restaurar;
+            ~GuardaAmbienteChamadorBR() { if (restaurar) atual = anterior; }
+        } guardaAmbienteChamador{escopos, escoposAnteriores, restaurarEscoposChamador};
         GuardaPilhaEscoposBR guardaEscopos(escopos);
         GuardaProfundidadeLacosBR guardaLacos(profundidadeLacos);
         if (auto modulo = fn->modulo.lock()) escopos.push_back(modulo->ambiente);
