@@ -3,6 +3,7 @@
 #define _UNICODE
 #include "servico_gui.h"
 
+#include <algorithm>
 #include <iostream>
 #include <string>
 #include <utility>
@@ -20,7 +21,7 @@ std::wstring brUtf8ParaWide(const std::string& texto) {
         static_cast<int>(texto.size()), nullptr, 0);
     if (tamanho <= 0) return std::wstring(texto.begin(), texto.end());
 
-    std::wstring resultado(static_cast<size_t>(tamanho), L'\\0');
+    std::wstring resultado(static_cast<size_t>(tamanho), L'\0');
     MultiByteToWideChar(
         CP_UTF8, MB_ERR_INVALID_CHARS, texto.data(),
         static_cast<int>(texto.size()), resultado.data(), tamanho);
@@ -34,7 +35,7 @@ std::string brWideParaUtf8(const std::wstring& texto) {
         static_cast<int>(texto.size()), nullptr, 0, nullptr, nullptr);
     if (tamanho <= 0) return std::string(texto.begin(), texto.end());
 
-    std::string resultado(static_cast<size_t>(tamanho), '\\0');
+    std::string resultado(static_cast<size_t>(tamanho), '\0');
     WideCharToMultiByte(
         CP_UTF8, WC_ERR_INVALID_CHARS, texto.data(),
         static_cast<int>(texto.size()), resultado.data(), tamanho, nullptr, nullptr);
@@ -258,7 +259,7 @@ std::string ServicoGUI::obterValorCampo(const std::string& id) {
 #ifdef _WIN32
         if (componente->hwndControle) {
             const int tamanho = GetWindowTextLengthW(componente->hwndControle);
-            std::wstring valor(static_cast<size_t>(tamanho) + 1, L'\\0');
+            std::wstring valor(static_cast<size_t>(tamanho) + 1, L'\0');
             const int lido = GetWindowTextW(
                 componente->hwndControle, valor.data(),
                 static_cast<int>(valor.size()));
