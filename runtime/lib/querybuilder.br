@@ -49,16 +49,12 @@ funcao ordenar recebendo consulta e colunaNome e sentidoOrdenacao
 fim
 
 funcao agrupar recebendo consulta e campo
-    itens é consulta.agrupar
-    itens.adicionar(campo)
-    consulta.agrupar é itens
+    consulta.agrupar é consulta.agrupar + [campo]
     devolva consulta
 fim
 
 funcao com_juncao recebendo consulta e definicao
-    itens é consulta.juntar
-    itens.adicionar(definicao)
-    consulta.juntar é itens
+    consulta.juntar é consulta.juntar + [definicao]
     devolva consulta
 fim
 
