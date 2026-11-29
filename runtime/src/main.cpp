@@ -2486,8 +2486,14 @@ private:
                 if (no->filhos.empty())
                     throw ErroRuntime("A instrução 'espere' exige uma condição", no->linha, no->coluna);
                 auto condicao = executarNo(no->filhos[0].get());
-                if (!condicao.paraBooleano())
+                if (no->filhos.size() > 1) {
+                    const auto esperado = executarNo(no->filhos[1].get());
+                    if (condicao.paraTexto() != esperado.paraTexto())
+                        throw ErroRuntime("A comparação de 'espere' falhou: esperado " +
+                            esperado.paraTexto() + ", recebido " + condicao.paraTexto(), no->linha, no->coluna);
+                } else if (!condicao.paraBooleano()) {
                     throw ErroRuntime("Falha na asserção 'espere'", no->linha, no->coluna);
+                }
                 return condicao;
             }
             case NO_AGUARDE: {
