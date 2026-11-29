@@ -118,7 +118,15 @@ jobs:
         run: cmd /c build.bat
       - name: Executar suíte nativa da Fase 1
         shell: pwsh
-        run: .\bin\br.exe runtime\tests\fase1_nativa.br
+        run: |
+          Write-Host "Executável: $((Resolve-Path .\bin\br.exe).Path)"
+          Write-Host "Teste existe: $(Test-Path runtime\tests\fase1_nativa.br)"
+          $saidaFase1 = & .\bin\br.exe runtime\tests\fase1_nativa.br 2>&1
+          $codigoFase1 = $LASTEXITCODE
+          Write-Host "Saída do runtime:"
+          foreach ($linha in $saidaFase1) { Write-Host ([string]$linha) }
+          Write-Host "Código de saída: $codigoFase1"
+          if ($codigoFase1 -ne 0) { throw "A suíte nativa da Fase 1 falhou no Windows" }
       - name: Testar compilação BRC1 e equivalência de saída
         shell: pwsh
         run: |
