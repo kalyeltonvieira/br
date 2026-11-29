@@ -216,8 +216,27 @@ a saída:
   CRUD seguro, ORM e equivalência entre interpretador e BRC1.
 - `runtime/tests/fase8_querybuilder.br`: operadores, filtros E/OU, joins, aliases,
   DISTINCT, agrupamento, ordenação, paginação e resistência a injeção SQL.
+- `runtime/tests/fase9_http_servidor.br`: servidor HTTP, handlers BR, parâmetros,
+  query strings, respostas estruturadas, porta efêmera e encerramento.
 - `runtime/tests/fase1_nativa.br`: runtime nativo e serviços.
 
 O workflow `BR CI` valida o build e a equivalência BRC1 em Linux e Windows/MinGW,
 além da suíte de ferramentas legadas. JIT, GC e outras interfaces ainda não
 integradas não fazem parte do executável oficial.
+
+
+### Fase 9: servidor HTTP nativo
+
+O módulo runtime/lib/http_servidor.br conecta o servidor de sockets C++ às
+funções BR. Rotas são registradas antes de iniciar o servidor. Cada manipulador
+recebe um registro com metodo, caminho, protocolo, corpo, cabecalhos,
+parametros e query.
+
+O bind padrão é 127.0.0.1. Para expor explicitamente em outras interfaces IPv4,
+use criar_em(porta, "0.0.0.0"). A porta 0 solicita uma porta efêmera do sistema,
+consultável por http.porta(servidor).
+
+Um manipulador pode devolver texto simples ou um registro com codigo, corpo,
+tipo_conteudo e cabecalhos. O parser limita requisições a 1 MiB, aplica timeout
+de leitura e rejeita Transfer-Encoding chunked. HTTPS/TLS, WebSockets, multipart,
+streaming, keep-alive e pool limitado de workers permanecem fora desta fase.
