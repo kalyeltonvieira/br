@@ -54,16 +54,17 @@ A compilação BRC1 reutiliza o mesmo lexer e parser C++:
 fonte .br → LexerBR → ParserBR → AST → CompiladorBRC1 → arquivo .brc → VMBRC1
 ```
 
-## Bytecode BRC1 v1.7
+## Bytecode BRC1 v1.8
 
-O formato v1.7 possui assinatura, versão, tamanho do payload e checksum FNV-1a.
+O formato v1.8 possui assinatura, versão, tamanho do payload e checksum FNV-1a. A revisão inclui opcodes para criar e chamar closures.
 Campos numéricos são serializados em big-endian. Antes da execução, o leitor
 valida limites, constantes, opcodes, destinos de salto e referências a módulos.
-O leitor mantém compatibilidade com arquivos BRC1 v1.0 a v1.6.
+O leitor mantém compatibilidade com arquivos BRC1 v1.0 a v1.7.
 
 ### Recursos compilados e validados
 
-- Variáveis e constantes, operações, comparações, chamadas, retorno e escopos lexicais. Atribuições atualizam a variável existente mais próxima; declarações criam nomes no escopo atual.
+- Variáveis e constantes, operações, comparações, chamadas, retorno e escopos léxicos. Atribuições atualizam a variável existente mais próxima; declarações criam nomes no escopo atual.
+- Closures léxicas: funções internas capturam o ambiente em que foram declaradas, podem escapar da função externa, compartilhar variáveis mutáveis e ser chamadas como valores.
 - Condicionais, `enquanto`, `repita`, `para cada` sobre listas e geradores lazy, além de `conte` em intervalos numéricos.
 - Listas e registros literais, indexação, leitura de propriedades e mutação.
 - Métodos de lista: `adicionar`, `definir`, `inserir`, `remover`, `limpar`, `contem`, `obter`, `primeiro`, `ultimo`, `tamanho` e `comprimento`.
@@ -87,7 +88,8 @@ não devem ser confundidos com suporte integral do runtime interpretado:
 - `aguarde` bloqueia até a tarefa terminar; ainda não existe scheduler cooperativo, cancelamento ou integração com I/O assíncrono.
 - Declarações de tarefa aninhadas dentro de funções ou de outras tarefas ainda não são suportadas.
 - `execute em paralelo` usa snapshots isolados: mutações realizadas pelas threads não são mescladas de volta ao escopo original. A ordem de escrita concorrente no terminal pode variar. O bloco continua sendo uma instrução, não uma expressão que expõe a lista de resultados.
-- Decorators, pattern matching, closures e outras construções da gramática ainda não fazem parte do subconjunto compilado.
+- Decorators, pattern matching e outras construções da gramática ainda não fazem parte do subconjunto compilado.
+- O runtime ainda não possui coletor de ciclos para referências de closures; ambientes que armazenam closures que voltam a referenciá-los podem permanecer vivos até o encerramento do processo.
 - O protocolo `contexto` reconhece `entrar` e `sair`; ainda não implementa supressão de exceções pelo retorno do método de saída.
 - Campos tipados declarados diretamente no corpo da classe ainda não fazem parte do subconjunto; campos dinâmicos podem ser criados com `isto.campo é valor`.
 
@@ -349,7 +351,7 @@ por gerador consumido; essa thread só é criada no primeiro avanço. Descartar 
 interromper um gerador parado em `yield` sinaliza cancelamento e aguarda o
 encerramento do produtor.
 
-O bytecode BRC1 passa para v1.7 por causa do novo opcode de avanço de iterador.
+O bytecode BRC1 passou para v1.7 por causa do opcode de avanço de iterador.
 O leitor continua aceitando as versões anteriores.
 
 Limites desta fase: ainda não há método público `proximo()`/sentinela para
@@ -359,3 +361,26 @@ scheduler assíncrono.
 
 Teste integrado: `runtime/tests/fase15_geradores_lazy.br`, executado como fonte
 e BRC1 no CI Linux e Windows/MinGW.
+
+
+## Fase 16: closures léxicas
+
+Funções declaradas dentro de outras funções agora capturam o ambiente léxico
+no momento em que são criadas. A função interna continua acessando as variáveis
+da função externa depois que ela retorna.
+
+A captura é compartilhada entre closures do mesmo ambiente: uma função pode
+atualizar uma variável e outra função ler o novo valor. Chamadas diferentes de
+uma fábrica de closures mantêm ambientes independentes. Uma função pode ser
+retornada, guardada em listas ou variáveis e chamada posteriormente como valor.
+
+O interpretador e a VM BRC1 implementam a mesma semântica. O BRC1 v1.8 adiciona
+instruções para materializar e invocar closures, mantendo compatibilidade de
+leitura com versões anteriores do bytecode.
+
+Limite atual: ainda não há coletor de ciclos de referências. Uma closure que
+fica armazenada no mesmo ambiente que captura e que cria uma referência de
+volta para esse ambiente pode mantê-lo alocado até o encerramento do processo.
+
+Teste integrado: `runtime/tests/fase16_closures_lexicas.br`, executado como
+fonte e BRC1 no CI Linux e Windows/MinGW.
