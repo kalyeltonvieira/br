@@ -4370,6 +4370,20 @@ class VMBRC1 {
         size_t ip=0;int line=0;
         auto push=[&](const Valor&v){if(s.size()>=MAX_PILHA)throw ErroRuntime("Pilha BRC1 excedida",line);s.push_back(v);};
         auto get=[&](const std::string&n)->Valor{for(auto i=scopes.rbegin();i!=scopes.rend();++i){auto x=(*i)->find(n);if(x!=(*i)->end())return x->second;}auto g=globals.find(n);if(g!=globals.end())return g->second;throw ErroRuntime("Variável '"+n+"' não definida no BRC1",line);};
+        auto chamarValor=[&](const Valor& destino,const std::vector<Valor>& args)->Valor {
+            if(destino.tipo==VAL_CLOSURE_BC&&destino.closureBC) {
+                auto f=funcoes.find(destino.closureBC->nomeCodigo);
+                if(f==funcoes.end())throw ErroRuntime("Código de closure não encontrado",line);
+                if(args.size()!=f->second.params.size())throw ErroRuntime("Quantidade incorreta de argumentos para "+destino.closureBC->nomeCodigo,line);
+                if(++depth>MAX_CALL_DEPTH){--depth;throw ErroRuntime("Limite de recursão excedido",line);}
+                struct GuardaDepthClosureBC { int& valor; ~GuardaDepthClosureBC(){--valor;} } guarda{depth};
+                std::map<std::string,Valor> local;
+                for(size_t i=0;i<args.size();++i)local[f->second.params[i]]=args[i];
+                return executarFuncaoBC(f->second,globals,std::move(local),destino.closureBC->ambientes);
+            }
+            if(destino.tipo==VAL_CLASSE&&destino.classe)return instanciar(destino.classe,args,globals);
+            throw ErroRuntime("O valor informado não é uma closure ou classe chamável",line);
+        };
         struct HandlerBC {uint32_t destino;std::string variavel;size_t pilha;size_t escopos;};
         std::vector<HandlerBC> handlers;
         std::string ultimaCaptura;
@@ -4427,7 +4441,7 @@ class VMBRC1 {
             case BC_PRINT:std::cout<<pop(s).paraTexto()<<std::endl;break;
             case BC_JUMP:ip=read32(code,ip);break;
             case BC_JUMP_FALSE:{uint32_t d=read32(code,ip);if(!pop(s).paraBooleano())ip=d;break;}
-            case BC_CALL:{const Valor&n=cst(read32(code,ip));uint32_t count=read32(code,ip);if(n.tipo!=VAL_TEXTO||count>s.size())throw ErroRuntime("Chamada inválida no BRC1",line);std::vector<Valor>a(count);for(size_t i=count;i>0;--i)a[i-1]=pop(s);push(chamar(n.texto,a,globals));break;}
+            case BC_CALL:{const Valor&n=cst(read32(code,ip));uint32_t count=read32(code,ip);if(n.tipo!=VAL_TEXTO||count>s.size())throw ErroRuntime("Chamada inválida no BRC1",line);std::vector<Valor>a(count);for(size_t i=count;i>0;--i)a[i-1]=pop(s);Valor destino;bool encontrou=false;for(auto i=scopes.rbegin();i!=scopes.rend();++i){auto x=(*i)->find(n.texto);if(x!=(*i)->end()&&(x->second.tipo==VAL_CLOSURE_BC||x->second.tipo==VAL_CLASSE)){destino=x->second;encontrou=true;break;}}if(!encontrou){auto g=globals.find(n.texto);if(g!=globals.end()&&(g->second.tipo==VAL_CLOSURE_BC||g->second.tipo==VAL_CLASSE)){destino=g->second;encontrou=true;}}push(encontrou?chamarValor(destino,a):chamar(n.texto,a,globals));break;}
             case BC_MAKE_CLOSURE: {
                 const Valor& nome=cst(read32(code,ip));
                 if(nome.tipo!=VAL_TEXTO||!funcoes.count(nome.texto))throw ErroRuntime("Código de closure ausente no BRC1",line);
@@ -4443,20 +4457,7 @@ class VMBRC1 {
                 std::vector<Valor> args(count);
                 for(size_t i=count;i>0;--i)args[i-1]=pop(s);
                 Valor destino=pop(s);
-                if(destino.tipo==VAL_CLOSURE_BC&&destino.closureBC) {
-                    auto f=funcoes.find(destino.closureBC->nomeCodigo);
-                    if(f==funcoes.end())throw ErroRuntime("Código de closure não encontrado",line);
-                    if(args.size()!=f->second.params.size())throw ErroRuntime("Quantidade incorreta de argumentos para "+destino.closureBC->nomeCodigo,line);
-                    if(++depth>MAX_CALL_DEPTH){--depth;throw ErroRuntime("Limite de recursão excedido",line);}
-                    struct GuardaDepthClosureBC { int& valor; ~GuardaDepthClosureBC(){--valor;} } guarda{depth};
-                    std::map<std::string,Valor> local;
-                    for(size_t i=0;i<args.size();++i)local[f->second.params[i]]=args[i];
-                    push(executarFuncaoBC(f->second,globals,std::move(local),destino.closureBC->ambientes));
-                } else if(destino.tipo==VAL_CLASSE&&destino.classe) {
-                    push(instanciar(destino.classe,args,globals));
-                } else {
-                    throw ErroRuntime("O valor informado não é uma closure ou classe chamável",line);
-                }
+                push(chamarValor(destino,args));
                 break;
             }
             case BC_PARALLEL: {
