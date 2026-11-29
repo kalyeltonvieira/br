@@ -155,6 +155,21 @@ jobs:
           grep -F "Fase 15: geradores lazy aprovados" source-fase15.out
           grep -F "Fase 15: geradores lazy aprovados" bytecode-fase15.out
 
+          for arquivo in source-fase15.out bytecode-fase15.out; do
+            awk '
+              /gerador criado/ { criado=NR }
+              /produtor iniciou/ { iniciou=NR }
+              /consumidor recebeu 40/ { primeiro=NR }
+              /produtor retomou/ { retomou=NR }
+              /consumidor recebeu 41/ { segundo=NR }
+              /ERRO: produtor avançou depois de interromper/ { falhou=1 }
+              END {
+                if (!(criado>0 && criado<iniciou && iniciou<primeiro &&
+                      primeiro<retomou && retomou<segundo) || falhou) exit 1
+              }
+            ' "$arquivo" || { echo "Ordem de suspensão/retomada inválida em $arquivo" >&2; exit 1; }
+          done
+
   runtime-nativo-windows:
     runs-on: windows-latest
     steps:
@@ -374,3 +389,16 @@ jobs:
           if ($sourceFase15Texto -cne $bytecodeFase15Texto) { throw "A saída dos geradores lazy da Fase 15 BR e BRC1 divergiu" }
           if ($sourceFase15Texto -notmatch "Fase 15: geradores lazy aprovados") { throw "O teste lazy interpretado não concluiu" }
           if ($bytecodeFase15Texto -notmatch "Fase 15: geradores lazy aprovados") { throw "O teste lazy BRC1 não concluiu" }
+          foreach ($linhasFase15 in @(@($sourceFase15Texto -split "`n"), @($bytecodeFase15Texto -split "`n"))) {
+            $criado = [Array]::IndexOf($linhasFase15, "gerador criado")
+            $iniciou = [Array]::IndexOf($linhasFase15, "produtor iniciou")
+            $primeiro = [Array]::IndexOf($linhasFase15, "consumidor recebeu 40")
+            $retomou = [Array]::IndexOf($linhasFase15, "produtor retomou")
+            $segundo = [Array]::IndexOf($linhasFase15, "consumidor recebeu 41")
+            if ($criado -lt 0 -or $iniciou -le $criado -or $primeiro -le $iniciou -or $retomou -le $primeiro -or $segundo -le $retomou) {
+              throw "A sequência de suspensão/retomada da Fase 15 está incorreta"
+            }
+            if ($linhasFase15 -contains "ERRO: produtor avançou depois de interromper") {
+              throw "O gerador avançou depois de interromper o laço"
+            }
+          }
