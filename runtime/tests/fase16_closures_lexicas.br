@@ -19,10 +19,18 @@ par é criar_par()
 incrementar é par[0]
 ler é par[1]
 
-mostre "incrementar1=" + incrementar()
-mostre "ler1=" + ler()
-mostre "incrementar2=" + incrementar()
-mostre "ler2=" + ler()
+resultadoIncrementar1 é incrementar()
+mostre "incrementar1=" + resultadoIncrementar1
+espere resultadoIncrementar1 igual a 5
+resultadoLer1 é ler()
+mostre "ler1=" + resultadoLer1
+espere resultadoLer1 igual a 5
+resultadoIncrementar2 é incrementar()
+mostre "incrementar2=" + resultadoIncrementar2
+espere resultadoIncrementar2 igual a 6
+resultadoLer2 é ler()
+mostre "ler2=" + resultadoLer2
+espere resultadoLer2 igual a 6
 
 # Cada chamada da fábrica deve possuir seu próprio ambiente.
 função criar_contador recebendo inicio
@@ -38,11 +46,21 @@ fim
 
 contadorA é criar_contador(10)
 contadorB é criar_contador(100)
-mostre "contadorA1=" + contadorA()
-mostre "contadorA2=" + contadorA()
-mostre "contadorB1=" + contadorB()
-mostre "contadorA3=" + contadorA()
-mostre "contadorB2=" + contadorB()
+resultadoA1 é contadorA()
+mostre "contadorA1=" + resultadoA1
+espere resultadoA1 igual a 11
+resultadoA2 é contadorA()
+mostre "contadorA2=" + resultadoA2
+espere resultadoA2 igual a 12
+resultadoB1 é contadorB()
+mostre "contadorB1=" + resultadoB1
+espere resultadoB1 igual a 101
+resultadoA3 é contadorA()
+mostre "contadorA3=" + resultadoA3
+espere resultadoA3 igual a 13
+resultadoB2 é contadorB()
+mostre "contadorB2=" + resultadoB2
+espere resultadoB2 igual a 102
 
 # Uma closure também pode retornar outra closure.
 função construir_adicionador recebendo base
@@ -55,8 +73,14 @@ fim
 
 somarSete é construir_adicionador(7)
 somarVinte é construir_adicionador(20)
-mostre "somarSete1=" + somarSete(5)
-mostre "somarSete2=" + somarSete(3)
-mostre "somarVinte1=" + somarVinte(2)
+resultadoSete1 é somarSete(5)
+mostre "somarSete1=" + resultadoSete1
+espere resultadoSete1 igual a 12
+resultadoSete2 é somarSete(3)
+mostre "somarSete2=" + resultadoSete2
+espere resultadoSete2 igual a 10
+resultadoVinte1 é somarVinte(2)
+mostre "somarVinte1=" + resultadoVinte1
+espere resultadoVinte1 igual a 22
 
 mostre "Fase 16: closures lexicas aprovadas"
