@@ -9,7 +9,7 @@ interpretador C++ quanto na VM de bytecode BRC1.
 ## Exemplo
 
 ```br
-importar "gui" como interface
+importar "runtime/lib/gui" como interface
 
 funcao salvar
     mostre "Cadastro solicitado"
