@@ -49,12 +49,16 @@ funcao ordenar recebendo consulta e colunaNome e sentidoOrdenacao
 fim
 
 funcao agrupar recebendo consulta e colunaNome
-    consulta.grupos é consulta.grupos + [colunaNome]
+    listaGrupos é consulta.grupos
+    listaGrupos.adicionar(colunaNome)
+    consulta.grupos é listaGrupos
     devolva consulta
 fim
 
 funcao com_juncao recebendo consulta e definicao
-    consulta.juncoes é consulta.juncoes + [definicao]
+    listaJuncoes é consulta.juncoes
+    listaJuncoes.adicionar(definicao)
+    consulta.juncoes é listaJuncoes
     devolva consulta
 fim
 
