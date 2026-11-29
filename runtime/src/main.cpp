@@ -3538,6 +3538,7 @@ class CompiladorBRC1 {
     void prepararImportsRaiz(NoAST* ast,const std::string& diretorioFonte) {
         importsAtuais.clear();aliasesAtuais.clear();simbolosAtuais.clear();
         globaisAtuais.clear();locaisAtuais.clear();prefixoAtual.clear();
+        coletarGlobais(ast,globaisAtuais);
         coletarImportsRec(ast,diretorioFonte,importsAtuais,aliasesAtuais,simbolosAtuais);
     }
     void compilarModulos() {
@@ -3608,7 +3609,7 @@ public:
             for(const auto& nome:m.globais){bcstr(p,nome);bcstr(p,m.prefixo+nome);}
         }
         bc32(p,static_cast<uint32_t>(principal.size()));p.insert(p.end(),principal.begin(),principal.end());
-        std::vector<uint8_t>b={'B','R','C','1'};bc16(b,1);bc16(b,7);bc32(b,static_cast<uint32_t>(p.size()));bc32(b,bcHash(p));b.insert(b.end(),p.begin(),p.end());
+        std::vector<uint8_t>b={'B','R','C','1'};bc16(b,1);bc16(b,8);bc32(b,static_cast<uint32_t>(p.size()));bc32(b,bcHash(p));b.insert(b.end(),p.begin(),p.end());
         std::ofstream f(path,std::ios::binary|std::ios::trunc);if(!f)throw std::runtime_error("Não foi possível criar "+path);
         f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));if(!f)throw std::runtime_error("Falha ao gravar "+path);
     }
@@ -3775,8 +3776,16 @@ void CompiladorBRC1::expr(const NoAST*n){
                 if(n->filhos.empty())falha(n,"chamada sem destino");
                 const NoAST* destino=n->filhos[0].get();
                 if(destino->tipo==NO_IDENTIFICADOR) {
+                    const std::string codigoDestino=nomeGlobal(destino->nome);
+                    const bool variavelChamavel=locaisAtuais.count(destino->nome) ||
+                        (globaisAtuais.count(destino->nome) && !nomes.count(codigoDestino) && !classes.count(codigoDestino));
+                    if(variavelChamavel) {
+                        expr(destino);
+                        for(size_t i=1;i<n->filhos.size();++i)expr(n->filhos[i].get());
+                        op(BC_CALL_VALUE);arg(static_cast<uint32_t>(n->filhos.size()-1));return;
+                    }
                     for(size_t i=1;i<n->filhos.size();++i)expr(n->filhos[i].get());
-                    op(BC_CALL);arg(static_cast<uint32_t>(texto(nomeGlobal(destino->nome))));arg(static_cast<uint32_t>(n->filhos.size()-1));return;
+                    op(BC_CALL);arg(static_cast<uint32_t>(texto(codigoDestino)));arg(static_cast<uint32_t>(n->filhos.size()-1));return;
                 }
                 if(destino->tipo==NO_ACESSO_PROPRIEDADE&&!destino->filhos.empty()) {
                     if(destino->filhos[0]->tipo==NO_IDENTIFICADOR) {
@@ -3800,7 +3809,9 @@ void CompiladorBRC1::expr(const NoAST*n){
                     }
                     return;
                 }
-                falha(n,"chamada indireta não suportada pelo BRC1 v1.1");
+                expr(destino);
+                for(size_t i=1;i<n->filhos.size();++i)expr(n->filhos[i].get());
+                op(BC_CALL_VALUE);arg(static_cast<uint32_t>(n->filhos.size()-1));return;
             }
             for(const auto&a:n->filhos)expr(a.get());
             op(BC_CALL);arg(static_cast<uint32_t>(texto(n->nome)));arg(static_cast<uint32_t>(n->filhos.size()));return;}
@@ -3870,7 +3881,13 @@ void CompiladorBRC1::stmt(const NoAST*n){
             if(it==importsAtuais.end())falha(n,"importação fora do escopo de módulo ou caminho não resolvido");
             opArg(BC_IMPORT,it->second);return;
         }
-        case NO_TAREFA:falha(n,"tarefa aninhada deve ser declarada no nível do módulo");
+        case NO_FUNCAO:case NO_TAREFA: {
+            const std::string codigo="__br_closure_"+std::to_string(temp++)+"_"+n->nome;
+            func(n,codigo,n->tipo==NO_TAREFA);
+            opArg(BC_MAKE_CLOSURE,static_cast<uint32_t>(texto(codigo)));
+            opArg(BC_DEFINE,static_cast<uint32_t>(texto(nomeGlobal(n->nome))));
+            return;
+        }
         case NO_EXECUTE_PARALELO: {
             if(n->filhos.empty()||!n->filhos[0])falha(n,"bloco paralelo ausente");
             const auto& instrucoes=n->filhos[0]->filhos;
@@ -4026,6 +4043,8 @@ class VMBRC1 {
                 case BC_DEFINE:{if(a()>=nc)throw std::runtime_error("BRC1: variável declarada inválida");break;}
                 case BC_SET_INDEX_ROOT:{if(a()>=nc)throw std::runtime_error("BRC1: variável de lista inválida");break;}
                 case BC_CALL:case BC_METHOD:{uint32_t i=a();(void)a();if(i>=nc)throw std::runtime_error("BRC1: nome de função/método inválido");break;}
+                case BC_MAKE_CLOSURE:{if(a()>=nc)throw std::runtime_error("BRC1: nome de closure inválido");break;}
+                case BC_CALL_VALUE:(void)a();break;
                 case BC_METHOD_ROOT:{uint32_t metodo=a();(void)a();uint32_t raiz=a();if(metodo>=nc||raiz>=nc)throw std::runtime_error("BRC1: metadados de método mutável inválidos");break;}
                 case BC_PARALLEL:{uint32_t total=a();if(total>1024)throw std::runtime_error("BRC1: instruções paralelas demais");for(uint32_t i=0;i<total;++i)if(a()>=nc)throw std::runtime_error("BRC1: função paralela inválida");break;}
                 case BC_JUMP:case BC_JUMP_FALSE:saltos.push_back(a());break;
