@@ -50,8 +50,8 @@ funcao agrupar recebendo consulta e campo
     devolva consulta
 fim
 
-funcao juntar recebendo consulta e tabela e esquerda e direita e tipo e alias
-    consulta.juntar.adicionar({tabela: tabela, esquerda: esquerda, direita: direita, tipo: tipo, alias: alias})
+funcao com_juncao recebendo consulta e definicao
+    consulta.juntar.adicionar(definicao)
     devolva consulta
 fim
 

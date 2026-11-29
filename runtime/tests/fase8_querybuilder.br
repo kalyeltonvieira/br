@@ -42,7 +42,7 @@ espere consulta.executar(qNulo, banco).tamanho == 2
 qJoin é consulta.nova("pessoas")
 qJoin é consulta.usar_alias(qJoin, "p")
 qJoin é consulta.selecionar_campos(qJoin, ["p.nome", "d.nome"])
-qJoin é consulta.juntar(qJoin, "departamentos", "p.departamento_id", "d.id", "inner", "d")
+qJoin é consulta.com_juncao(qJoin, {tabela: "departamentos", esquerda: "p.departamento_id", direita: "d.id", tipo: "inner", alias: "d"})
 qJoin é consulta.filtrar(qJoin, {"p.idade": {operador: "maior", valor: 25}})
 qJoin é consulta.ordenar(qJoin, "p.nome", "ASC")
 resultadoJoin é consulta.executar(qJoin, banco)

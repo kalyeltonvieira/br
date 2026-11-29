@@ -164,7 +164,7 @@ API de filtros em registro para consultas comuns.
 O módulo `runtime/lib/querybuilder.br` monta consultas SELECT a partir de
 registros BR, sem concatenar valores de filtros ao SQL. O builder oferece:
 
-- seleção de campos, `DISTINCT`, alias de tabela e junções `INNER`/`LEFT`;
+- seleção de campos, `DISTINCT`, alias de tabela e junções `INNER`/`LEFT`, configuradas por registro;
 - filtros com comparadores `igual`, `diferente`, `maior`, `maior_igual`,
   `menor`, `menor_igual`, `como`, `nao_como`, `em`, `nao_em`,
   `entre`, `nulo` e `nao_nulo`;
