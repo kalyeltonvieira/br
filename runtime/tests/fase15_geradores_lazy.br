@@ -1,0 +1,41 @@
+# Fase 15: geradores lazy com pausa real em cada yield.
+
+função sequencia recebendo inicio
+    mostre "produtor iniciou"
+    devolva yield inicio
+    mostre "produtor retomou"
+    devolva yield inicio + 1
+    mostre "produtor terminou"
+fim
+
+gerador é sequencia(40)
+espere tipo_de(gerador) igual a "gerador"
+mostre "gerador criado"
+
+soma é 0
+para cada item em gerador
+    mostre "consumidor recebeu " + item
+    soma é soma + item
+fim
+espere soma igual a 81
+
+# Coleções comuns continuam iteráveis.
+somaLista é 0
+para cada valor em [1, 2, 3]
+    somaLista é somaLista + valor
+fim
+espere somaLista igual a 6
+
+# Interromper o consumo não deve avançar o produtor até o próximo yield.
+função quebravel
+    mostre "produtor antes do primeiro yield"
+    devolva yield 1
+    mostre "ERRO: produtor avançou depois de interromper"
+    devolva yield 2
+fim
+
+para cada valor em quebravel()
+    interrompa
+fim
+
+mostre "Fase 15: geradores lazy aprovados"
