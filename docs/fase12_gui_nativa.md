@@ -18,9 +18,7 @@ fim
 interface.criar_janela("Meu aplicativo", 640, 480)
 interface.adicionar_rotulo("titulo", "Cadastro de pessoas", 16, 16)
 interface.adicionar_campo("nome", "", 16, 52, 280)
-interface.adicionar_botao_ao_clicar(
-    "salvar", "Salvar", 16, 100, "salvar"
-)
+interface.adicionar_botao_ao_clicar("salvar", "Salvar", 16, 100, "salvar")
 interface.mostrar()
 ```
 
