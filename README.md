@@ -910,7 +910,7 @@ Sem chaves `{}` ou ponto e vírgula `;`. A indentação define o escopo.
 - [x] **Compilador BRC1 CLI** (`br compilar arquivo.br -o arquivo.brc`): integrado ao lexer/parser C++ oficial; inclui módulos seletivos/aninhados, async/await, geradores preguiçosos, comprehensions, exceções, contexto, listas mutáveis e execução paralela com snapshots.
 - [x] **Fase 13 — lógica booleana com curto-circuito** (`runtime/src/main.cpp`, `runtime/tests/fase13_logica_curto_circuito.br`): `não`, `e`, `ou`, precedência e avaliação preguiçosa idênticas no interpretador e no BRC1.
 - [x] **Fase 14 — interpolação dinâmica de strings** (`runtime/src/main.cpp`, `runtime/tests/fase14_interpolacao_dinamica.br`): expressões `${...}` são avaliadas no escopo atual, com equivalência entre interpretador e BRC1.
-- [ ] **Fase 15 — geradores preguiçosos** (`runtime/src/main.cpp`, `runtime/tests/fase15_geradores_lazy.br`): corpo iniciado sob demanda, pausa em cada `yield`, retomada sob solicitação e `para cada` no interpretador/BRC1.
+- [x] **Fase 15 — geradores preguiçosos** (`runtime/src/main.cpp`, `runtime/tests/fase15_geradores_lazy.br`): corpo iniciado sob demanda, pausa em cada `yield`, retomada sob solicitação e `para cada` no interpretador/BRC1.
 - [ ] **Cobertura integral da linguagem no BRC1**: decorators, closures, scheduler cooperativo, cancelamento de tarefas e outras construções restantes ainda não estão no subconjunto compilado.
 - [x] **IA de execução nativa** (`runtime/include/servico_ia.h/cpp`)
 - [x] **Agentes autônomos persistentes** (integrado no serviço IA)
@@ -962,5 +962,5 @@ Criado com ❤️ para a comunidade brasileira de programação.
 ---
 
 **Última atualização**: 29/11/2026  
-**Runtime**: C++17 nativo, fases 1 a 14 (recursos com diferentes níveis de integração).  
-**Status**: BRC1 v1.7 é um subconjunto documentado da linguagem. As fases 1 a 14 passaram no CI Linux e Windows/MinGW; a fase 12 integra GUI Win32, a fase 13 alinha operadores lógicos e curto-circuito e a fase 14 adiciona interpolação dinâmica entre interpretador e BRC1 ([execução validada](https://github.com/kalyeltonvieira/br/actions/runs/46228853052)).
+**Runtime**: C++17 nativo, fases 1 a 15 (recursos com diferentes níveis de integração).  
+**Status**: BRC1 v1.7 é um subconjunto documentado da linguagem. As fases 1 a 15 passaram no CI Linux e Windows/MinGW; a fase 12 integra GUI Win32, a fase 13 alinha operadores lógicos, a fase 14 adiciona interpolação dinâmica e a fase 15 implementa geradores preguiçosos entre interpretador e BRC1 ([execução validada](https://github.com/kalyeltonvieira/br/actions/runs/46229407231)).
