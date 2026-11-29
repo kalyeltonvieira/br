@@ -389,16 +389,19 @@ jobs:
           if ($sourceFase15Texto -cne $bytecodeFase15Texto) { throw "A saída dos geradores lazy da Fase 15 BR e BRC1 divergiu" }
           if ($sourceFase15Texto -notmatch "Fase 15: geradores lazy aprovados") { throw "O teste lazy interpretado não concluiu" }
           if ($bytecodeFase15Texto -notmatch "Fase 15: geradores lazy aprovados") { throw "O teste lazy BRC1 não concluiu" }
-          foreach ($linhasFase15 in @(@($sourceFase15Texto -split "`n"), @($bytecodeFase15Texto -split "`n"))) {
+          function Assert-OrdemGeradorLazy([string]$texto, [string]$modo) {
+            $linhasFase15 = @($texto -split "`n")
             $criado = [Array]::IndexOf($linhasFase15, "gerador criado")
             $iniciou = [Array]::IndexOf($linhasFase15, "produtor iniciou")
             $primeiro = [Array]::IndexOf($linhasFase15, "consumidor recebeu 40")
             $retomou = [Array]::IndexOf($linhasFase15, "produtor retomou")
             $segundo = [Array]::IndexOf($linhasFase15, "consumidor recebeu 41")
             if ($criado -lt 0 -or $iniciou -le $criado -or $primeiro -le $iniciou -or $retomou -le $primeiro -or $segundo -le $retomou) {
-              throw "A sequência de suspensão/retomada da Fase 15 está incorreta"
+              throw "A sequência de suspensão/retomada da Fase 15 está incorreta no modo $modo"
             }
             if ($linhasFase15 -contains "ERRO: produtor avançou depois de interromper") {
-              throw "O gerador avançou depois de interromper o laço"
+              throw "O gerador avançou depois de interromper o laço no modo $modo"
             }
           }
+          Assert-OrdemGeradorLazy $sourceFase15Texto "interpretador"
+          Assert-OrdemGeradorLazy $bytecodeFase15Texto "BRC1"
