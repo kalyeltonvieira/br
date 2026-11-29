@@ -202,6 +202,139 @@ struct Valor {
     }
 };
 
+static ParametroSQLite parametroSQLiteDeValor(const Valor& valor) {
+    ParametroSQLite p;
+    switch(valor.tipo) {
+        case VAL_NULO: p.tipo=ParametroSQLite::NULO; break;
+        case VAL_INTEIRO: p.tipo=ParametroSQLite::INTEIRO; p.inteiro=valor.inteiro; break;
+        case VAL_DECIMAL: p.tipo=ParametroSQLite::DECIMAL; p.decimal=valor.decimal; break;
+        case VAL_BOOLEANO: p.tipo=ParametroSQLite::BOOLEANO; p.booleano=valor.booleano; break;
+        case VAL_TEXTO: p.tipo=ParametroSQLite::TEXTO; p.texto=valor.texto; break;
+        default: p.tipo=ParametroSQLite::TEXTO; p.texto=valor.paraTexto(); break;
+    }
+    return p;
+}
+static std::vector<ParametroSQLite> parametrosSQLiteDeValor(const Valor& valor) {
+    if(valor.tipo!=VAL_LISTA) throw std::runtime_error("Os parâmetros SQLite devem ser informados em uma lista");
+    std::vector<ParametroSQLite> parametros;
+    parametros.reserve(valor.lista.size());
+    for(const auto& item:valor.lista) parametros.push_back(parametroSQLiteDeValor(item));
+    return parametros;
+}
+static std::vector<ParametroSQLite> parametrosSQLiteOpcionais(const std::vector<Valor>& args,size_t indice) {
+    if(args.size()<=indice) return {};
+    return parametrosSQLiteDeValor(args[indice]);
+}
+static Valor textoSQLite(const std::string& valor) { return Valor::criarTexto(valor); }
+
+// Funções nativas de banco compartilhadas pelo interpretador e pela VM BRC1.
+static bool chamarBuiltinSQLite(const std::string& nome,const std::vector<Valor>& args,Valor& retorno) {
+    if(nome=="sqlite_executar" || nome=="sqlite_consultar" || nome=="sqlite_json") {
+        if(args.empty()) throw std::runtime_error(nome+" exige uma consulta SQL");
+        std::string banco=":memory:";
+        size_t indiceParametros=2;
+        if(args.size()>=2) {
+            if(args[1].tipo==VAL_LISTA) { indiceParametros=1; }
+            else banco=args[1].paraTexto();
+        }
+        const auto parametros=parametrosSQLiteOpcionais(args,indiceParametros);
+        const std::string consulta=args[0].paraTexto();
+        retorno=textoSQLite(nome=="sqlite_json"
+            ? executarSQLiteJSON(consulta,banco,parametros)
+            : executarSQLite(consulta,banco,parametros));
+        return true;
+    }
+    if(nome=="sqlite_versao") {
+        retorno=textoSQLite(versaoSQLite()); return true;
+    }
+    if(nome=="sqlite_integridade") {
+        retorno=textoSQLite(integridadeSQLite(args.empty()?":memory:":args[0].paraTexto())); return true;
+    }
+    if(nome=="sqlite_migrar") {
+        if(args.size()<2) throw std::runtime_error("sqlite_migrar exige versão e script SQL");
+        const auto versao=static_cast<int64_t>(args[0].paraNumero());
+        const std::string banco=args.size()>=3?args[2].paraTexto():":memory:";
+        retorno=textoSQLite(aplicarMigracaoSQLite(versao,args[1].paraTexto(),banco)); return true;
+    }
+    if(nome=="sqlite_fechar_todos") {
+        fecharTodosBancos(); retorno=textoSQLite("[SQLite] Todas as conexões foram fechadas"); return true;
+    }
+    if(nome=="criar_tabela" && args.size()>=2) {
+        const std::string tabela=citarIdentificadorSQLite(args[0].paraTexto());
+        const std::string banco=args.size()>=3?args[2].paraTexto():":memory:";
+        retorno=textoSQLite(executarSQLite("CREATE TABLE IF NOT EXISTS "+tabela+" ("+args[1].paraTexto()+")",banco));
+        return true;
+    }
+    if(nome=="inserir_registro" && args.size()>=2) {
+        if(args[1].tipo!=VAL_REGISTRO) { retorno=textoSQLite("[SQLite] Segundo argumento deve ser um registro"); return true; }
+        if(args[1].registro.empty()) { retorno=textoSQLite("[SQLite] Registro sem campos"); return true; }
+        std::ostringstream sql;
+        sql<<"INSERT INTO "<<citarIdentificadorSQLite(args[0].paraTexto())<<" (";
+        std::ostringstream placeholders;
+        std::vector<ParametroSQLite> parametros;
+        bool primeiro=true;
+        for(const auto& item:args[1].registro) {
+            if(!primeiro) { sql<<", "; placeholders<<", "; }
+            sql<<citarIdentificadorSQLite(item.first); placeholders<<"?";
+            parametros.push_back(parametroSQLiteDeValor(item.second));
+            primeiro=false;
+        }
+        sql<<") VALUES ("<<placeholders.str()<<")";
+        const std::string banco=args.size()>=3?args[2].paraTexto():":memory:";
+        retorno=textoSQLite(executarSQLite(sql.str(),banco,parametros)); return true;
+    }
+    if(nome=="buscar_registros" && args.size()>=1) {
+        std::string sql="SELECT * FROM "+citarIdentificadorSQLite(args[0].paraTexto());
+        if(args.size()>=2 && !args[1].paraTexto().empty()) sql+=" WHERE "+args[1].paraTexto();
+        const std::string banco=args.size()>=3?args[2].paraTexto():":memory:";
+        const auto parametros=parametrosSQLiteOpcionais(args,3);
+        retorno=textoSQLite(executarSQLite(sql,banco,parametros)); return true;
+    }
+    if(nome=="atualizar_registro" && args.size()>=3) {
+        if(args[2].tipo!=VAL_REGISTRO) { retorno=textoSQLite("[SQLite] Terceiro argumento deve ser um registro"); return true; }
+        if(args[2].registro.empty()) { retorno=textoSQLite("[SQLite] Registro sem campos"); return true; }
+        std::ostringstream sql;
+        sql<<"UPDATE "<<citarIdentificadorSQLite(args[0].paraTexto())<<" SET ";
+        std::vector<ParametroSQLite> parametros;
+        bool primeiro=true;
+        for(const auto& item:args[2].registro) {
+            if(!primeiro) sql<<", ";
+            sql<<citarIdentificadorSQLite(item.first)<<" = ?";
+            parametros.push_back(parametroSQLiteDeValor(item.second));
+            primeiro=false;
+        }
+        if(!args[1].paraTexto().empty()) sql<<" WHERE "<<args[1].paraTexto();
+        if(args.size()>=5) {
+            auto condicao=parametrosSQLiteDeValor(args[4]);
+            parametros.insert(parametros.end(),condicao.begin(),condicao.end());
+        }
+        const std::string banco=args.size()>=4?args[3].paraTexto():":memory:";
+        retorno=textoSQLite(executarSQLite(sql.str(),banco,parametros)); return true;
+    }
+    if(nome=="remover_registro" && args.size()>=1) {
+        std::string sql="DELETE FROM "+citarIdentificadorSQLite(args[0].paraTexto());
+        if(args.size()>=2 && !args[1].paraTexto().empty()) sql+=" WHERE "+args[1].paraTexto();
+        const std::string banco=args.size()>=3?args[2].paraTexto():":memory:";
+        const auto parametros=parametrosSQLiteOpcionais(args,3);
+        retorno=textoSQLite(executarSQLite(sql,banco,parametros)); return true;
+    }
+    if(nome=="listar_tabelas") {
+        const std::string banco=args.empty()?":memory:":args[0].paraTexto();
+        retorno=textoSQLite(executarSQLite(
+            "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name <> '__br_migrations' ORDER BY name",banco));
+        return true;
+    }
+    if(nome=="descrever_tabela" && !args.empty()) {
+        const std::string tabela=citarIdentificadorSQLite(args[0].paraTexto());
+        const std::string banco=args.size()>=2?args[1].paraTexto():":memory:";
+        retorno=textoSQLite(executarSQLite("PRAGMA table_info("+tabela+")",banco)); return true;
+    }
+    if(nome=="fechar_banco" && !args.empty()) {
+        fecharBanco(args[0].paraTexto()); retorno=textoSQLite("[SQLite] Banco fechado"); return true;
+    }
+    return false;
+}
+
 struct TarefaBR {
     std::shared_future<Valor> futuro;
 };
@@ -1974,6 +2107,8 @@ private:
     }
     
     Valor chamarFuncao(const std::string& nome, std::vector<Valor>& args, int linha) {
+        Valor resultadoSQLite;
+        if(chamarBuiltinSQLite(nome,args,resultadoSQLite)) return resultadoSQLite;
         if (nome == "leia_arquivo" && args.size() >= 1) return Valor::criarTexto(ServicoArquivo::ler(args[0].paraTexto()));
         if (nome == "tipo_de" && args.size() >= 1) {
             static const std::map<TipoValor, std::string> nomes = {
@@ -1997,95 +2132,6 @@ private:
         if (nome == "acesse" && args.size() >= 1) {
             RespostaHTTP resp = ServicoRede::http_get(args[0].paraTexto());
             return resp.falhou ? Valor::criarTexto("[Erro] " + resp.erro) : Valor::criarTexto(resp.conteudo);
-        }
-        
-        // ==== SQLite Real ====
-        if (nome == "sqlite_executar" && args.size() >= 1) {
-            std::string query = args[0].paraTexto();
-            std::string banco = args.size() >= 2 ? args[1].paraTexto() : ":memory:";
-            return Valor::criarTexto(executarSQLite(query, banco));
-        }
-        if (nome == "sqlite_consultar" && args.size() >= 1) {
-            std::string query = args[0].paraTexto();
-            std::string banco = args.size() >= 2 ? args[1].paraTexto() : ":memory:";
-            return Valor::criarTexto(executarSQLite(query, banco));
-        }
-        if (nome == "sqlite_json" && args.size() >= 1) {
-            std::string query = args[0].paraTexto();
-            std::string banco = args.size() >= 2 ? args[1].paraTexto() : ":memory:";
-            return Valor::criarTexto(executarSQLiteJSON(query, banco));
-        }
-        if (nome == "criar_tabela" && args.size() >= 2) {
-            std::string nome_tabela = args[0].paraTexto();
-            std::string definicao = args[1].paraTexto();
-            std::string banco = args.size() >= 3 ? args[2].paraTexto() : ":memory:";
-            return Valor::criarTexto(executarSQLite("CREATE TABLE IF NOT EXISTS " + nome_tabela + " (" + definicao + ")", banco));
-        }
-        if (nome == "inserir_registro" && args.size() >= 2) {
-            std::string tabela = args[0].paraTexto();
-            std::string banco = args.size() >= 3 ? args[2].paraTexto() : ":memory:";
-            if (args[1].tipo == VAL_REGISTRO) {
-                std::stringstream ss;
-                ss << "INSERT INTO " << tabela << " (";
-                std::stringstream valores;
-                bool primeiro = true;
-                for (auto& [coluna, valor] : args[1].registro) {
-                    if (!primeiro) { ss << ", "; valores << ", "; }
-                    ss << coluna;
-                    valores << "'" << valor.paraTexto() << "'";
-                    primeiro = false;
-                }
-                ss << ") VALUES (" << valores.str() << ")";
-                return Valor::criarTexto(executarSQLite(ss.str(), banco));
-            }
-            return Valor::criarTexto("[SQLite] Segundo argumento deve ser um registro");
-        }
-        if (nome == "buscar_registros" && args.size() >= 1) {
-            std::string tabela = args[0].paraTexto();
-            std::string condicao = args.size() >= 2 ? args[1].paraTexto() : "";
-            std::string banco = args.size() >= 3 ? args[2].paraTexto() : ":memory:";
-            std::string query = "SELECT * FROM " + tabela;
-            if (!condicao.empty()) query += " WHERE " + condicao;
-            return Valor::criarTexto(executarSQLite(query, banco));
-        }
-        if (nome == "atualizar_registro" && args.size() >= 3) {
-            std::string tabela = args[0].paraTexto();
-            std::string condicao = args[1].paraTexto();
-            std::string banco = args.size() >= 4 ? args[3].paraTexto() : ":memory:";
-            if (args[2].tipo == VAL_REGISTRO) {
-                std::stringstream ss;
-                ss << "UPDATE " << tabela << " SET ";
-                bool primeiro = true;
-                for (auto& [coluna, valor] : args[2].registro) {
-                    if (!primeiro) ss << ", ";
-                    ss << coluna << " = '" << valor.paraTexto() << "'";
-                    primeiro = false;
-                }
-                if (!condicao.empty()) ss << " WHERE " << condicao;
-                return Valor::criarTexto(executarSQLite(ss.str(), banco));
-            }
-            return Valor::criarTexto("[SQLite] Terceiro argumento deve ser um registro");
-        }
-        if (nome == "remover_registro" && args.size() >= 1) {
-            std::string tabela = args[0].paraTexto();
-            std::string condicao = args.size() >= 2 ? args[1].paraTexto() : "";
-            std::string banco = args.size() >= 3 ? args[2].paraTexto() : ":memory:";
-            std::string query = "DELETE FROM " + tabela;
-            if (!condicao.empty()) query += " WHERE " + condicao;
-            return Valor::criarTexto(executarSQLite(query, banco));
-        }
-        if (nome == "listar_tabelas") {
-            std::string banco = args.size() >= 1 ? args[0].paraTexto() : ":memory:";
-            return Valor::criarTexto(executarSQLite("SELECT name FROM sqlite_master WHERE type='table'", banco));
-        }
-        if (nome == "descrever_tabela" && args.size() >= 1) {
-            std::string tabela = args[0].paraTexto();
-            std::string banco = args.size() >= 2 ? args[1].paraTexto() : ":memory:";
-            return Valor::criarTexto(executarSQLite("PRAGMA table_info(" + tabela + ")", banco));
-        }
-        if (nome == "fechar_banco" && args.size() >= 1) {
-            fecharBanco(args[0].paraTexto());
-            return Valor::criarTexto("[SQLite] Banco fechado");
         }
         
         // ==== HTTP Server ====
@@ -3133,6 +3179,8 @@ class VMBRC1 {
         }
         auto x=globals.find(name);
         if(x!=globals.end()&&x->second.tipo==VAL_CLASSE&&x->second.classe)return instanciar(x->second.classe,args,globals);
+        Valor resultadoSQLite;
+        if(chamarBuiltinSQLite(name,args,resultadoSQLite)) return resultadoSQLite;
         if(name=="para_inteiro"&&args.size()==1)return Valor::criarInteiro(static_cast<int64_t>(args[0].paraNumero()));
         if(name=="para_decimal"&&args.size()==1)return Valor::criarDecimal(args[0].paraNumero());
         if(name=="tipo_de"&&args.size()==1){static const std::map<TipoValor,std::string>m={{VAL_INTEIRO,"inteiro"},{VAL_DECIMAL,"decimal"},{VAL_TEXTO,"texto"},{VAL_BOOLEANO,"booleano"},{VAL_NULO,"nulo"},{VAL_LISTA,"lista"},{VAL_REGISTRO,"registro"},{VAL_INSTANCIA,"instancia"}};auto i=m.find(args[0].tipo);return Valor::criarTexto(i==m.end()?"desconhecido":i->second);}

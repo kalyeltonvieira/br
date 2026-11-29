@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Instalar compilador C++
-        run: sudo apt-get update && sudo apt-get install -y build-essential
+        run: sudo apt-get update && sudo apt-get install -y build-essential libsqlite3-dev
       - name: Compilar runtime C++ nativo
         run: make -C runtime build
       - name: Executar suíte nativa da Fase 1
@@ -95,6 +95,11 @@ jobs:
           fi
           grep -q "dentro de um" prossiga-compilador.out
 
+          ./bin/br --quiet runtime/tests/fase6_sqlite_real.br > source-sqlite.out
+          ./bin/br compilar runtime/tests/fase6_sqlite_real.br -o build/fase6_sqlite_real.brc
+          ./bin/br --quiet build/fase6_sqlite_real.brc > bytecode-sqlite.out
+          diff -u source-sqlite.out bytecode-sqlite.out
+
   runtime-nativo-windows:
     runs-on: windows-latest
     steps:
@@ -104,7 +109,7 @@ jobs:
         with:
           msystem: MINGW64
           update: true
-          install: mingw-w64-x86_64-gcc
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-sqlite3
       - name: Compilar runtime C++ nativo
         shell: pwsh
         run: cmd /c build.bat
@@ -193,3 +198,13 @@ jobs:
           & .\bin\br.exe compilar runtime\tests\fase5_prossiga_fora_laco.br -o build\fase5_prossiga_invalido.brc > $null 2> $null
           $codigoCompilaProssiga = $LASTEXITCODE
           if ($codigoCompilaProssiga -eq 0) { throw "prossiga fora de laço foi aceito pelo BRC1" }
+
+          $sourceSQLite = & .\bin\br.exe --quiet runtime\tests\fase6_sqlite_real.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada de SQLite da Fase 6 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase6_sqlite_real.br -o build\fase6_sqlite_real.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 de SQLite falhou" }
+          $bytecodeSQLite = & .\bin\br.exe --quiet build\fase6_sqlite_real.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 de SQLite falhou" }
+          $sourceSQLiteTexto = [string]::Join("`n", @($sourceSQLite | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeSQLiteTexto = [string]::Join("`n", @($bytecodeSQLite | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceSQLiteTexto -cne $bytecodeSQLiteTexto) { throw "A saída SQLite BR e BRC1 divergiu" }

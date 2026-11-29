@@ -9,7 +9,7 @@ TARGET := $(OUT_DIR)/br$(if $(filter Windows_NT,$(OS)),.exe,)
 
 CXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra
 CPPFLAGS += -Iinclude
-LDLIBS +=
+LDLIBS += -lsqlite3
 
 ifeq ($(OS),Windows_NT)
     LDLIBS += -lws2_32 -luser32 -lgdi32

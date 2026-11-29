@@ -1,0 +1,58 @@
+# Fase 6: integração SQLite3 real, parametrização e migrações.
+
+banco é ":memory:"
+versao é sqlite_versao()
+espere texto_contem(versao, "3.")
+
+sqlite_executar("CREATE TABLE departamentos (id INTEGER PRIMARY KEY, nome TEXT NOT NULL UNIQUE)", banco)
+sqlite_executar("CREATE TABLE pessoas (id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, idade INTEGER NOT NULL, departamento_id INTEGER NOT NULL REFERENCES departamentos(id))", banco)
+sqlite_executar("CREATE INDEX idx_pessoas_idade ON pessoas(idade)", banco)
+
+sqlite_executar("INSERT INTO departamentos(nome) VALUES (?)", banco, ["Engenharia"])
+sqlite_executar("INSERT INTO departamentos(nome) VALUES (?)", banco, ["Pesquisa"])
+insercao é inserir_registro("pessoas", {"nome": "Ana d'Ávila", "idade": 28, "departamento_id": 1}, banco)
+insercao2 é inserir_registro("pessoas", {"nome": "Bruno", "idade": 35, "departamento_id": 2}, banco)
+
+consulta é sqlite_json("SELECT p.nome AS pessoa, p.idade, d.nome AS departamento FROM pessoas p JOIN departamentos d ON d.id = p.departamento_id WHERE p.idade >= ? ORDER BY p.idade", banco, [25])
+espere texto_contem(consulta, "Ana d'Ávila")
+espere texto_contem(consulta, "Engenharia")
+espere texto_contem(consulta, "Bruno")
+
+# Parâmetros são dados, não fragmentos executáveis de SQL.
+injecao é sqlite_json("SELECT COUNT(*) AS total FROM pessoas WHERE nome = ?", banco, ["' OR 1=1 --"])
+espere texto_contem(injecao, "[[0]]")
+
+# O helper de atualização também vincula valores e parâmetros do WHERE.
+atualizacao é atualizar_registro("pessoas", "nome = ?", {"idade": 29}, banco, ["Ana d'Ávila"])
+busca é buscar_registros("pessoas", "nome = ?", banco, ["Ana d'Ávila"])
+espere texto_contem(busca, "29")
+
+# Transação explícita com rollback.
+sqlite_executar("BEGIN IMMEDIATE", banco)
+sqlite_executar("INSERT INTO pessoas(nome, idade, departamento_id) VALUES (?, ?, ?)", banco, ["Rollback", 99, 1])
+sqlite_executar("ROLLBACK", banco)
+rollback é sqlite_json("SELECT COUNT(*) AS total FROM pessoas WHERE nome = ?", banco, ["Rollback"])
+espere texto_contem(rollback, "[[0]]")
+
+# Índices e recursos do próprio SQLite.
+plano é sqlite_consultar("EXPLAIN QUERY PLAN SELECT * FROM pessoas WHERE idade = ?", banco, [29])
+espere texto_contem(plano, "idx_pessoas_idade")
+integridade é sqlite_integridade(banco)
+espere texto_contem(integridade, "ok")
+
+# Migrações versionadas, idempotentes e atômicas.
+scriptMigracao é "CREATE TABLE configuracoes (chave TEXT PRIMARY KEY, valor TEXT NOT NULL);"
+migracao é sqlite_migrar(1, scriptMigracao, banco)
+espere texto_contem(migracao, "aplicada")
+migracaoRepetida é sqlite_migrar(1, scriptMigracao, banco)
+espere texto_contem(migracaoRepetida, "já aplicada")
+migracaoAlterada é sqlite_migrar(1, "CREATE TABLE configuracoes (chave TEXT PRIMARY KEY);", banco)
+espere texto_contem(migracaoAlterada, "alterada")
+
+migracaoFalha é sqlite_migrar(2, "CREATE TABLE temporaria_falha (id INTEGER PRIMARY KEY); INSERT INTO tabela_que_nao_existe(id) VALUES (1);", banco)
+espere texto_contem(migracaoFalha, "Erro na migração")
+tabelaTemporaria é sqlite_json("SELECT name FROM sqlite_schema WHERE name = 'temporaria_falha'", banco)
+espere nao texto_contem(tabelaTemporaria, "temporaria_falha")
+
+mostre "SQLite nativo=" + versao
+mostre "SQLite: consultas, parâmetros, índices, transações e migrações aprovados"

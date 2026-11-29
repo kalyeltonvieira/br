@@ -32,7 +32,17 @@ g++ -std=c++17 -O2 -Wall -Wextra -Iruntime\include -c runtime\src\servico_gui.cp
 if errorlevel 1 goto :erro
 
 echo Linkando runtime...
-g++ build\runtime\main.o build\runtime\servico_arquivo.o build\runtime\servico_rede.o build\runtime\servico_gui.o -o bin\br.exe -lws2_32 -luser32 -lgdi32
+g++ build\runtime\main.o build\runtime\servico_arquivo.o build\runtime\servico_rede.o build\runtime\servico_gui.o -o bin\br.exe -lws2_32 -luser32 -lgdi32 -lsqlite3
+if errorlevel 1 goto :erro
+
+echo Copiando biblioteca SQLite para bin...
+set "SQLITE_DLL="
+for /f "delims=" %%I in ('where libsqlite3-0.dll 2^>nul') do if not defined SQLITE_DLL set "SQLITE_DLL=%%I"
+if not defined SQLITE_DLL (
+    echo ERRO: libsqlite3-0.dll nao encontrada. Instale mingw-w64-x86_64-sqlite3.
+    goto :erro
+)
+copy /Y "%SQLITE_DLL%" "bin\libsqlite3-0.dll" >nul
 if errorlevel 1 goto :erro
 
 echo.

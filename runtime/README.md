@@ -4,6 +4,16 @@ Este diretório contém o runtime oficial em C++17. O executável `br` executa o
 programas usando o lexer, parser, interpretador e a VM BRC1 nativos. Python fica
 restrito às ferramentas legadas e ao processo auxiliar de build.
 
+## Dependências
+
+O runtime nativo usa a biblioteca oficial SQLite3. Instale os headers e a biblioteca
+de desenvolvimento antes de compilar:
+
+- Ubuntu/Debian: `sudo apt-get install build-essential libsqlite3-dev`
+- Windows/MSYS2 MINGW64: `pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-sqlite3`
+
+No Windows, `build.bat` copia `libsqlite3-0.dll` para `bin`, junto ao executável.
+
 ## Construção
 
 Linux:
@@ -85,6 +95,35 @@ Recursos não suportados são rejeitados com diagnóstico quando o compilador
 consegue identificá-los. O BRC1 não deve ser tratado como cobertura integral da
 gramática BR.
 
+## Banco de dados SQLite nativo
+
+O módulo `runtime/src/sqlite_servico.cpp` usa a API C oficial `sqlite3`; não
+mantém tabelas em estruturas próprias nem grava arquivos no formato `BRDB1`.
+Cada caminho de banco mantém uma conexão nativa reutilizável; `:memory:` persiste
+enquanto a conexão estiver aberta no processo. Conexões são serializadas por banco
+e usam timeout para contenção entre operações.
+
+Funções disponíveis em fonte e BRC1:
+
+- `sqlite_executar(sql, banco, parametros)`, `sqlite_consultar(...)` e
+  `sqlite_json(...)`. O caminho do banco é opcional.
+- Use marcadores `?` no SQL e passe os valores numa lista BR. Inteiros, decimais,
+  booleanos, textos e `nulo` são vinculados por tipo; não concatene dados ao SQL.
+- SQL SQLite nativo completo: consultas, joins, agregações, índices, chaves
+  estrangeiras, `PRAGMA`, `BEGIN`, `COMMIT` e `ROLLBACK`.
+- `sqlite_migrar(versao, script, banco)`: executa scripts versionados em
+  transação, registra checksum e rejeita reutilização de versão com conteúdo alterado.
+- `sqlite_versao()`, `sqlite_integridade(banco)`, `sqlite_fechar_todos()` e
+  `fechar_banco(banco)`.
+- Helpers CRUD `criar_tabela`, `inserir_registro`, `buscar_registros`,
+  `atualizar_registro`, `remover_registro`, `listar_tabelas` e
+  `descrever_tabela`. Os valores de registro são vinculados como parâmetros;
+  as condições informadas aos helpers são fragmentos SQL e devem ser confiáveis.
+
+As migrações recebem DDL/DML sem comandos explícitos de transação; a própria função
+abre, confirma ou reverte a transação. Para controle transacional manual, use SQL
+direto com `sqlite_executar`.
+
 ## Testes
 
 Os testes de equivalência executam cada programa como fonte e como BRC1, comparando
@@ -100,6 +139,8 @@ a saída:
   resultados assíncronos e propagação de exceções.
 - `runtime/tests/fase5_fluxo_lacos.br`: interrupção, avanço de iteração, laços aninhados e equivalência entre fonte e BRC1.
 - `runtime/tests/fase5_interrompa_fora_laco.br` e `fase5_prossiga_fora_laco.br`: rejeição de controle de laço fora de laços.
+- `runtime/tests/fase6_sqlite_real.br`: SQL real, parâmetros tipados, JOIN, índice,
+  rollback, migrações e equivalência entre interpretador e BRC1.
 - `runtime/tests/fase1_nativa.br`: runtime nativo e serviços.
 
 O workflow `BR CI` valida o build e a equivalência BRC1 em Linux e Windows/MinGW,

@@ -1,787 +1,404 @@
-// Serviço SQLite nativo para BR v2.0
-// Implementação embutida sem dependências externas
-#include <iostream>
-#include <string>
-#include <sstream>
-#include <vector>
+// Serviço SQLite nativo da linguagem BR.
+// Usa a biblioteca oficial SQLite3 (sqlite3.h / libsqlite3), não um formato próprio.
+#include <sqlite3.h>
+#include <cstdint>
+#include <iomanip>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
 #include <algorithm>
 #include <cctype>
-#include <fstream>
 
-// Estrutura para armazenar resultados de queries
+struct ParametroSQLite {
+    enum Tipo { NULO, INTEIRO, DECIMAL, BOOLEANO, TEXTO, BLOB } tipo = NULO;
+    int64_t inteiro = 0;
+    double decimal = 0.0;
+    bool booleano = false;
+    std::string texto;
+};
+struct CelulaSQLite { int tipo = SQLITE_NULL; std::string valor; };
 struct ResultadoSQLite {
     std::vector<std::string> colunas;
-    std::vector<std::vector<std::string>> linhas;
+    std::vector<std::vector<CelulaSQLite>> linhas;
     std::string erro;
-    bool sucesso;
-    int linhas_afetadas;
-    int64_t ultimo_id;
-    
-    ResultadoSQLite() : sucesso(false), linhas_afetadas(0), ultimo_id(0) {}
-    
+    bool sucesso = false;
+    int linhas_afetadas = 0;
+    int64_t ultimo_id = 0;
+
     std::string paraTexto() const {
-        if (!sucesso) return erro;
-        
-        std::stringstream ss;
-        ss << "[SQLite] Colunas: ";
-        for (size_t i = 0; i < colunas.size(); i++) {
-            if (i > 0) ss << ", ";
-            ss << colunas[i];
+        if (!sucesso) return "[SQLite] Erro: " + erro;
+        std::ostringstream ss;
+        if (!colunas.empty()) {
+            ss << "[SQLite] Colunas: ";
+            for (size_t i=0;i<colunas.size();++i) { if(i) ss << ", "; ss << colunas[i]; }
+            ss << "\n";
         }
-        ss << "\n";
-        
         for (const auto& linha : linhas) {
             ss << "[SQLite] ";
-            for (size_t i = 0; i < linha.size(); i++) {
-                if (i > 0) ss << " | ";
-                ss << linha[i];
+            for (size_t i=0;i<linha.size();++i) {
+                if(i) ss << " | ";
+                if(linha[i].tipo==SQLITE_NULL) ss << "NULL";
+                else if(linha[i].tipo==SQLITE_BLOB) ss << "0x" << linha[i].valor;
+                else ss << linha[i].valor;
             }
             ss << "\n";
         }
-        
-        if (linhas_afetadas > 0) {
-            ss << "[SQLite] Linhas afetadas: " << linhas_afetadas << "\n";
-        }
-        if (ultimo_id > 0) {
-            ss << "[SQLite] Último ID: " << ultimo_id << "\n";
-        }
-        
+        if(linhas_afetadas>0) ss << "[SQLite] Linhas afetadas: " << linhas_afetadas << "\n";
+        if(ultimo_id>0) ss << "[SQLite] Último ID: " << ultimo_id << "\n";
+        if(colunas.empty() && linhas.empty() && linhas_afetadas==0)
+            ss << "[SQLite] Comando executado com sucesso\n";
         return ss.str();
     }
-    
-    // Converter para formato JSON
+    static std::string escaparJSON(const std::string& valor) {
+        std::ostringstream ss;
+        for(unsigned char c:valor) {
+            switch(c) {
+                case '"': ss << "\\\""; break;
+                case '\\': ss << "\\\\"; break;
+                case '\b': ss << "\\b"; break;
+                case '\f': ss << "\\f"; break;
+                case '\n': ss << "\\n"; break;
+                case '\r': ss << "\\r"; break;
+                case '\t': ss << "\\t"; break;
+                default:
+                    if(c<0x20) ss << "\\u" << std::hex << std::setw(4) << std::setfill('0')
+                                  << static_cast<unsigned int>(c) << std::dec;
+                    else ss << static_cast<char>(c);
+            }
+        }
+        return ss.str();
+    }
     std::string paraJSON() const {
-        if (!sucesso) return "{\"erro\": \"" + erro + "\"}";
-        
-        std::stringstream ss;
-        ss << "{\"sucesso\": true";
-        if (linhas_afetadas > 0) ss << ", \"linhas_afetadas\": " << linhas_afetadas;
-        if (ultimo_id > 0) ss << ", \"ultimo_id\": " << ultimo_id;
-        
-        if (!colunas.empty()) {
-            ss << ", \"colunas\": [";
-            for (size_t i = 0; i < colunas.size(); i++) {
-                if (i > 0) ss << ", ";
-                ss << "\"" << colunas[i] << "\"";
+        if(!sucesso) return "{\"sucesso\":false,\"erro\":\""+escaparJSON(erro)+"\"}";
+        std::ostringstream ss;
+        ss << "{\"sucesso\":true,\"linhas_afetadas\":" << linhas_afetadas
+           << ",\"ultimo_id\":" << ultimo_id << ",\"colunas\":[";
+        for(size_t i=0;i<colunas.size();++i) { if(i) ss << ","; ss << "\"" << escaparJSON(colunas[i]) << "\""; }
+        ss << "],\"linhas\":[";
+        for(size_t i=0;i<linhas.size();++i) {
+            if(i) ss << ",";
+            ss << "[";
+            for(size_t j=0;j<linhas[i].size();++j) {
+                if(j) ss << ",";
+                const auto& celula=linhas[i][j];
+                if(celula.tipo==SQLITE_NULL) ss << "null";
+                else if(celula.tipo==SQLITE_INTEGER || celula.tipo==SQLITE_FLOAT) ss << celula.valor;
+                else ss << "\"" << escaparJSON(celula.valor) << "\"";
             }
             ss << "]";
         }
-        
-        if (!linhas.empty()) {
-            ss << ", \"linhas\": [";
-            for (size_t i = 0; i < linhas.size(); i++) {
-                if (i > 0) ss << ", ";
-                ss << "[";
-                for (size_t j = 0; j < linhas[i].size(); j++) {
-                    if (j > 0) ss << ", ";
-                    ss << "\"" << linhas[i][j] << "\"";
-                }
-                ss << "]";
-            }
-            ss << "]";
-        }
-        
-        ss << "}";
+        ss << "]}";
         return ss.str();
     }
 };
 
-// Estrutura de coluna
-struct ColunaTabela {
-    std::string nome;
-    std::string tipo;
-    bool chave_primaria;
-    bool auto_incremento;
-    
-    ColunaTabela() : chave_primaria(false), auto_incremento(false) {}
-};
-
-// Estrutura de tabela
-struct TabelaBR {
-    std::string nome;
-    std::vector<ColunaTabela> colunas;
-    std::vector<std::vector<std::string>> linhas;
-    int64_t proximo_id;
-    
-    TabelaBR() : proximo_id(1) {}
-    
-    int indiceColuna(const std::string& nome) const {
-        for (size_t i = 0; i < colunas.size(); i++) {
-            if (colunas[i].nome == nome) return (int)i;
-        }
-        return -1;
-    }
-};
-
-// Gerenciador de bancos de dados
-class GerenciadorSQLite {
-private:
-    std::map<std::string, std::map<std::string, TabelaBR>> bancos;
+struct ConexaoSQLite {
+    sqlite3* handle=nullptr;
     std::mutex mutex;
-    
-    void salvarBanco(const std::string& nome_banco) {
-        if (nome_banco == ":memory:") return;
-        
-        auto it = bancos.find(nome_banco);
-        if (it == bancos.end()) return;
-        
-        std::ofstream out(nome_banco, std::ios::binary);
-        if (!out) return;
-        
-        out << "BRDB1\n";
-        for (auto& [nome_tabela, tabela] : it->second) {
-            out << "TABELA:" << nome_tabela << "\n";
-            out << "COLUNAS:" << tabela.colunas.size() << "\n";
-            for (auto& col : tabela.colunas) {
-                out << col.nome << "|" << col.tipo << "|"
-                    << (col.chave_primaria ? "1" : "0") << "|"
-                    << (col.auto_incremento ? "1" : "0") << "\n";
-            }
-            out << "LINHAS:" << tabela.linhas.size() << "\n";
-            for (auto& linha : tabela.linhas) {
-                out << linha.size();
-                for (auto& valor : linha) out << "|" << valor;
-                out << "\n";
-            }
-            out << "PROXIMO_ID:" << tabela.proximo_id << "\n";
-        }
-        out.close();
-    }
-    
-    void carregarBanco(const std::string& nome_banco) {
-        if (nome_banco == ":memory:") return;
-        
-        std::ifstream in(nome_banco, std::ios::binary);
-        if (!in) return;
-        
-        std::string linha;
-        std::getline(in, linha);
-        if (linha != "BRDB1") return;
-        
-        std::map<std::string, TabelaBR> tabelas;
-        TabelaBR* tabela_atual = nullptr;
-        
-        while (std::getline(in, linha)) {
-            if (linha.rfind("TABELA:", 0) == 0) {
-                std::string nome = linha.substr(7);
-                tabelas[nome] = TabelaBR();
-                tabelas[nome].nome = nome;
-                tabela_atual = &tabelas[nome];
-            } else if (linha.rfind("COLUNAS:", 0) == 0 && tabela_atual) {
-                int n = std::stoi(linha.substr(8));
-                for (int i = 0; i < n; i++) {
-                    std::getline(in, linha);
-                    std::stringstream ss(linha);
-                    ColunaTabela col;
-                    std::string parte;
-                    std::getline(ss, parte, '|'); col.nome = parte;
-                    std::getline(ss, parte, '|'); col.tipo = parte;
-                    std::getline(ss, parte, '|'); col.chave_primaria = parte == "1";
-                    std::getline(ss, parte, '|'); col.auto_incremento = parte == "1";
-                    tabela_atual->colunas.push_back(col);
-                }
-            } else if (linha.rfind("LINHAS:", 0) == 0 && tabela_atual) {
-                int n = std::stoi(linha.substr(7));
-                for (int i = 0; i < n; i++) {
-                    std::getline(in, linha);
-                    std::stringstream ss(linha);
-                    std::string parte;
-                    std::getline(ss, parte, '|');
-                    int num_cols = std::stoi(parte);
-                    std::vector<std::string> linha_dados;
-                    for (int j = 0; j < num_cols; j++) {
-                        std::getline(ss, parte, '|');
-                        linha_dados.push_back(parte);
-                    }
-                    tabela_atual->linhas.push_back(linha_dados);
-                }
-            } else if (linha.rfind("PROXIMO_ID:", 0) == 0 && tabela_atual) {
-                tabela_atual->proximo_id = std::stoll(linha.substr(11));
-            }
-        }
-        
-        bancos[nome_banco] = tabelas;
-    }
-    
-public:
-    std::map<std::string, TabelaBR>& obterBanco(const std::string& nome) {
-        std::lock_guard<std::mutex> lock(mutex);
-        auto it = bancos.find(nome);
-        if (it == bancos.end()) {
-            carregarBanco(nome);
-            bancos[nome] = std::map<std::string, TabelaBR>();
-        }
-        return bancos[nome];
-    }
-    
-    void salvar(const std::string& nome) {
-        std::lock_guard<std::mutex> lock(mutex);
-        salvarBanco(nome);
-    }
-    
-    void fechar(const std::string& nome) {
-        std::lock_guard<std::mutex> lock(mutex);
-        salvarBanco(nome);
-        bancos.erase(nome);
-    }
-    
-    void fecharTodos() {
-        std::lock_guard<std::mutex> lock(mutex);
-        for (auto& [nome, _] : bancos) salvarBanco(nome);
-        bancos.clear();
-    }
+    explicit ConexaoSQLite(sqlite3* db):handle(db){}
+    ~ConexaoSQLite(){ if(handle) sqlite3_close_v2(handle); }
 };
+static std::mutex mutexConexoesSQLite;
+static std::map<std::string,std::shared_ptr<ConexaoSQLite>> conexoesSQLite;
 
-static GerenciadorSQLite gerenciador;
-
-// Utilitários
-static std::string trim(const std::string& s) {
-    size_t inicio = s.find_first_not_of(" \t\r\n");
-    if (inicio == std::string::npos) return "";
-    size_t fim = s.find_last_not_of(" \t\r\n");
-    return s.substr(inicio, fim - inicio + 1);
+static std::shared_ptr<ConexaoSQLite> obterConexaoSQLite(const std::string& caminho) {
+    const std::string chave=caminho.empty()?":memory:":caminho;
+    std::lock_guard<std::mutex> guarda(mutexConexoesSQLite);
+    auto existente=conexoesSQLite.find(chave);
+    if(existente!=conexoesSQLite.end()) return existente->second;
+    sqlite3* db=nullptr;
+    const int codigo=sqlite3_open_v2(chave.c_str(),&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_FULLMUTEX,nullptr);
+    if(codigo!=SQLITE_OK) {
+        const std::string mensagem=db?sqlite3_errmsg(db):sqlite3_errstr(codigo);
+        if(db) sqlite3_close_v2(db);
+        throw std::runtime_error(mensagem);
+    }
+    sqlite3_extended_result_codes(db,1);
+    sqlite3_busy_timeout(db,5000);
+    char* erro=nullptr;
+    const int pragma=sqlite3_exec(db,"PRAGMA foreign_keys = ON;",nullptr,nullptr,&erro);
+    if(pragma!=SQLITE_OK) {
+        std::string mensagem=erro?erro:sqlite3_errmsg(db);
+        sqlite3_free(erro); sqlite3_close_v2(db);
+        throw std::runtime_error(mensagem);
+    }
+    auto conexao=std::make_shared<ConexaoSQLite>(db);
+    conexoesSQLite.emplace(chave,conexao);
+    return conexao;
+}
+static std::string trimSQLite(const std::string& valor) {
+    const size_t inicio=valor.find_first_not_of(" \t\r\n");
+    if(inicio==std::string::npos) return {};
+    const size_t fim=valor.find_last_not_of(" \t\r\n");
+    return valor.substr(inicio,fim-inicio+1);
+}
+static bool comecaSQLite(const std::string& texto,const std::string& prefixo) {
+    if(texto.size()<prefixo.size()) return false;
+    for(size_t i=0;i<prefixo.size();++i)
+        if(std::tolower(static_cast<unsigned char>(texto[i]))!=std::tolower(static_cast<unsigned char>(prefixo[i]))) return false;
+    return texto.size()==prefixo.size() || std::isspace(static_cast<unsigned char>(texto[prefixo.size()]));
 }
 
-static std::string paraMinusculas(const std::string& s) {
-    std::string r = s;
-    std::transform(r.begin(), r.end(), r.begin(), ::tolower);
-    return r;
-}
+// Mantém comandos de conveniência em português e não altera SQL nativo.
+// Texto entre aspas e identificadores citados não são traduzidos.
+static std::string traduzirQuery(const std::string& entrada) {
+    const std::string q=trimSQLite(entrada);
+    if(q.empty()) return q;
+    static const char* nativos[]={"select","with","insert","replace","update","delete","create","drop","alter",
+        "pragma","begin","commit","rollback","savepoint","release","explain","vacuum","attach","detach","analyze"};
+    for(const char* palavra:nativos) if(comecaSQLite(q,palavra)) return q;
 
-static std::vector<std::string> dividir(const std::string& s, char delim) {
-    std::vector<std::string> resultado;
-    std::stringstream ss(s);
-    std::string item;
-    while (std::getline(ss, item, delim)) {
-        if (!item.empty()) resultado.push_back(trim(item));
-    }
-    return resultado;
-}
-
-static std::string removerAspas(const std::string& s) {
-    std::string r = trim(s);
-    if (r.size() >= 2 && ((r[0] == '\'' && r.back() == '\'') || (r[0] == '"' && r.back() == '"'))) {
-        return r.substr(1, r.size() - 2);
-    }
-    return r;
-}
-
-// Converter query em português para SQL
-static std::string traduzirQuery(const std::string& query) {
-    std::string q = query;
-    
-    // Normalizar espaços
-    std::stringstream ss;
-    bool espaco = false;
-    for (char c : q) {
-        if (isspace(c)) {
-            if (!espaco) ss << ' ';
-            espaco = true;
-        } else {
-            ss << c;
-            espaco = false;
-        }
-    }
-    q = ss.str();
-    
-    // Remover espaços extras
-    while (q.find("  ") != std::string::npos) {
-        q.replace(q.find("  "), 2, " ");
-    }
-    
-    // Converter palavras-chave em português para SQL
-    // Nota: isso é uma tradução básica. Para queries complexas, o usuário pode usar SQL direto.
-    std::string qLower = q;
-    std::transform(qLower.begin(), qLower.end(), qLower.begin(), ::tolower);
-    
-    // Se já é SQL, retornar como está
-    if (qLower.find("select ") == 0 || qLower.find("insert ") == 0 || 
-        qLower.find("update ") == 0 || qLower.find("delete ") == 0 ||
-        qLower.find("create ") == 0 || qLower.find("drop ") == 0 ||
-        qLower.find("alter ") == 0) {
-        return q;
-    }
-    
-    // Tradução básica de comandos em português
-    // "crie tabela usuarios (id inteiro, nome texto)" -> "CREATE TABLE usuarios (id INTEGER, nome TEXT)"
-    if (qLower.find("crie tabela") == 0) {
-        q = "CREATE TABLE " + q.substr(12);
-    }
-    else if (qLower.find("criar tabela") == 0) {
-        q = "CREATE TABLE " + q.substr(13);
-    }
-    else if (qLower.find("insira em") == 0) {
-        q = "INSERT INTO " + q.substr(10);
-    }
-    else if (qLower.find("inserir em") == 0) {
-        q = "INSERT INTO " + q.substr(11);
-    }
-    else if (qLower.find("atualize") == 0) {
-        q = "UPDATE " + q.substr(9);
-    }
-    else if (qLower.find("atualizar") == 0) {
-        q = "UPDATE " + q.substr(10);
-    }
-    else if (qLower.find("remova de") == 0) {
-        q = "DELETE FROM " + q.substr(10);
-    }
-    else if (qLower.find("remover de") == 0) {
-        q = "DELETE FROM " + q.substr(11);
-    }
-    else if (qLower.find("selecione") == 0) {
-        q = "SELECT " + q.substr(9);
-    }
-    else if (qLower.find("selecionar") == 0) {
-        q = "SELECT " + q.substr(10);
-    }
-    else if (qLower.find("solte") == 0) {
-        q = "DROP " + q.substr(5);
-    }
-    else if (qLower.find("soltar") == 0) {
-        q = "DROP " + q.substr(6);
-    }
-    
-    // Traduzir tipos de dados
-    std::vector<std::pair<std::string, std::string>> tipos = {
-        {"inteiro", "INTEGER"}, {"int", "INTEGER"}, {"numero", "REAL"}, 
-        {"decimal", "REAL"}, {"real", "REAL"}, {"texto", "TEXT"}, 
-        {"string", "TEXT"}, {"booleano", "BOOLEAN"}, {"bool", "BOOLEAN"},
-        {"data", "DATE"}, {"hora", "TIME"}, {"data_hora", "DATETIME"},
-        {"blob", "BLOB"}, {"nulo", "NULL"}
+    static const std::map<std::string,std::string> comandos={
+        {"crie","CREATE"},{"criar","CREATE"},{"insira","INSERT"},{"inserir","INSERT"},
+        {"atualize","UPDATE"},{"atualizar","UPDATE"},{"remova","DELETE"},{"remover","DELETE"},
+        {"selecione","SELECT"},{"selecionar","SELECT"},{"solte","DROP"},{"soltar","DROP"}
     };
-    
-    for (auto& [pt, sql] : tipos) {
-        // Substituir apenas palavras completas (case insensitive)
-        std::string lower = q;
-        std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
-        size_t pos = 0;
-        while ((pos = lower.find(pt, pos)) != std::string::npos) {
-            // Verificar se é palavra completa
-            bool inicio_ok = (pos == 0) || !isalnum(lower[pos - 1]);
-            bool fim_ok = (pos + pt.length() >= lower.length()) || !isalnum(lower[pos + pt.length()]);
-            if (inicio_ok && fim_ok) {
-                q.replace(pos, pt.length(), sql);
-                lower = q;
-                std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
-                pos += sql.length();
-            } else {
-                pos += pt.length();
-            }
-        }
-    }
-    
-    // Traduzir palavras-chave comuns
-    std::vector<std::pair<std::string, std::string>> palavras = {
-        {"onde", "WHERE"}, {"e", "AND"}, {"ou", "OR"}, {"nao", "NOT"},
-        {"ordene por", "ORDER BY"}, {"ordem por", "ORDER BY"}, {"ordene", "ORDER BY"},
-        {"agrupe por", "GROUP BY"}, {"agrupar por", "GROUP BY"},
-        {"limite", "LIMIT"}, {"valores", "VALUES"}, {"em", "IN"},
-        {"entre", "BETWEEN"}, {"como", "LIKE"}, {"de", "FROM"},
-        {"defina", "SET"}, {"definir", "SET"}, {"valores", "VALUES"},
-        {"conte", "COUNT"}, {"soma", "SUM"}, {"media", "AVG"},
-        {"minimo", "MIN"}, {"maximo", "MAX"}, {"distinto", "DISTINCT"},
-        {"juncao", "JOIN"}, {"juncao interna", "INNER JOIN"}, {"juncao esquerda", "LEFT JOIN"},
-        {"juncao direita", "RIGHT JOIN"}, {"por", "BY"}, {"ascendente", "ASC"}, {"descendente", "DESC"}
+    static const std::map<std::string,std::string> palavras={
+        {"tabela","TABLE"},{"em","INTO"},{"de","FROM"},{"onde","WHERE"},{"e","AND"},{"ou","OR"},{"nao","NOT"},
+        {"defina","SET"},{"definir","SET"},{"valores","VALUES"},{"por","BY"},{"ascendente","ASC"},{"descendente","DESC"},
+        {"distinto","DISTINCT"},{"inteiro","INTEGER"},{"int","INTEGER"},{"numero","REAL"},{"decimal","REAL"},
+        {"real","REAL"},{"texto","TEXT"},{"string","TEXT"},{"booleano","BOOLEAN"},{"bool","BOOLEAN"},
+        {"data","DATE"},{"hora","TIME"},{"data_hora","DATETIME"},{"blob","BLOB"},{"nulo","NULL"}
     };
-    
-    for (auto& [pt, sql] : palavras) {
-        std::string lower = q;
-        std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
-        size_t pos = 0;
-        while ((pos = lower.find(pt, pos)) != std::string::npos) {
-            bool inicio_ok = (pos == 0) || !isalnum(lower[pos - 1]);
-            bool fim_ok = (pos + pt.length() >= lower.length()) || !isalnum(lower[pos + pt.length()]);
-            if (inicio_ok && fim_ok) {
-                q.replace(pos, pt.length(), sql);
-                lower = q;
-                std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
-                pos += sql.length();
+    std::ostringstream saida;
+    size_t i=0; bool primeiro=true;
+    while(i<q.size()) {
+        const char c=q[i];
+        if(c=='\'' || c=='"' || c==96 || c=='[') {
+            const char fecha=c=='['?']':c;
+            saida << c; ++i;
+            while(i<q.size()) {
+                const char atual=q[i++]; saida << atual;
+                if(atual==fecha) {
+                    if(i<q.size() && q[i]==fecha && c!='[') { saida << q[i++]; continue; }
+                    break;
+                }
+                if(atual=='\\' && i<q.size()) saida << q[i++];
+            }
+            primeiro=false; continue;
+        }
+        const unsigned char uc=static_cast<unsigned char>(c);
+        if(std::isalnum(uc) || c=='_') {
+            const size_t inicio=i;
+            while(i<q.size()) {
+                const unsigned char atual=static_cast<unsigned char>(q[i]);
+                if(!(std::isalnum(atual)||q[i]=='_')) break;
+                ++i;
+            }
+            std::string token=q.substr(inicio,i-inicio), minusculo=token;
+            std::transform(minusculo.begin(),minusculo.end(),minusculo.begin(),
+                [](unsigned char x){return static_cast<char>(std::tolower(x));});
+            if(primeiro) {
+                auto comando=comandos.find(minusculo);
+                if(comando!=comandos.end()) saida << comando->second;
+                else { auto palavra=palavras.find(minusculo); saida << (palavra==palavras.end()?token:palavra->second); }
+                primeiro=false;
             } else {
-                pos += pt.length();
+                auto palavra=palavras.find(minusculo);
+                saida << (palavra==palavras.end()?token:palavra->second);
             }
+            continue;
         }
+        saida << c;
+        if(!std::isspace(uc)) primeiro=false;
+        ++i;
     }
-    
-    return q;
+    std::string traduzida=saida.str();
+    if(comecaSQLite(traduzida,"CREATE") && traduzida.find("TABLE")==std::string::npos) traduzida.insert(7,"TABLE ");
+    if(comecaSQLite(traduzida,"INSERT") && traduzida.find("INTO")==std::string::npos) traduzida.insert(7,"INTO ");
+    if(comecaSQLite(traduzida,"DELETE") && traduzida.find("FROM")==std::string::npos) traduzida.insert(7,"FROM ");
+    if(comecaSQLite(traduzida,"DROP") && traduzida.find("TABLE")==std::string::npos) traduzida.insert(5,"TABLE ");
+    return traduzida;
 }
 
-// Executar query SQLite (implementação embutida)
-static std::string executarSQLite(const std::string& query, const std::string& caminho_banco = ":memory:") {
-    std::string sql = traduzirQuery(query);
-    std::string sqlLower = paraMinusculas(sql);
-    
-    auto& banco = gerenciador.obterBanco(caminho_banco);
-    
-    // CREATE TABLE
-    if (sqlLower.find("create table") == 0) {
-        std::string resto = sql.substr(13);
-        size_t paren = resto.find('(');
-        if (paren == std::string::npos) return "[SQLite] Erro: CREATE TABLE sem parênteses";
-        
-        std::string nome_tabela = trim(resto.substr(0, paren));
-        std::string definicao = resto.substr(paren + 1);
-        if (!definicao.empty() && definicao.back() == ')') definicao.pop_back();
-        
-        TabelaBR tabela;
-        tabela.nome = nome_tabela;
-        
-        for (auto& col_str : dividir(definicao, ',')) {
-            auto partes = dividir(col_str, ' ');
-            if (partes.empty()) continue;
-            
-            ColunaTabela col;
-            col.nome = partes[0];
-            if (partes.size() > 1) col.tipo = partes[1];
-            
-            std::string lower_col = paraMinusculas(col_str);
-            if (lower_col.find("primary key") != std::string::npos) col.chave_primaria = true;
-            if (lower_col.find("autoincrement") != std::string::npos || 
-                lower_col.find("auto_increment") != std::string::npos) col.auto_incremento = true;
-            
-            tabela.colunas.push_back(col);
-        }
-        
-        banco[nome_tabela] = tabela;
-        gerenciador.salvar(caminho_banco);
-        return "[SQLite] Tabela '" + nome_tabela + "' criada com sucesso";
+static std::string valorCelulaSQLite(sqlite3_stmt* stmt,int coluna,int& tipo) {
+    tipo=sqlite3_column_type(stmt,coluna);
+    if(tipo==SQLITE_NULL) return {};
+    if(tipo==SQLITE_BLOB) {
+        const auto* bytes=static_cast<const unsigned char*>(sqlite3_column_blob(stmt,coluna));
+        const int tamanho=sqlite3_column_bytes(stmt,coluna);
+        static const char hex[]="0123456789ABCDEF";
+        std::string saida; saida.reserve(static_cast<size_t>(std::max(0,tamanho))*2);
+        for(int i=0;i<tamanho;++i) { saida.push_back(hex[bytes[i]>>4]); saida.push_back(hex[bytes[i]&0x0F]); }
+        return saida;
     }
-    
-    // DROP TABLE
-    if (sqlLower.find("drop table") == 0) {
-        std::string nome_tabela = trim(sql.substr(11));
-        auto it = banco.find(nome_tabela);
-        if (it == banco.end()) return "[SQLite] Erro: Tabela '" + nome_tabela + "' não existe";
-        banco.erase(it);
-        gerenciador.salvar(caminho_banco);
-        return "[SQLite] Tabela '" + nome_tabela + "' removida";
-    }
-    
-    // INSERT INTO
-    if (sqlLower.find("insert into") == 0) {
-        std::string resto = sql.substr(12);
-        size_t paren = resto.find('(');
-        if (paren == std::string::npos) return "[SQLite] Erro: INSERT sem parênteses";
-        
-        std::string nome_tabela = trim(resto.substr(0, paren));
-        std::string colunas_str = resto.substr(paren + 1);
-        size_t values_pos = colunas_str.find("VALUES");
-        if (values_pos == std::string::npos) values_pos = colunas_str.find("values");
-        if (values_pos == std::string::npos) return "[SQLite] Erro: INSERT sem VALUES";
-        
-        std::string cols = colunas_str.substr(0, values_pos);
-        if (!cols.empty() && cols.back() == ')') cols.pop_back();
-        
-        std::string valores_str = colunas_str.substr(values_pos + 6);
-        if (!valores_str.empty() && valores_str.back() == ')') valores_str.pop_back();
-        
-        auto it = banco.find(nome_tabela);
-        if (it == banco.end()) return "[SQLite] Erro: Tabela '" + nome_tabela + "' não existe";
-        
-        auto& tabela = it->second;
-        std::vector<std::string> colunas_inserir;
-        for (auto& c : dividir(cols, ',')) colunas_inserir.push_back(trim(c));
-        
-        std::vector<std::string> valores;
-        for (auto& v : dividir(valores_str, ',')) valores.push_back(removerAspas(v));
-        
-        std::vector<std::string> nova_linha(tabela.colunas.size(), "NULL");
-        
-        for (size_t i = 0; i < tabela.colunas.size(); i++) {
-            if (tabela.colunas[i].auto_incremento || tabela.colunas[i].chave_primaria) {
-                nova_linha[i] = std::to_string(tabela.proximo_id);
-            }
-        }
-        
-        for (size_t i = 0; i < colunas_inserir.size() && i < valores.size(); i++) {
-            int idx = tabela.indiceColuna(colunas_inserir[i]);
-            if (idx >= 0) nova_linha[idx] = valores[i];
-        }
-        
-        tabela.linhas.push_back(nova_linha);
-        int64_t id = tabela.proximo_id;
-        tabela.proximo_id++;
-        
-        gerenciador.salvar(caminho_banco);
-        return "[SQLite] Registro inserido. ID: " + std::to_string(id);
-    }
-    
-    // SELECT
-    if (sqlLower.find("select") == 0) {
-        std::string resto = sql.substr(6);
-        size_t from_pos = resto.find(" FROM ");
-        if (from_pos == std::string::npos) from_pos = resto.find(" from ");
-        if (from_pos == std::string::npos) return "[SQLite] Erro: SELECT sem FROM";
-        
-        std::string colunas_sel = trim(resto.substr(0, from_pos));
-        std::string resto2 = resto.substr(from_pos + 6);
-        
-        size_t where_pos = resto2.find(" WHERE ");
-        if (where_pos == std::string::npos) where_pos = resto2.find(" where ");
-        
-        std::string nome_tabela;
-        std::string condicao;
-        
-        if (where_pos != std::string::npos) {
-            nome_tabela = trim(resto2.substr(0, where_pos));
-            condicao = trim(resto2.substr(where_pos + 7));
-        } else {
-            nome_tabela = trim(resto2);
-        }
-        
-        auto it = banco.find(nome_tabela);
-        if (it == banco.end()) return "[SQLite] Erro: Tabela '" + nome_tabela + "' não existe";
-        
-        auto& tabela = it->second;
-        ResultadoSQLite resultado;
-        resultado.sucesso = true;
-        
-        std::vector<int> indices_sel;
-        if (colunas_sel == "*") {
-            for (size_t i = 0; i < tabela.colunas.size(); i++) {
-                indices_sel.push_back((int)i);
-                resultado.colunas.push_back(tabela.colunas[i].nome);
-            }
-        } else {
-            for (auto& c : dividir(colunas_sel, ',')) {
-                std::string nome_col = trim(c);
-                int idx = tabela.indiceColuna(nome_col);
-                if (idx >= 0) {
-                    indices_sel.push_back(idx);
-                    resultado.colunas.push_back(nome_col);
-                }
-            }
-        }
-        
-        for (auto& linha : tabela.linhas) {
-            bool incluir = true;
-            if (!condicao.empty()) {
-                std::stringstream css(condicao);
-                std::string col, op, val;
-                css >> col >> op;
-                std::getline(css, val);
-                val = removerAspas(val);
-                
-                int idx = tabela.indiceColuna(col);
-                if (idx >= 0 && idx < (int)linha.size()) {
-                    std::string valor_linha = linha[idx];
-                    double v1 = 0, v2 = 0;
-                    try { v1 = std::stod(valor_linha); } catch (...) {}
-                    try { v2 = std::stod(val); } catch (...) {}
-                    
-                    if (op == "=" || op == "==") incluir = (valor_linha == val);
-                    else if (op == "!=") incluir = (valor_linha != val);
-                    else if (op == ">") incluir = (v1 > v2);
-                    else if (op == "<") incluir = (v1 < v2);
-                    else if (op == ">=") incluir = (v1 >= v2);
-                    else if (op == "<=") incluir = (v1 <= v2);
-                }
-            }
-            
-            if (incluir) {
-                std::vector<std::string> linha_sel;
-                for (int idx : indices_sel) {
-                    if (idx < (int)linha.size()) linha_sel.push_back(linha[idx]);
-                }
-                resultado.linhas.push_back(linha_sel);
-            }
-        }
-        
-        return resultado.paraTexto();
-    }
-    
-    // UPDATE
-    if (sqlLower.find("update") == 0) {
-        std::string resto = sql.substr(6);
-        size_t set_pos = resto.find(" SET ");
-        if (set_pos == std::string::npos) set_pos = resto.find(" set ");
-        if (set_pos == std::string::npos) return "[SQLite] Erro: UPDATE sem SET";
-        
-        std::string nome_tabela = trim(resto.substr(0, set_pos));
-        std::string resto2 = resto.substr(set_pos + 5);
-        
-        size_t where_pos = resto2.find(" WHERE ");
-        if (where_pos == std::string::npos) where_pos = resto2.find(" where ");
-        
-        std::string sets_str;
-        std::string condicao;
-        
-        if (where_pos != std::string::npos) {
-            sets_str = trim(resto2.substr(0, where_pos));
-            condicao = trim(resto2.substr(where_pos + 7));
-        } else {
-            sets_str = trim(resto2);
-        }
-        
-        auto it = banco.find(nome_tabela);
-        if (it == banco.end()) return "[SQLite] Erro: Tabela '" + nome_tabela + "' não existe";
-        
-        auto& tabela = it->second;
-        int linhas_afetadas = 0;
-        
-        std::vector<std::pair<std::string, std::string>> sets;
-        for (auto& s : dividir(sets_str, ',')) {
-            size_t eq = s.find('=');
-            if (eq != std::string::npos) {
-                std::string col = trim(s.substr(0, eq));
-                std::string val = removerAspas(s.substr(eq + 1));
-                sets.push_back({col, val});
-            }
-        }
-        
-        for (auto& linha : tabela.linhas) {
-            bool incluir = true;
-            if (!condicao.empty()) {
-                std::stringstream css(condicao);
-                std::string col, op, val;
-                css >> col >> op;
-                std::getline(css, val);
-                val = removerAspas(val);
-                
-                int idx = tabela.indiceColuna(col);
-                if (idx >= 0 && idx < (int)linha.size()) {
-                    std::string valor_linha = linha[idx];
-                    if (op == "=" || op == "==") incluir = (valor_linha == val);
-                    else if (op == "!=") incluir = (valor_linha != val);
-                    else {
-                        double v1 = 0, v2 = 0;
-                        try { v1 = std::stod(valor_linha); } catch (...) {}
-                        try { v2 = std::stod(val); } catch (...) {}
-                        if (op == ">") incluir = (v1 > v2);
-                        else if (op == "<") incluir = (v1 < v2);
-                        else if (op == ">=") incluir = (v1 >= v2);
-                        else if (op == "<=") incluir = (v1 <= v2);
-                    }
-                }
-            }
-            
-            if (incluir) {
-                for (auto& [col, val] : sets) {
-                    int idx = tabela.indiceColuna(col);
-                    if (idx >= 0 && idx < (int)linha.size()) linha[idx] = val;
-                }
-                linhas_afetadas++;
-            }
-        }
-        
-        gerenciador.salvar(caminho_banco);
-        return "[SQLite] Registros atualizados: " + std::to_string(linhas_afetadas);
-    }
-    
-    // DELETE
-    if (sqlLower.find("delete from") == 0) {
-        std::string resto = sql.substr(12);
-        size_t where_pos = resto.find(" WHERE ");
-        if (where_pos == std::string::npos) where_pos = resto.find(" where ");
-        
-        std::string nome_tabela;
-        std::string condicao;
-        
-        if (where_pos != std::string::npos) {
-            nome_tabela = trim(resto.substr(0, where_pos));
-            condicao = trim(resto.substr(where_pos + 7));
-        } else {
-            nome_tabela = trim(resto);
-        }
-        
-        auto it = banco.find(nome_tabela);
-        if (it == banco.end()) return "[SQLite] Erro: Tabela '" + nome_tabela + "' não existe";
-        
-        auto& tabela = it->second;
-        int linhas_removidas = 0;
-        
-        auto novo_fim = std::remove_if(tabela.linhas.begin(), tabela.linhas.end(), [&](const std::vector<std::string>& linha) {
-            if (condicao.empty()) {
-                linhas_removidas++;
-                return true;
-            }
-            
-            std::stringstream css(condicao);
-            std::string col, op, val;
-            css >> col >> op;
-            std::getline(css, val);
-            val = removerAspas(val);
-            
-            int idx = tabela.indiceColuna(col);
-            if (idx >= 0 && idx < (int)linha.size()) {
-                std::string valor_linha = linha[idx];
-                bool match = false;
-                if (op == "=" || op == "==") match = (valor_linha == val);
-                else if (op == "!=") match = (valor_linha != val);
-                else {
-                    double v1 = 0, v2 = 0;
-                    try { v1 = std::stod(valor_linha); } catch (...) {}
-                    try { v2 = std::stod(val); } catch (...) {}
-                    if (op == ">") match = (v1 > v2);
-                    else if (op == "<") match = (v1 < v2);
-                    else if (op == ">=") match = (v1 >= v2);
-                    else if (op == "<=") match = (v1 <= v2);
-                }
-                if (match) linhas_removidas++;
-                return match;
-            }
-            return false;
-        });
-        
-        tabela.linhas.erase(novo_fim, tabela.linhas.end());
-        gerenciador.salvar(caminho_banco);
-        return "[SQLite] Registros removidos: " + std::to_string(linhas_removidas);
-    }
-    
-    // PRAGMA table_info
-    if (sqlLower.find("pragma table_info") == 0) {
-        std::string nome_tabela = trim(sql.substr(18));
-        if (!nome_tabela.empty() && nome_tabela.back() == ')') nome_tabela.pop_back();
-        
-        auto it = banco.find(nome_tabela);
-        if (it == banco.end()) return "[SQLite] Erro: Tabela '" + nome_tabela + "' não existe";
-        
-        ResultadoSQLite resultado;
-        resultado.sucesso = true;
-        resultado.colunas = {"cid", "name", "type", "notnull", "dflt_value", "pk"};
-        
-        for (size_t i = 0; i < it->second.colunas.size(); i++) {
-            auto& col = it->second.colunas[i];
-            std::vector<std::string> linha = {
-                std::to_string(i), col.nome, col.tipo, "0", "NULL",
-                col.chave_primaria ? "1" : "0"
-            };
-            resultado.linhas.push_back(linha);
-        }
-        
-        return resultado.paraTexto();
-    }
-    
-    // SELECT from sqlite_master
-    if (sqlLower.find("select name from sqlite_master") == 0) {
-        ResultadoSQLite resultado;
-        resultado.sucesso = true;
-        resultado.colunas = {"name"};
-        
-        for (auto& [nome, _] : banco) {
-            resultado.linhas.push_back({nome});
-        }
-        
-        return resultado.paraTexto();
-    }
-    
-    return "[SQLite] Query não suportada: " + sql;
+    const unsigned char* texto=sqlite3_column_text(stmt,coluna);
+    const int tamanho=sqlite3_column_bytes(stmt,coluna);
+    if(!texto||tamanho<=0) return {};
+    return std::string(reinterpret_cast<const char*>(texto),static_cast<size_t>(tamanho));
 }
-
-// Executar query e retornar JSON
-static std::string executarSQLiteJSON(const std::string& query, const std::string& caminho_banco = ":memory:") {
-    std::string resultado = executarSQLite(query, caminho_banco);
-    std::stringstream ss;
-    ss << "{\"resultado\": \"" << resultado << "\"}";
+static int vincularParametroSQLite(sqlite3_stmt* stmt,int indice,const ParametroSQLite& p) {
+    switch(p.tipo) {
+        case ParametroSQLite::NULO: return sqlite3_bind_null(stmt,indice);
+        case ParametroSQLite::INTEIRO: return sqlite3_bind_int64(stmt,indice,p.inteiro);
+        case ParametroSQLite::DECIMAL: return sqlite3_bind_double(stmt,indice,p.decimal);
+        case ParametroSQLite::BOOLEANO: return sqlite3_bind_int(stmt,indice,p.booleano?1:0);
+        case ParametroSQLite::BLOB: return sqlite3_bind_blob(stmt,indice,p.texto.data(),static_cast<int>(p.texto.size()),SQLITE_TRANSIENT);
+        case ParametroSQLite::TEXTO: default:
+            return sqlite3_bind_text(stmt,indice,p.texto.data(),static_cast<int>(p.texto.size()),SQLITE_TRANSIENT);
+    }
+}
+static ResultadoSQLite executarSQLiteInterno(const std::string& consulta,const std::string& caminho_banco,
+    const std::vector<ParametroSQLite>& parametros={}) {
+    ResultadoSQLite resultado;
+    try {
+        const std::string sql=traduzirQuery(consulta);
+        auto conexao=obterConexaoSQLite(caminho_banco);
+        std::lock_guard<std::mutex> guarda(conexao->mutex);
+        const char* cursor=sql.c_str(); const char* fim=cursor+sql.size();
+        size_t indiceParametro=0; bool executou=false;
+        while(cursor<fim) {
+            sqlite3_stmt* stmt=nullptr; const char* proximo=nullptr;
+            const int preparado=sqlite3_prepare_v2(conexao->handle,cursor,static_cast<int>(fim-cursor),&stmt,&proximo);
+            if(preparado!=SQLITE_OK) {
+                resultado.erro=sqlite3_errmsg(conexao->handle);
+                if(stmt) sqlite3_finalize(stmt);
+                return resultado;
+            }
+            if(!proximo || proximo<=cursor) { if(stmt) sqlite3_finalize(stmt); break; }
+            cursor=proximo;
+            if(!stmt) continue;
+            executou=true;
+            const int total=sqlite3_bind_parameter_count(stmt);
+            if(indiceParametro+static_cast<size_t>(total)>parametros.size()) {
+                resultado.erro="Quantidade insuficiente de parâmetros vinculados";
+                sqlite3_finalize(stmt); return resultado;
+            }
+            for(int i=0;i<total;++i) {
+                if(vincularParametroSQLite(stmt,i+1,parametros[indiceParametro+static_cast<size_t>(i)])!=SQLITE_OK) {
+                    resultado.erro=sqlite3_errmsg(conexao->handle); sqlite3_finalize(stmt); return resultado;
+                }
+            }
+            indiceParametro+=static_cast<size_t>(total);
+            const int nColunas=sqlite3_column_count(stmt);
+            std::vector<std::string> colunasAtuais;
+            for(int i=0;i<nColunas;++i) {
+                const char* nome=sqlite3_column_name(stmt,i);
+                colunasAtuais.emplace_back(nome?nome:"");
+            }
+            if(nColunas>0) {
+                if(resultado.colunas!=colunasAtuais) resultado.linhas.clear();
+                resultado.colunas=std::move(colunasAtuais);
+            }
+            int passo=SQLITE_OK;
+            while((passo=sqlite3_step(stmt))==SQLITE_ROW) {
+                std::vector<CelulaSQLite> linha; linha.reserve(static_cast<size_t>(nColunas));
+                for(int i=0;i<nColunas;++i) {
+                    CelulaSQLite celula; celula.valor=valorCelulaSQLite(stmt,i,celula.tipo);
+                    linha.push_back(std::move(celula));
+                }
+                resultado.linhas.push_back(std::move(linha));
+            }
+            if(passo!=SQLITE_DONE) {
+                resultado.erro=sqlite3_errmsg(conexao->handle); sqlite3_finalize(stmt); return resultado;
+            }
+            if(!sqlite3_stmt_readonly(stmt)) resultado.linhas_afetadas+=sqlite3_changes(conexao->handle);
+            resultado.ultimo_id=sqlite3_last_insert_rowid(conexao->handle);
+            sqlite3_finalize(stmt);
+        }
+        if(!executou) { resultado.erro="Nenhuma instrução SQL foi informada"; return resultado; }
+        if(indiceParametro!=parametros.size()) {
+            resultado.erro="Foram fornecidos parâmetros não utilizados pela consulta"; return resultado;
+        }
+        resultado.sucesso=true; return resultado;
+    } catch(const std::exception& erro) { resultado.erro=erro.what(); return resultado; }
+}
+static std::string executarSQLite(const std::string& consulta,const std::string& caminho_banco=":memory:",
+    const std::vector<ParametroSQLite>& parametros={}) {
+    return executarSQLiteInterno(consulta,caminho_banco,parametros).paraTexto();
+}
+static std::string executarSQLiteJSON(const std::string& consulta,const std::string& caminho_banco=":memory:",
+    const std::vector<ParametroSQLite>& parametros={}) {
+    return executarSQLiteInterno(consulta,caminho_banco,parametros).paraJSON();
+}
+static std::string versaoSQLite(){ return sqlite3_libversion(); }
+static std::string integridadeSQLite(const std::string& caminho_banco=":memory:"){
+    return executarSQLite("PRAGMA integrity_check;",caminho_banco);
+}
+static std::string citarIdentificadorSQLite(const std::string& identificador) {
+    if(identificador.empty()) throw std::runtime_error("Identificador SQL vazio");
+    std::string citado="\"";
+    for(char c:identificador) { if(c=='"') citado+="\"\""; else citado+=c; }
+    return citado+"\"";
+}
+static std::string checksumMigracaoSQLite(const std::string& sql) {
+    uint64_t hash=14695981039346656037ull;
+    for(unsigned char c:sql) { hash^=c; hash*=1099511628211ull; }
+    std::ostringstream ss; ss << std::hex << std::setfill('0') << std::setw(16) << hash;
     return ss.str();
 }
-
-// Funções de alto nível
-static void fecharBanco(const std::string& caminho_banco) {
-    gerenciador.fechar(caminho_banco);
+static std::string aplicarMigracaoSQLite(int64_t versao,const std::string& sql,const std::string& caminho_banco=":memory:") {
+    if(versao<=0) return "[SQLite] Erro: a versão da migração deve ser positiva";
+    if(trimSQLite(sql).empty()) return "[SQLite] Erro: script de migração vazio";
+    try {
+        auto conexao=obterConexaoSQLite(caminho_banco);
+        std::lock_guard<std::mutex> guarda(conexao->mutex);
+        sqlite3* db=conexao->handle; char* erro=nullptr;
+        const char* criar="CREATE TABLE IF NOT EXISTS \"__br_migrations\" (\"version\" INTEGER PRIMARY KEY,"
+            "\"checksum\" TEXT NOT NULL,\"applied_at\" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)";
+        int codigo=sqlite3_exec(db,criar,nullptr,nullptr,&erro);
+        if(codigo!=SQLITE_OK) {
+            std::string mensagem=erro?erro:sqlite3_errmsg(db); sqlite3_free(erro);
+            return "[SQLite] Erro: "+mensagem;
+        }
+        sqlite3_stmt* consulta=nullptr;
+        codigo=sqlite3_prepare_v2(db,"SELECT \"checksum\" FROM \"__br_migrations\" WHERE \"version\"=?1",-1,&consulta,nullptr);
+        if(codigo!=SQLITE_OK) return "[SQLite] Erro: "+std::string(sqlite3_errmsg(db));
+        sqlite3_bind_int64(consulta,1,versao); codigo=sqlite3_step(consulta);
+        if(codigo==SQLITE_ROW) {
+            const unsigned char* checksum=sqlite3_column_text(consulta,0);
+            const std::string existente=checksum?reinterpret_cast<const char*>(checksum):"";
+            sqlite3_finalize(consulta);
+            if(existente!=checksumMigracaoSQLite(sql))
+                return "[SQLite] Erro: a migração aplicada foi alterada; crie uma nova versão";
+            return "[SQLite] Migração "+std::to_string(versao)+" já aplicada";
+        }
+        sqlite3_finalize(consulta);
+        if(codigo!=SQLITE_DONE) return "[SQLite] Erro: "+std::string(sqlite3_errmsg(db));
+        codigo=sqlite3_exec(db,"BEGIN IMMEDIATE;",nullptr,nullptr,&erro);
+        if(codigo!=SQLITE_OK) {
+            std::string mensagem=erro?erro:sqlite3_errmsg(db); sqlite3_free(erro);
+            return "[SQLite] Erro: "+mensagem;
+        }
+        codigo=sqlite3_exec(db,sql.c_str(),nullptr,nullptr,&erro);
+        if(codigo!=SQLITE_OK) {
+            std::string mensagem=erro?erro:sqlite3_errmsg(db); sqlite3_free(erro);
+            sqlite3_exec(db,"ROLLBACK;",nullptr,nullptr,nullptr);
+            return "[SQLite] Erro na migração: "+mensagem;
+        }
+        sqlite3_stmt* inserir=nullptr;
+        codigo=sqlite3_prepare_v2(db,"INSERT INTO \"__br_migrations\" (\"version\",\"checksum\") VALUES (?1,?2)",-1,&inserir,nullptr);
+        if(codigo==SQLITE_OK) {
+            const std::string checksum=checksumMigracaoSQLite(sql);
+            sqlite3_bind_int64(inserir,1,versao);
+            sqlite3_bind_text(inserir,2,checksum.c_str(),-1,SQLITE_TRANSIENT);
+            codigo=sqlite3_step(inserir);
+        }
+        if(inserir) sqlite3_finalize(inserir);
+        if(codigo!=SQLITE_DONE) {
+            const std::string mensagem=sqlite3_errmsg(db);
+            sqlite3_exec(db,"ROLLBACK;",nullptr,nullptr,nullptr);
+            return "[SQLite] Erro ao registrar migração: "+mensagem;
+        }
+        codigo=sqlite3_exec(db,"COMMIT;",nullptr,nullptr,&erro);
+        if(codigo!=SQLITE_OK) {
+            std::string mensagem=erro?erro:sqlite3_errmsg(db); sqlite3_free(erro);
+            sqlite3_exec(db,"ROLLBACK;",nullptr,nullptr,nullptr);
+            return "[SQLite] Erro ao confirmar migração: "+mensagem;
+        }
+        return "[SQLite] Migração "+std::to_string(versao)+" aplicada";
+    } catch(const std::exception& erro) { return "[SQLite] Erro: "+std::string(erro.what()); }
 }
-
+static void fecharBanco(const std::string& caminho_banco) {
+    const std::string chave=caminho_banco.empty()?":memory:":caminho_banco;
+    std::lock_guard<std::mutex> guarda(mutexConexoesSQLite);
+    conexoesSQLite.erase(chave);
+}
 static void fecharTodosBancos() {
-    gerenciador.fecharTodos();
+    std::lock_guard<std::mutex> guarda(mutexConexoesSQLite);
+    conexoesSQLite.clear();
 }
