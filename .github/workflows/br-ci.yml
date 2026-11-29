@@ -127,6 +127,13 @@ jobs:
           grep -F "Fase 11:" source-fase11.out
           grep -F "Fase 11:" bytecode-fase11.out
 
+          ./bin/br --quiet runtime/tests/fase12_gui.br > source-fase12.out
+          ./bin/br compilar runtime/tests/fase12_gui.br -o build/fase12_gui.brc
+          ./bin/br --quiet build/fase12_gui.brc > bytecode-fase12.out
+          diff -u source-fase12.out bytecode-fase12.out
+          grep -F "Fase 12: GUI nativa" source-fase12.out
+          grep -F "Fase 12: GUI nativa" bytecode-fase12.out
+
   runtime-nativo-windows:
     runs-on: windows-latest
     steps:
@@ -298,3 +305,15 @@ jobs:
           if ($sourceFase11Texto -cne $bytecodeFase11Texto) { throw "A saída da Fase 11 BR e BRC1 divergiu" }
           if ($sourceFase11Texto -notmatch "Fase 11:") { throw "O teste WebSocket interpretado não concluiu" }
           if ($bytecodeFase11Texto -notmatch "Fase 11:") { throw "O teste WebSocket BRC1 não concluiu" }
+
+          $sourceFase12 = & .\\bin\\br.exe --quiet runtime\\tests\\fase12_gui.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 12 falhou" }
+          & .\\bin\\br.exe compilar runtime\\tests\\fase12_gui.br -o build\\fase12_gui.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 12 falhou" }
+          $bytecodeFase12 = & .\\bin\\br.exe --quiet build\\fase12_gui.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 12 falhou" }
+          $sourceFase12Texto = [string]::Join("`n", @($sourceFase12 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase12Texto = [string]::Join("`n", @($bytecodeFase12 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase12Texto -cne $bytecodeFase12Texto) { throw "A saída GUI da Fase 12 BR e BRC1 divergiu" }
+          if ($sourceFase12Texto -notmatch "Fase 12: GUI nativa") { throw "O teste GUI interpretado não concluiu" }
+          if ($bytecodeFase12Texto -notmatch "Fase 12: GUI nativa") { throw "O teste GUI BRC1 não concluiu" }
