@@ -1,0 +1,34 @@
+# Fase 12: API de interface gráfica nativa, callbacks e controles.
+importar "../lib/gui" como gui
+
+funcao evento_salvar
+    mostre "evento:salvar"
+fim
+
+funcao evento_cancelar
+    mostre "evento:cancelar"
+fim
+
+janelaCriada é gui.criar_janela("Aplicativo BR", 640, 480)
+espere janelaCriada
+espere gui.esta_visivel()
+
+espere gui.adicionar_rotulo("titulo", "Cadastro BR", 16, 16)
+espere gui.adicionar_campo("nome", "", 16, 52, 280)
+espere gui.definir_valor_campo("nome", "Maria")
+espere gui.obter_valor_campo("nome") == "Maria"
+
+espere gui.adicionar_botao_ao_clicar(
+    "salvar", "Salvar", 16, 100, "evento_salvar"
+)
+espere gui.adicionar_botao_ao_clicar(
+    "cancelar", "Cancelar", 148, 100, "evento_cancelar"
+)
+espere gui.acionar_botao("salvar")
+espere gui.acionar_botao("cancelar")
+espere nao gui.acionar_botao("nao_existe")
+
+espere gui.fechar()
+espere nao gui.esta_visivel()
+
+mostre "Fase 12: GUI nativa, campos e callbacks aprovados"
