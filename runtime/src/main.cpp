@@ -25,6 +25,8 @@
 #include <cstdint>
 #include <cstring>
 #include <variant>
+#include <mutex>
+#include <condition_variable>
 #include "servico_arquivo.h"
 #include "servico_rede.h"
 #include "servico_gui.h"
@@ -71,7 +73,7 @@ struct Token {
 enum TipoValor {
     VAL_INTEIRO, VAL_DECIMAL, VAL_TEXTO, VAL_BOOLEANO,
     VAL_NULO, VAL_LISTA, VAL_REGISTRO, VAL_FUNCAO, VAL_CLASSE, VAL_MODULO,
-    VAL_INSTANCIA, VAL_TAREFA
+    VAL_INSTANCIA, VAL_TAREFA, VAL_GERADOR
 };
 
 struct ErroRuntime {
@@ -82,6 +84,7 @@ struct ErroRuntime {
 
 struct NoAST;
 struct TarefaBR;
+struct GeradorBR;
 struct ModuloBR;
 
 struct FuncaoBR {
@@ -127,6 +130,7 @@ struct Valor {
     std::shared_ptr<ModuloBR> modulo;
     std::shared_ptr<std::map<std::string, Valor>> camposInstancia;
     std::shared_ptr<TarefaBR> tarefa;
+    std::shared_ptr<GeradorBR> gerador;
     
     Valor() : tipo(VAL_NULO), inteiro(0), decimal(0.0), booleano(false) {}
     
@@ -147,6 +151,7 @@ struct Valor {
         return val;
     }
     static Valor criarTarefa(std::shared_ptr<TarefaBR> t) { Valor val; val.tipo = VAL_TAREFA; val.tarefa = t; return val; }
+    static Valor criarGerador(std::shared_ptr<GeradorBR> g) { Valor val; val.tipo = VAL_GERADOR; val.gerador = std::move(g); return val; }
     
     std::string paraTexto() const {
         switch (tipo) {
@@ -180,6 +185,7 @@ struct Valor {
             }
             case VAL_INSTANCIA: return classe ? "<" + classe->nome + ">" : "<instancia>";
             case VAL_TAREFA: return "<tarefa>";
+            case VAL_GERADOR: return "<gerador>";
             default: return "<objeto>";
         }
     }
@@ -829,6 +835,63 @@ static bool chamarBuiltinSQLite(const std::string& nome,const std::vector<Valor>
 
 struct TarefaBR {
     std::shared_future<Valor> futuro;
+};
+
+// O produtor só inicia no primeiro next() e cada yield suspende até o item
+// anterior ser consumido. A fila tem capacidade efetiva de um único valor.
+struct CancelarGeradorBR {};
+struct GeradorBR {
+    std::mutex mutex;
+    std::condition_variable condicao;
+    std::thread trabalhador;
+    std::function<void(GeradorBR*)> produtor;
+    Valor atual;
+    std::exception_ptr erro;
+    bool iniciado=false, concluido=false, cancelado=false, disponivel=false;
+
+    GeradorBR() = default;
+    explicit GeradorBR(std::function<void(GeradorBR*)> fn) : produtor(std::move(fn)) {}
+    GeradorBR(const GeradorBR&) = delete;
+    GeradorBR& operator=(const GeradorBR&) = delete;
+    ~GeradorBR() {
+        { std::lock_guard<std::mutex> guarda(mutex); cancelado=true; }
+        condicao.notify_all();
+        if(trabalhador.joinable()) {
+            if(trabalhador.get_id()==std::this_thread::get_id()) trabalhador.detach();
+            else trabalhador.join();
+        }
+    }
+    void publicar(const Valor& valor) {
+        std::unique_lock<std::mutex> guarda(mutex);
+        condicao.wait(guarda,[this]{return cancelado||!disponivel;});
+        if(cancelado) throw CancelarGeradorBR{};
+        atual=valor; disponivel=true; condicao.notify_all();
+        condicao.wait(guarda,[this]{return cancelado||!disponivel;});
+        if(cancelado) throw CancelarGeradorBR{};
+    }
+    bool proximo(Valor& valor) {
+        {
+            std::lock_guard<std::mutex> guarda(mutex);
+            if(!iniciado) {
+                iniciado=true;
+                try {
+                    trabalhador=std::thread([this]{
+                        try { if(produtor) produtor(this); }
+                        catch(const CancelarGeradorBR&) {}
+                        catch(...) { std::lock_guard<std::mutex> g(mutex); erro=std::current_exception(); }
+                        { std::lock_guard<std::mutex> g(mutex); concluido=true; }
+                        condicao.notify_all();
+                    });
+                } catch(...) { erro=std::current_exception(); concluido=true; }
+            }
+        }
+        std::unique_lock<std::mutex> guarda(mutex);
+        condicao.wait(guarda,[this]{return disponivel||concluido||cancelado;});
+        if(disponivel) { valor=atual; disponivel=false; condicao.notify_all(); return true; }
+        const auto falha=erro; guarda.unlock();
+        if(falha) std::rethrow_exception(falha);
+        return false;
+    }
 };
 
 struct RetornoBR {
@@ -2009,7 +2072,7 @@ private:
     std::vector<Valor> bancoDados;
     std::map<std::string, std::shared_ptr<ModuloBR>> modulos;
     std::vector<Valor> pilhaReceptores;
-    std::vector<std::vector<Valor>*> pilhasGeradores;
+    std::vector<GeradorBR*> pilhasGeradores;
     int callDepth;
     int profundidadeLacos = 0;
     std::string diretorioBase;
@@ -2252,7 +2315,7 @@ private:
             case NO_YIELD: {
                 Valor val=no->filhos.empty()?Valor::criarNulo():executarNo(no->filhos[0].get());
                 if(!pilhasGeradores.empty()) {
-                    pilhasGeradores.back()->push_back(val);
+                    pilhasGeradores.back()->publicar(val);
                     return Valor::criarNulo();
                 }
                 return val;
@@ -2304,22 +2367,28 @@ private:
                 return resultado;
             }
             case NO_PARA_CADA: {
-                auto lista = executarNo(no->filhos[0].get());
+                auto colecao = executarNo(no->filhos[0].get());
                 Valor resultado;
-                if (lista.tipo == VAL_LISTA) {
-                    for (auto& item : lista.lista) {
-                        try {
-                            GuardaNivelLacoBR guardaLaco(profundidadeLacos);
-                            GuardaPilhaEscoposBR guardaEscopos(escopos);
-                            escopos.push_back({});
-                            definirVariavel(no->nome, item);
-                            resultado = executarBloco(no->filhos[1].get());
-                        } catch (const ProsseguirBR&) {
-                            continue;
-                        } catch (const InterromperBR&) {
-                            break;
-                        }
-                    }
+                auto executarItem = [&](const Valor& item) {
+                    try {
+                        GuardaNivelLacoBR guardaLaco(profundidadeLacos);
+                        GuardaPilhaEscoposBR guardaEscopos(escopos);
+                        escopos.push_back({});
+                        definirVariavel(no->nome, item);
+                        resultado = executarBloco(no->filhos[1].get());
+                        return 0;
+                    } catch (const ProsseguirBR&) { return 1; }
+                      catch (const InterromperBR&) { return 2; }
+                };
+                if (colecao.tipo == VAL_LISTA) {
+                    for (const auto& item : colecao.lista)
+                        if (executarItem(item) == 2) break;
+                } else if (colecao.tipo == VAL_GERADOR && colecao.gerador) {
+                    Valor item;
+                    while (colecao.gerador->proximo(item))
+                        if (executarItem(item) == 2) break;
+                } else {
+                    throw ErroRuntime("'para cada' exige uma lista ou um gerador", no->linha, no->coluna);
                 }
                 return resultado;
             }
@@ -2575,11 +2644,35 @@ private:
 
     Valor executarCorpoFuncao(const std::shared_ptr<FuncaoBR>& fn,
                               const std::vector<Valor>& argumentos, int linha,
-                              const Valor* receptor = nullptr, bool executarTarefaSincrona = false) {
+                              const Valor* receptor = nullptr, bool executarTarefaSincrona = false,
+                              GeradorBR* geradorAtual = nullptr) {
         if (!fn || !fn->corpoAST)
             throw ErroRuntime("Função sem corpo executável", linha);
         if (callDepth >= MAX_CALL_DEPTH)
             throw ErroRuntime("Limite de profundidade de chamadas excedido", linha);
+        if (argumentos.size() != fn->parametros.size()) {
+            throw ErroRuntime("Função '" + fn->nome + "' esperava " +
+                std::to_string(fn->parametros.size()) + " argumento(s), recebeu " +
+                std::to_string(argumentos.size()), linha);
+        }
+
+        // Nenhuma instrução do corpo é executada até o primeiro pedido de item.
+        if (fn->eGeradora && !geradorAtual) {
+            auto ambiente = escopos;
+            auto cache = modulos;
+            auto base = diretorioBase;
+            std::optional<Valor> receptorCopia;
+            if (receptor) receptorCopia = *receptor;
+            auto gerador = std::make_shared<GeradorBR>();
+            gerador->produtor = [fn, argumentos, ambiente, cache, base, linha, receptorCopia](GeradorBR* estado) mutable {
+                VMBR trabalhador(base);
+                trabalhador.escopos = ambiente;
+                trabalhador.modulos = cache;
+                (void)trabalhador.executarCorpoFuncao(fn, argumentos, linha,
+                    receptorCopia ? &(*receptorCopia) : nullptr, true, estado);
+            };
+            return Valor::criarGerador(std::move(gerador));
+        }
 
         if (fn->eTarefa && !executarTarefaSincrona) {
             auto tarefa = std::make_shared<TarefaBR>();
@@ -2599,12 +2692,6 @@ private:
             return Valor::criarTarefa(tarefa);
         }
 
-        if (argumentos.size() != fn->parametros.size()) {
-            throw ErroRuntime("Função '" + fn->nome + "' esperava " +
-                std::to_string(fn->parametros.size()) + " argumento(s), recebeu " +
-                std::to_string(argumentos.size()), linha);
-        }
-
         GuardaProfundidadeChamadaBR guardaChamada(callDepth);
         GuardaPilhaValoresBR guardaReceptores(pilhaReceptores);
         if (receptor) pilhaReceptores.push_back(*receptor);
@@ -2616,13 +2703,13 @@ private:
         for (size_t i = 0; i < fn->parametros.size(); ++i)
             definirVariavel(fn->parametros[i], argumentos[i]);
 
-        Valor resultado;
-        std::vector<Valor> valoresGerados;
-        if(fn->eGeradora)pilhasGeradores.push_back(&valoresGerados);
+        if (geradorAtual) pilhasGeradores.push_back(geradorAtual);
         struct GuardaGeradorBR {
-            std::vector<std::vector<Valor>*>& pilha; bool ativo;
+            std::vector<GeradorBR*>& pilha; bool ativo;
             ~GuardaGeradorBR(){if(ativo&&!pilha.empty())pilha.pop_back();}
-        } guardaGerador{pilhasGeradores,fn->eGeradora};
+        } guardaGerador{pilhasGeradores,geradorAtual != nullptr};
+
+        Valor resultado;
         NoAST* corpo = fn->corpoAST;
         try {
             for (size_t i = 0; i < corpo->propriedades.size(); ++i) {
@@ -2636,11 +2723,6 @@ private:
             }
         } catch (const RetornoBR& retorno) {
             resultado = retorno.valor;
-        }
-        if(fn->eGeradora) {
-            Valor lista=Valor::criarLista();
-            lista.lista=std::move(valoresGerados);
-            return lista;
         }
         return resultado;
     }
