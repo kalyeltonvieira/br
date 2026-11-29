@@ -27,6 +27,9 @@
 #include <variant>
 #include <mutex>
 #include <condition_variable>
+#include <atomic>
+#include <unordered_map>
+#include <unordered_set>
 #include "servico_arquivo.h"
 #include "servico_rede.h"
 #include "servico_gui.h"
@@ -226,6 +229,203 @@ using EscoposCompartilhadosBRC1 = std::vector<std::shared_ptr<std::map<std::stri
 struct ClosureBRC1 {
     std::string nomeCodigo;
     EscoposCompartilhadosBRC1 ambientes;
+};
+
+static std::atomic<size_t> brTrabalhadoresAtivos{0};
+struct GuardaTrabalhadorBR {
+    GuardaTrabalhadorBR() { brTrabalhadoresAtivos.fetch_add(1, std::memory_order_relaxed); }
+    ~GuardaTrabalhadorBR() { brTrabalhadoresAtivos.fetch_sub(1, std::memory_order_relaxed); }
+    GuardaTrabalhadorBR(const GuardaTrabalhadorBR&) = delete;
+    GuardaTrabalhadorBR& operator=(const GuardaTrabalhadorBR&) = delete;
+};
+
+// Coleta ciclos formados exclusivamente por closures e seus ambientes lexicais.
+// Referências fora desses ambientes (globais, pilhas, listas retornadas etc.)
+// são tratadas como raízes e preservam toda a cadeia alcançável.
+class GerenciadorMemoriaBR {
+    static std::mutex& mutexRegistro() { static std::mutex m; return m; }
+    static std::vector<std::weak_ptr<FuncaoBR>>& funcoesRegistradas() {
+        static std::vector<std::weak_ptr<FuncaoBR>> v; return v;
+    }
+    static std::vector<std::weak_ptr<ClosureBRC1>>& closuresBRC1Registradas() {
+        static std::vector<std::weak_ptr<ClosureBRC1>> v; return v;
+    }
+
+    template<typename Callback>
+    static void percorrerValorFuncao(const Valor& valor, Callback&& callback,
+                                     std::unordered_set<const void*>& visitados) {
+        switch (valor.tipo) {
+            case VAL_FUNCAO:
+                if (valor.funcao) callback(valor.funcao);
+                break;
+            case VAL_LISTA:
+                for (const auto& item : valor.lista) percorrerValorFuncao(item, callback, visitados);
+                break;
+            case VAL_REGISTRO:
+                for (const auto& item : valor.registro) percorrerValorFuncao(item.second, callback, visitados);
+                break;
+            case VAL_INSTANCIA:
+                if (valor.camposInstancia && visitados.insert(valor.camposInstancia.get()).second)
+                    for (const auto& item : *valor.camposInstancia) percorrerValorFuncao(item.second, callback, visitados);
+                break;
+            case VAL_CLASSE:
+                if (valor.classe && visitados.insert(valor.classe.get()).second)
+                    for (const auto& metodo : valor.classe->metodos) if (metodo.second) callback(metodo.second);
+                break;
+            case VAL_MODULO:
+                if (valor.modulo && visitados.insert(valor.modulo.get()).second) {
+                    for (const auto& item : valor.modulo->ambiente) percorrerValorFuncao(item.second, callback, visitados);
+                    for (const auto& item : valor.modulo->exportacoes) percorrerValorFuncao(item.second, callback, visitados);
+                }
+                break;
+            default: break;
+        }
+    }
+
+    template<typename Callback>
+    static void percorrerValorClosureBC(const Valor& valor, Callback&& callback,
+                                        std::unordered_set<const void*>& visitados) {
+        switch (valor.tipo) {
+            case VAL_CLOSURE_BC:
+                if (valor.closureBC) callback(valor.closureBC);
+                break;
+            case VAL_LISTA:
+                for (const auto& item : valor.lista) percorrerValorClosureBC(item, callback, visitados);
+                break;
+            case VAL_REGISTRO:
+                for (const auto& item : valor.registro) percorrerValorClosureBC(item.second, callback, visitados);
+                break;
+            case VAL_INSTANCIA:
+                if (valor.camposInstancia && visitados.insert(valor.camposInstancia.get()).second)
+                    for (const auto& item : *valor.camposInstancia) percorrerValorClosureBC(item.second, callback, visitados);
+                break;
+            case VAL_MODULO:
+                if (valor.modulo && visitados.insert(valor.modulo.get()).second) {
+                    for (const auto& item : valor.modulo->ambiente) percorrerValorClosureBC(item.second, callback, visitados);
+                    for (const auto& item : valor.modulo->exportacoes) percorrerValorClosureBC(item.second, callback, visitados);
+                }
+                break;
+            default: break;
+        }
+    }
+
+public:
+    static void registrar(const std::shared_ptr<FuncaoBR>& funcao) {
+        if (!funcao || !funcao->ambienteCapturado) return;
+        std::lock_guard<std::mutex> guarda(mutexRegistro());
+        funcoesRegistradas().push_back(funcao);
+    }
+    static void registrar(const std::shared_ptr<ClosureBRC1>& closure) {
+        if (!closure) return;
+        std::lock_guard<std::mutex> guarda(mutexRegistro());
+        closuresBRC1Registradas().push_back(closure);
+    }
+
+    static size_t coletarFuncoesInterpretadas() {
+        if (brTrabalhadoresAtivos.load(std::memory_order_acquire) != 0) return 0;
+        std::lock_guard<std::mutex> guarda(mutexRegistro());
+        auto& registro = funcoesRegistradas();
+        std::vector<std::shared_ptr<FuncaoBR>> vivos;
+        std::vector<std::weak_ptr<FuncaoBR>> restantes;
+        vivos.reserve(registro.size()); restantes.reserve(registro.size());
+        for (const auto& fraca : registro) if (auto forte = fraca.lock()) {
+            vivos.push_back(std::move(forte)); restantes.push_back(fraca);
+        }
+        registro.swap(restantes);
+
+        std::unordered_map<FuncaoBR*, size_t> referenciasInternas;
+        std::unordered_set<const void*> ambientesContados, containersContados;
+        for (const auto& funcao : vivos) {
+            if (!funcao->ambienteCapturado || !ambientesContados.insert(funcao->ambienteCapturado.get()).second) continue;
+            for (const auto& escopo : *funcao->ambienteCapturado)
+                for (const auto& item : escopo)
+                    percorrerValorFuncao(item.second, [&](const std::shared_ptr<FuncaoBR>& alvo) {
+                        ++referenciasInternas[alvo.get()];
+                    }, containersContados);
+        }
+
+        std::unordered_map<FuncaoBR*, size_t> indices;
+        for (size_t i=0;i<vivos.size();++i) indices[vivos[i].get()]=i;
+        std::unordered_set<FuncaoBR*> alcancaveis;
+        std::unordered_set<const void*> ambientesVisitados, containersVisitados;
+        std::function<void(FuncaoBR*)> marcar = [&](FuncaoBR* atual) {
+            if (!atual || !alcancaveis.insert(atual).second) return;
+            auto indice=indices.find(atual); if(indice==indices.end()) return;
+            const auto& ambiente=vivos[indice->second]->ambienteCapturado;
+            if (!ambiente || !ambientesVisitados.insert(ambiente.get()).second) return;
+            for (const auto& escopo : *ambiente)
+                for (const auto& item : escopo)
+                    percorrerValorFuncao(item.second, [&](const std::shared_ptr<FuncaoBR>& filho) {
+                        marcar(filho.get());
+                    }, containersVisitados);
+        };
+        for (const auto& funcao : vivos) {
+            const size_t internas=referenciasInternas[funcao.get()];
+            // Uma referência adicional é a mantida pelo vetor temporário 'vivos'.
+            if (funcao->ambienteCapturado && funcao.use_count() > static_cast<long>(internas + 1))
+                marcar(funcao.get());
+        }
+
+        size_t coletadas=0;
+        for (const auto& funcao : vivos) if (funcao->ambienteCapturado && !alcancaveis.count(funcao.get())) {
+            funcao->ambienteCapturado.reset();
+            ++coletadas;
+        }
+        return coletadas;
+    }
+
+    static size_t coletarClosuresBRC1() {
+        if (brTrabalhadoresAtivos.load(std::memory_order_acquire) != 0) return 0;
+        std::lock_guard<std::mutex> guarda(mutexRegistro());
+        auto& registro = closuresBRC1Registradas();
+        std::vector<std::shared_ptr<ClosureBRC1>> vivos;
+        std::vector<std::weak_ptr<ClosureBRC1>> restantes;
+        vivos.reserve(registro.size()); restantes.reserve(registro.size());
+        for (const auto& fraca : registro) if (auto forte = fraca.lock()) {
+            vivos.push_back(std::move(forte)); restantes.push_back(fraca);
+        }
+        registro.swap(restantes);
+
+        std::unordered_map<ClosureBRC1*, size_t> referenciasInternas;
+        std::unordered_set<std::map<std::string,Valor>*> ambientesContados;
+        std::unordered_set<const void*> containersContados;
+        for (const auto& closure : vivos) for (const auto& ambiente : closure->ambientes) {
+            if (!ambiente || !ambientesContados.insert(ambiente.get()).second) continue;
+            for (const auto& item : *ambiente)
+                percorrerValorClosureBC(item.second, [&](const std::shared_ptr<ClosureBRC1>& alvo) {
+                    ++referenciasInternas[alvo.get()];
+                }, containersContados);
+        }
+
+        std::unordered_map<ClosureBRC1*, size_t> indices;
+        for (size_t i=0;i<vivos.size();++i) indices[vivos[i].get()]=i;
+        std::unordered_set<ClosureBRC1*> alcancaveis;
+        std::unordered_set<std::map<std::string,Valor>*> ambientesVisitados;
+        std::unordered_set<const void*> containersVisitados;
+        std::function<void(ClosureBRC1*)> marcar = [&](ClosureBRC1* atual) {
+            if (!atual || !alcancaveis.insert(atual).second) return;
+            auto indice=indices.find(atual); if(indice==indices.end()) return;
+            for (const auto& ambiente : vivos[indice->second]->ambientes) {
+                if (!ambiente || !ambientesVisitados.insert(ambiente.get()).second) continue;
+                for (const auto& item : *ambiente)
+                    percorrerValorClosureBC(item.second, [&](const std::shared_ptr<ClosureBRC1>& filho) {
+                        marcar(filho.get());
+                    }, containersVisitados);
+            }
+        };
+        for (const auto& closure : vivos) {
+            const size_t internas=referenciasInternas[closure.get()];
+            if (!closure->ambientes.empty() && closure.use_count() > static_cast<long>(internas + 1))
+                marcar(closure.get());
+        }
+
+        size_t coletadas=0;
+        for (const auto& closure : vivos) if (!closure->ambientes.empty() && !alcancaveis.count(closure.get())) {
+            closure->ambientes.clear();
+            ++coletadas;
+        }
+        return coletadas;
+    }
 };
 
 static Valor mapaHTTPParaRegistro(const std::map<std::string, std::string>& mapa) {
