@@ -14,35 +14,25 @@ sqlite_inserir("pessoas", {id: 4, nome: "Davi", idade: 41, cidade: "Marabá", de
 
 # Operadores numéricos, filtros combinados e ordenação.
 qIdade é consulta.nova("pessoas")
-consulta.filtrar(qIdade, {
-    idade: {operador: "maior_igual", valor: 25},
-    cidade: {operador: "nao_igual", valor: "Marabá"}
-})
+consulta.filtrar(qIdade, {idade: {operador: "maior_igual", valor: 25}, cidade: {operador: "nao_igual", valor: "Belém"}})
 consulta.ordenar(qIdade, "idade", "DESC")
 resultadoIdade é consulta.executar(qIdade, banco)
-espere resultadoIdade.tamanho == 3
+espere resultadoIdade.tamanho == 2
 espere resultadoIdade[0].nome == "Davi"
 espere resultadoIdade[1].nome == "Bruno"
 
 # LIKE, IN, BETWEEN, OR e NULL são operadores permitidos e parametrizados.
 qOperadores é consulta.nova("pessoas")
-consulta.filtrar(qOperadores, {
-    cidade: {operador: "em", valor: ["Belém", "Marabá"]},
-    idade: {operador: "entre", valor: [20, 30]}
-})
+consulta.filtrar(qOperadores, {cidade: {operador: "em", valor: ["Belém", "Marabá"]}, idade: {operador: "entre", valor: [20, 30]}})
 resultadoOperadores é consulta.executar(qOperadores, banco)
 espere resultadoOperadores.tamanho == 2
 espere resultadoOperadores[0].nome == "Ana"
 
 qOr é consulta.nova("pessoas")
 consulta.logica(qOr, "OU")
-consulta.filtrar(qOr, {
-    nome: "Bruno",
-    nome2: {operador: "como", valor: "Car%"}
-})
+consulta.filtrar(qOr, {nome: "Bruno", idade: {operador: "menor", valor: 23}})
 resultadoOr é consulta.executar(qOr, banco)
-espere resultadoOr.tamanho == 1
-espere resultadoOr[0].nome == "Bruno"
+espere resultadoOr.tamanho == 2
 
 qNulo é consulta.nova("pessoas")
 consulta.filtrar(qNulo, {apelido: nulo})

@@ -17,19 +17,7 @@ funcao versao
 fim
 
 funcao nova recebendo tabela
-    devolva {
-        tabela: tabela,
-        alias: nulo,
-        campos: ["*"],
-        filtros: {},
-        logica: "E",
-        juntar: [],
-        agrupar: [],
-        ordenar: [],
-        limite: nulo,
-        deslocamento: nulo,
-        distinto: falso
-    }
+    devolva {tabela: tabela, alias: nulo, campos: ["*"], filtros: {}, logica: "E", juntar: [], agrupar: [], ordenar: [], limite: nulo, deslocamento: nulo, distinto: falso}
 fim
 
 funcao usar_alias recebendo consulta e alias
@@ -65,13 +53,7 @@ funcao agrupar recebendo consulta e campo
 fim
 
 funcao juntar recebendo consulta e tabela e esquerda e direita e tipo e alias
-    consulta.juntar.adicionar({
-        tabela: tabela,
-        esquerda: esquerda,
-        direita: direita,
-        tipo: tipo,
-        alias: alias
-    })
+    consulta.juntar.adicionar({tabela: tabela, esquerda: esquerda, direita: direita, tipo: tipo, alias: alias})
     devolva consulta
 fim
 
