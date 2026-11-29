@@ -4,6 +4,7 @@
 espere verdadeiro e verdadeiro
 espere falso ou verdadeiro
 espere nao falso
+espere não falso
 espere nao (falso e (1 / 0))
 espere verdadeiro ou (1 / 0)
 
