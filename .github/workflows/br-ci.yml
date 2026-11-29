@@ -177,6 +177,13 @@ jobs:
           grep -F "Fase 16: closures lexicas aprovadas" source-fase16.out
           grep -F "Fase 16: closures lexicas aprovadas" bytecode-fase16.out
 
+          ./bin/br --quiet runtime/tests/fase17_coleta_ciclos.br > source-fase17.out
+          ./bin/br compilar runtime/tests/fase17_coleta_ciclos.br -o build/fase17_coleta_ciclos.brc
+          ./bin/br --quiet build/fase17_coleta_ciclos.brc > bytecode-fase17.out
+          diff -u source-fase17.out bytecode-fase17.out
+          grep -F "Fase 17: coleta de ciclos aprovada" source-fase17.out
+          grep -F "Fase 17: coleta de ciclos aprovada" bytecode-fase17.out
+
   runtime-nativo-windows:
     runs-on: windows-latest
     steps:
@@ -424,3 +431,15 @@ jobs:
           if ($sourceFase16Texto -cne $bytecodeFase16Texto) { throw "A saída das closures da Fase 16 BR e BRC1 divergiu" }
           if ($sourceFase16Texto -notmatch "Fase 16: closures lexicas aprovadas") { throw "O teste de closures interpretado não concluiu" }
           if ($bytecodeFase16Texto -notmatch "Fase 16: closures lexicas aprovadas") { throw "O teste de closures BRC1 não concluiu" }
+
+          $sourceFase17 = & .\bin\br.exe --quiet runtime\tests\fase17_coleta_ciclos.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 17 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase17_coleta_ciclos.br -o build\fase17_coleta_ciclos.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 17 falhou" }
+          $bytecodeFase17 = & .\bin\br.exe --quiet build\fase17_coleta_ciclos.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 17 falhou" }
+          $sourceFase17Texto = [string]::Join([Environment]::NewLine, @($sourceFase17 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase17Texto = [string]::Join([Environment]::NewLine, @($bytecodeFase17 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase17Texto -cne $bytecodeFase17Texto) { throw "A saída da coleta de ciclos da Fase 17 BR e BRC1 divergiu" }
+          if ($sourceFase17Texto -notmatch "Fase 17: coleta de ciclos aprovada") { throw "O teste de coleta interpretado não concluiu" }
+          if ($bytecodeFase17Texto -notmatch "Fase 17: coleta de ciclos aprovada") { throw "O teste de coleta BRC1 não concluiu" }
