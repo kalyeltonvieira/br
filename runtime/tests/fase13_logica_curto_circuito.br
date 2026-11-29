@@ -4,7 +4,7 @@
 espere verdadeiro e verdadeiro
 espere falso ou verdadeiro
 espere nao falso
-espere falso e (1 / 0)
+espere nao (falso e (1 / 0))
 espere verdadeiro ou (1 / 0)
 
 # "e" tem precedência maior que "ou".
