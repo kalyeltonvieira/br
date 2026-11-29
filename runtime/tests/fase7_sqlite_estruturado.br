@@ -13,7 +13,7 @@ espere insercaoAna.linhas_afetadas == 1
 
 # Resultado nativo: lista de registros BR com tipos, em vez de JSON textual.
 linhas é sqlite_linhas("SELECT nome, idade, saldo, ativo, apelido FROM clientes ORDER BY id", banco)
-espere tamanho(linhas) == 2
+espere linhas.tamanho == 2
 espere linhas[0].nome == "Ana d'Ávila"
 espere linhas[0].idade == 28
 espere linhas[0].saldo == 10.5
@@ -28,17 +28,17 @@ espere sqlite_valor("SELECT COUNT(*) FROM clientes", banco) == 2
 detalhes é sqlite_resultado("SELECT nome FROM clientes ORDER BY id", banco)
 espere detalhes.sucesso
 espere detalhes.quantidade == 2
-espere tamanho(detalhes.colunas) == 1
-espere tamanho(detalhes.linhas) == 2
+espere detalhes.colunas.tamanho == 1
+espere detalhes.linhas.tamanho == 2
 
 # Filtros são registros: identificadores citados e valores vinculados por prepared statement.
 ana é orm.todos("clientes", {"nome": "Ana d'Ávila"}, banco)
-espere tamanho(ana) == 1
+espere ana.tamanho == 1
 espere ana[0].idade == 28
-espere tamanho(orm.todos("clientes", {"nome": "' OR 1=1 --"}, banco)) == 0
+espere orm.todos("clientes", {"nome": "' OR 1=1 --"}, banco).tamanho == 0
 espere orm.contar("clientes", {"idade": 28}, banco) == 1
 espere orm.existe("clientes", {"nome": "Bruno"}, banco)
-espere tamanho(orm.todos("clientes", {"apelido": nulo}, banco)) == 1
+espere orm.todos("clientes", {"apelido": nulo}, banco).tamanho == 1
 
 atualizacao é orm.atualizar("clientes", {"idade": 29}, {"nome": "Ana d'Ávila"}, banco)
 espere atualizacao.sucesso
@@ -52,7 +52,7 @@ espere orm.contar("clientes", nulo, banco) == 1
 
 # Metadados da tabela também são registros BR.
 colunasTabela é sqlite_tabela_info("clientes", banco)
-espere tamanho(colunasTabela) == 6
+espere colunasTabela.tamanho == 6
 espere colunasTabela[1].name == "nome"
 
 # O modo de resultado detalhado preserva falhas sem perder o formato estruturado.
