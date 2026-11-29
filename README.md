@@ -904,7 +904,7 @@ Sem chaves `{}` ou ponto e vírgula `;`. A indentação define o escopo.
 - [x] Documentação completa
 - [x] 10 exemplos executáveis
 - [x] **SQLite nativo no runtime C++** (`runtime/src/sqlite_servico.cpp`)
-- [x] **GUI nativa (Qt)** (`runtime/include/servico_gui_qt.h/cpp`)
+- [~] **Backend GUI Qt experimental** (`runtime/include/servico_gui_qt.h/cpp`): código presente, mas ainda não integrado ao build oficial.
 - [x] **GUI nativa Win32 integrada ao interpretador e BRC1** (`runtime/lib/gui.br`, `runtime/src/servico_gui.cpp`): janelas, botões com callbacks, campos de texto e rótulos; backend visual Windows, stub headless nas demais plataformas.
 - [x] **Compilador e VM BRC1 v1.6 no runtime oficial** (`CompiladorBRC1`/`VMBRC1` em `runtime/src/main.cpp`): subconjunto validado em Linux e Windows; veja os limites em `runtime/README.md`.
 - [x] **Compilador BRC1 CLI** (`br compilar arquivo.br -o arquivo.brc`): integrado ao lexer/parser C++ oficial; inclui módulos seletivos/aninhados, async/await, generators eager, comprehensions, exceções, contexto, listas mutáveis e execução paralela com snapshots.
@@ -958,6 +958,6 @@ Criado com ❤️ para a comunidade brasileira de programação.
 
 ---
 
-**Última atualização**: 28/11/2026  
+**Última atualização**: 29/11/2026  
 **Runtime**: C++17 nativo, Fases 1 a 4  
 **Status**: BRC1 v1.6 validado em Linux e Windows. Inclui imports seletivos/aninhados, tarefas, generators eager, comprehensions, exceções explícitas com `lance`, contexto, mutação de listas/registros e `execute em paralelo` com snapshots isolados. A equivalência `.br`/`.brc` passou no CI; o compilador continua sendo um subconjunto documentado da linguagem.
