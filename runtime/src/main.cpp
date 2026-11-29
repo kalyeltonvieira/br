@@ -440,8 +440,8 @@ static std::string montarConsultaEstruturadaSQLite(const Valor& consulta,std::ve
     if(consulta.tipo!=VAL_REGISTRO) throw std::runtime_error("sqlite_consulta exige um registro de configuração");
     const std::string tabela=textoCampoConsultaSQLite(consulta,"tabela","",true);
     const auto& campos=exigirListaConsultaSQLite(consulta,"campos");
-    const auto& joins=exigirListaConsultaSQLite(consulta,"juntar");
-    const auto& agrupar=exigirListaConsultaSQLite(consulta,"agrupar");
+    const auto& joins=exigirListaConsultaSQLite(consulta,"juncoes");
+    const auto& agrupar=exigirListaConsultaSQLite(consulta,"grupos");
     const auto& ordenar=exigirListaConsultaSQLite(consulta,"ordenar");
     const auto& filtros=exigirRegistroConsultaSQLite(consulta,"filtros");
     const std::string logica=textoCampoConsultaSQLite(consulta,"logica","E");

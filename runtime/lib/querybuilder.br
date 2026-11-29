@@ -17,7 +17,7 @@ funcao versao
 fim
 
 funcao nova recebendo tabela
-    devolva {tabela: tabela, alias: nulo, campos: ["*"], filtros: {}, logica: "E", juntar: [], agrupar: [], ordenar: [], limite: nulo, deslocamento: nulo, distinto: falso}
+    devolva {tabela: tabela, alias: nulo, campos: ["*"], filtros: {}, logica: "E", juncoes: [], grupos: [], ordenar: [], limite: nulo, deslocamento: nulo, distinto: falso}
 fim
 
 funcao usar_alias recebendo consulta e alias
@@ -49,12 +49,12 @@ funcao ordenar recebendo consulta e colunaNome e sentidoOrdenacao
 fim
 
 funcao agrupar recebendo consulta e campo
-    consulta.agrupar é consulta.agrupar + [campo]
+    consulta.grupos é consulta.grupos + [campo]
     devolva consulta
 fim
 
 funcao com_juncao recebendo consulta e definicao
-    consulta.juntar é consulta.juntar + [definicao]
+    consulta.juncoes é consulta.juncoes + [definicao]
     devolva consulta
 fim
 
