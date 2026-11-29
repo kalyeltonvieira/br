@@ -1,0 +1,24 @@
+# Fase 14: interpolação dinâmica de expressões em strings.
+# A expressão é avaliada uma vez, no escopo atual, ao criar a string.
+
+nome = "Kalyelton"
+idade = 20
+saudacao = "Olá, ${nome}! Você tem ${idade} anos."
+espere saudacao igual a "Olá, Kalyelton! Você tem 20 anos."
+
+# Expressões completas, operadores e mais de um segmento interpolado.
+base = 7
+resultado = "Soma: ${base + 5}; produto: ${base * 2}."
+espere resultado igual a "Soma: 12; produto: 14."
+
+# A string mantém o valor calculado no momento da interpolação.
+contador = 1
+capturada = "valor inicial: ${contador}"
+contador = 99
+espere capturada igual a "valor inicial: 1"
+
+# Booleanos e valores nulos usam a conversão nativa da BR.
+estado = "ativo: ${verdadeiro}; ausente: ${nulo}"
+espere estado igual a "ativo: verdadeiro; ausente: nulo"
+
+mostre "Fase 14: interpolação dinâmica aprovada"
