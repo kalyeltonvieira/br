@@ -159,6 +159,38 @@ Os helpers antigos que recebem condições SQL textuais permanecem disponíveis
 para compatibilidade; trate esses fragmentos como SQL confiável. Prefira a nova
 API de filtros em registro para consultas comuns.
 
+### Fase 8: construtor de consultas
+
+O módulo `runtime/lib/querybuilder.br` monta consultas SELECT a partir de
+registros BR, sem concatenar valores de filtros ao SQL. O builder oferece:
+
+- seleção de campos, `DISTINCT`, alias de tabela e junções `INNER`/`LEFT`;
+- filtros com comparadores `igual`, `diferente`, `maior`, `maior_igual`,
+  `menor`, `menor_igual`, `como`, `nao_como`, `em`, `nao_em`,
+  `entre`, `nulo` e `nao_nulo`;
+- combinação dos filtros por `E` ou `OU`;
+- agrupamento, ordenação ASC/DESC, limite e deslocamento (paginação).
+
+Exemplo:
+
+```br
+importar "../lib/querybuilder" como consulta
+
+q é consulta.nova("usuarios")
+consulta.filtrar(q, {
+    idade: {operador: "maior_igual", valor: 18},
+    cidade: "Belém"
+})
+consulta.ordenar(q, "idade", "DESC")
+consulta.limitar(q, 20)
+usuarios é consulta.executar(q, "dados.sqlite")
+```
+
+Os nomes de tabela/campo/alias são identificadores citados individualmente.
+Os valores dos filtros, limites e deslocamentos são enviados por prepared
+statements. A gramática não aceita expressões SQL livres como campos ou direção
+de ordenação; para SQL avançado explícito, use `sqlite_linhas(sql, banco, params)`.
+
 As migrações recebem DDL/DML sem comandos explícitos de transação; a própria função
 abre, confirma ou reverte a transação. Para controle transacional manual, use SQL
 direto com `sqlite_executar`.
@@ -182,6 +214,8 @@ a saída:
   rollback, migrações e equivalência entre interpretador e BRC1.
 - `runtime/tests/fase7_sqlite_estruturado.br`: linhas tipadas, filtros vinculados,
   CRUD seguro, ORM e equivalência entre interpretador e BRC1.
+- `runtime/tests/fase8_querybuilder.br`: operadores, filtros E/OU, joins, aliases,
+  DISTINCT, agrupamento, ordenação, paginação e resistência a injeção SQL.
 - `runtime/tests/fase1_nativa.br`: runtime nativo e serviços.
 
 O workflow `BR CI` valida o build e a equivalência BRC1 em Linux e Windows/MinGW,

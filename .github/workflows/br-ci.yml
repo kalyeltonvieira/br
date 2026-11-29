@@ -105,6 +105,11 @@ jobs:
           ./bin/br --quiet build/fase7_sqlite_estruturado.brc > bytecode-fase7.out
           diff -u source-fase7.out bytecode-fase7.out
 
+          ./bin/br --quiet runtime/tests/fase8_querybuilder.br > source-fase8.out
+          ./bin/br compilar runtime/tests/fase8_querybuilder.br -o build/fase8_querybuilder.brc
+          ./bin/br --quiet build/fase8_querybuilder.brc > bytecode-fase8.out
+          diff -u source-fase8.out bytecode-fase8.out
+
   runtime-nativo-windows:
     runs-on: windows-latest
     steps:
@@ -234,3 +239,13 @@ jobs:
           $sourceFase7Texto = [string]::Join("`n", @($sourceFase7 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
           $bytecodeFase7Texto = [string]::Join("`n", @($bytecodeFase7 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
           if ($sourceFase7Texto -cne $bytecodeFase7Texto) { throw "A saída da Fase 7 BR e BRC1 divergiu" }
+
+          $sourceFase8 = & .\bin\br.exe --quiet runtime\tests\fase8_querybuilder.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 8 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase8_querybuilder.br -o build\fase8_querybuilder.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 8 falhou" }
+          $bytecodeFase8 = & .\bin\br.exe --quiet build\fase8_querybuilder.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 8 falhou" }
+          $sourceFase8Texto = [string]::Join("`n", @($sourceFase8 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase8Texto = [string]::Join("`n", @($bytecodeFase8 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase8Texto -cne $bytecodeFase8Texto) { throw "A saída da Fase 8 BR e BRC1 divergiu" }

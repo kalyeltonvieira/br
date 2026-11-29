@@ -1,6 +1,7 @@
 explicacao
-    Modulo querybuilder compatibilidade BR.
-    Implementacao simples e carregavel pela sintaxe atual.
+    Construtor de consultas SQLite para a linguagem BR.
+    Monta SELECT, filtros tipados, junções, agrupamento, ordenação e paginação.
+    Os valores dos filtros são sempre enviados como parâmetros vinculados.
 fim
 
 funcao nome
@@ -8,15 +9,97 @@ funcao nome
 fim
 
 funcao descricao
-    devolva "Modulo querybuilder compatibilidade BR"
+    devolva "Construtor seguro de consultas SQLite estruturadas"
 fim
 
 funcao versao
-    devolva "1.0.0"
+    devolva "2.0.0"
 fim
 
-funcao exemplo recebendo x
-    devolva x
+funcao nova recebendo tabela
+    devolva {
+        tabela: tabela,
+        alias: nulo,
+        campos: ["*"],
+        filtros: {},
+        logica: "E",
+        juntar: [],
+        agrupar: [],
+        ordenar: [],
+        limite: nulo,
+        deslocamento: nulo,
+        distinto: falso
+    }
+fim
+
+funcao usar_alias recebendo consulta e alias
+    consulta.alias é alias
+    devolva consulta
+fim
+
+funcao selecionar_campos recebendo consulta e lista_campos
+    consulta.campos é lista_campos
+    devolva consulta
+fim
+
+funcao filtrar recebendo consulta e filtros
+    para cada chave, valor em filtros
+        consulta.filtros[chave] é valor
+    fim
+    devolva consulta
+fim
+
+funcao logica recebendo consulta e operador
+    consulta.logica é operador
+    devolva consulta
+fim
+
+funcao ordenar recebendo consulta e campo e direcao
+    consulta.ordenar.adicionar({campo: campo, direcao: direcao})
+    devolva consulta
+fim
+
+funcao agrupar recebendo consulta e campo
+    consulta.agrupar.adicionar(campo)
+    devolva consulta
+fim
+
+funcao juntar recebendo consulta e tabela e esquerda e direita e tipo e alias
+    consulta.juntar.adicionar({
+        tabela: tabela,
+        esquerda: esquerda,
+        direita: direita,
+        tipo: tipo,
+        alias: alias
+    })
+    devolva consulta
+fim
+
+funcao limitar recebendo consulta e quantidade
+    consulta.limite é quantidade
+    devolva consulta
+fim
+
+funcao deslocar recebendo consulta e quantidade
+    consulta.deslocamento é quantidade
+    devolva consulta
+fim
+
+funcao distinto recebendo consulta
+    consulta.distinto é verdadeiro
+    devolva consulta
+fim
+
+funcao executar recebendo consulta e banco
+    devolva sqlite_consulta(consulta, banco)
+fim
+
+funcao primeiro recebendo consulta e banco
+    resultados é sqlite_consulta(consulta, banco)
+    se resultados.tamanho > 0 entao
+        devolva resultados[0]
+    fim
+    devolva nulo
 fim
 
 funcao fechar

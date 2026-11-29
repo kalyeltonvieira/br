@@ -294,6 +294,225 @@ static std::string whereFiltrosSQLite(const Valor& filtros,std::vector<Parametro
 }
 
 
+static const Valor* campoRegistroConsultaSQLite(const Valor& registro,const std::string& chave) {
+    if(registro.tipo!=VAL_REGISTRO) return nullptr;
+    auto it=registro.registro.find(chave);
+    return it==registro.registro.end()?nullptr:&it->second;
+}
+static std::string textoCampoConsultaSQLite(const Valor& registro,const std::string& chave,
+    const std::string& padrao="",bool obrigatorio=false) {
+    const Valor* valor=campoRegistroConsultaSQLite(registro,chave);
+    if(!valor || valor->tipo==VAL_NULO) {
+        if(obrigatorio) throw std::runtime_error("Consulta estruturada exige o campo '"+chave+"'");
+        return padrao;
+    }
+    if(valor->tipo!=VAL_TEXTO) throw std::runtime_error("O campo '"+chave+"' deve ser texto");
+    return valor->texto;
+}
+static std::string citarCaminhoSQLite(const std::string& caminho) {
+    if(caminho.empty()) throw std::runtime_error("Nome de coluna/tabela vazio");
+    std::ostringstream saida;
+    size_t inicio=0;
+    bool primeiro=true;
+    while(inicio<=caminho.size()) {
+        const size_t ponto=caminho.find('.',inicio);
+        const std::string parte=caminho.substr(inicio,ponto==std::string::npos?std::string::npos:ponto-inicio);
+        if(parte.empty()) throw std::runtime_error("Nome SQL qualificado inválido: "+caminho);
+        if(!primeiro) saida<<".";
+        if(parte=="*") saida<<"*";
+        else saida<<citarIdentificadorSQLite(parte);
+        primeiro=false;
+        if(ponto==std::string::npos) break;
+        inicio=ponto+1;
+    }
+    return saida.str();
+}
+static const Valor& exigirListaConsultaSQLite(const Valor& consulta,const std::string& chave) {
+    static const Valor vazia=Valor::criarLista();
+    const Valor* valor=campoRegistroConsultaSQLite(consulta,chave);
+    if(!valor || valor->tipo==VAL_NULO) return vazia;
+    if(valor->tipo!=VAL_LISTA) throw std::runtime_error("O campo '"+chave+"' deve ser uma lista");
+    return *valor;
+}
+static const Valor& exigirRegistroConsultaSQLite(const Valor& consulta,const std::string& chave) {
+    static const Valor vazio=Valor::criarRegistro();
+    const Valor* valor=campoRegistroConsultaSQLite(consulta,chave);
+    if(!valor || valor->tipo==VAL_NULO) return vazio;
+    if(valor->tipo!=VAL_REGISTRO) throw std::runtime_error("O campo '"+chave+"' deve ser um registro");
+    return *valor;
+}
+static void adicionarParametroFiltroSQLite(std::vector<ParametroSQLite>& parametros,const Valor& valor) {
+    parametros.push_back(parametroSQLiteDeValor(valor));
+}
+static std::string montarWhereAvancadoSQLite(const Valor& filtros,const std::string& logica,
+    std::vector<ParametroSQLite>& parametros) {
+    if(filtros.tipo==VAL_NULO || (filtros.tipo==VAL_REGISTRO && filtros.registro.empty())) return "";
+    if(filtros.tipo!=VAL_REGISTRO) throw std::runtime_error("Filtros devem ser um registro BR");
+    std::string conector=logica;
+    std::transform(conector.begin(),conector.end(),conector.begin(),
+        [](unsigned char c){return static_cast<char>(std::tolower(c));});
+    if(conector=="e" || conector=="and") conector=" AND ";
+    else if(conector=="ou" || conector=="or") conector=" OR ";
+    else throw std::runtime_error("A lógica dos filtros deve ser 'E' ou 'OU'");
+    std::ostringstream where;
+    where<<" WHERE ";
+    bool primeiro=true;
+    for(const auto& item:filtros.registro) {
+        if(!primeiro) where<<conector;
+        const std::string coluna=citarCaminhoSQLite(item.first);
+        std::string operador="igual";
+        const Valor* valor=&item.second;
+        if(item.second.tipo==VAL_REGISTRO) {
+            const Valor* op=campoRegistroConsultaSQLite(item.second,"operador");
+            valor=campoRegistroConsultaSQLite(item.second,"valor");
+            if(!op || op->tipo!=VAL_TEXTO)
+                throw std::runtime_error("Filtro avançado exige {operador: texto, valor: ...}");
+            operador=op->texto;
+        }
+        std::transform(operador.begin(),operador.end(),operador.begin(),
+            [](unsigned char c){return static_cast<char>(std::tolower(c));});
+        if(operador=="igual" || operador=="eq" || operador=="=") {
+            if(!valor || valor->tipo==VAL_NULO) where<<coluna<<" IS NULL";
+            else { where<<coluna<<" = ?"; adicionarParametroFiltroSQLite(parametros,*valor); }
+        } else if(operador=="diferente" || operador=="nao_igual" || operador=="ne" || operador=="!=") {
+            if(!valor || valor->tipo==VAL_NULO) where<<coluna<<" IS NOT NULL";
+            else { where<<coluna<<" <> ?"; adicionarParametroFiltroSQLite(parametros,*valor); }
+        } else if(operador=="maior" || operador=="gt" || operador==">") {
+            if(!valor || valor->tipo==VAL_NULO) throw std::runtime_error("Operador maior exige um valor");
+            where<<coluna<<" > ?"; adicionarParametroFiltroSQLite(parametros,*valor);
+        } else if(operador=="maior_igual" || operador=="gte" || operador==">=") {
+            if(!valor || valor->tipo==VAL_NULO) throw std::runtime_error("Operador maior_igual exige um valor");
+            where<<coluna<<" >= ?"; adicionarParametroFiltroSQLite(parametros,*valor);
+        } else if(operador=="menor" || operador=="lt" || operador=="<") {
+            if(!valor || valor->tipo==VAL_NULO) throw std::runtime_error("Operador menor exige um valor");
+            where<<coluna<<" < ?"; adicionarParametroFiltroSQLite(parametros,*valor);
+        } else if(operador=="menor_igual" || operador=="lte" || operador=="<=") {
+            if(!valor || valor->tipo==VAL_NULO) throw std::runtime_error("Operador menor_igual exige um valor");
+            where<<coluna<<" <= ?"; adicionarParametroFiltroSQLite(parametros,*valor);
+        } else if(operador=="como" || operador=="like") {
+            if(!valor || valor->tipo==VAL_NULO) throw std::runtime_error("Operador como exige um texto");
+            where<<coluna<<" LIKE ?"; adicionarParametroFiltroSQLite(parametros,*valor);
+        } else if(operador=="nao_como" || operador=="not_like") {
+            if(!valor || valor->tipo==VAL_NULO) throw std::runtime_error("Operador nao_como exige um texto");
+            where<<coluna<<" NOT LIKE ?"; adicionarParametroFiltroSQLite(parametros,*valor);
+        } else if(operador=="nulo" || operador=="is_null") {
+            where<<coluna<<" IS NULL";
+        } else if(operador=="nao_nulo" || operador=="is_not_null") {
+            where<<coluna<<" IS NOT NULL";
+        } else if(operador=="em" || operador=="in" || operador=="nao_em" || operador=="not_in") {
+            if(!valor || valor->tipo!=VAL_LISTA) throw std::runtime_error("Operadores em/nao_em exigem uma lista");
+            const bool negar=(operador=="nao_em" || operador=="not_in");
+            if(valor->lista.empty()) where<<(negar?"1=1":"0=1");
+            else {
+                where<<coluna<<(negar?" NOT IN (":" IN (");
+                for(size_t i=0;i<valor->lista.size();++i) {
+                    if(i) where<<", ";
+                    where<<"?";
+                    adicionarParametroFiltroSQLite(parametros,valor->lista[i]);
+                }
+                where<<")";
+            }
+        } else if(operador=="entre" || operador=="between") {
+            if(!valor || valor->tipo!=VAL_LISTA || valor->lista.size()!=2)
+                throw std::runtime_error("Operador entre exige uma lista com exatamente dois valores");
+            where<<coluna<<" BETWEEN ? AND ?";
+            adicionarParametroFiltroSQLite(parametros,valor->lista[0]);
+            adicionarParametroFiltroSQLite(parametros,valor->lista[1]);
+        } else {
+            throw std::runtime_error("Operador de filtro não permitido: "+operador);
+        }
+        primeiro=false;
+    }
+    return where.str();
+}
+static int64_t inteiroOpcionalConsultaSQLite(const Valor& consulta,const std::string& chave,int64_t padrao=-1) {
+    const Valor* valor=campoRegistroConsultaSQLite(consulta,chave);
+    if(!valor || valor->tipo==VAL_NULO) return padrao;
+    if(valor->tipo!=VAL_INTEIRO) throw std::runtime_error("O campo '"+chave+"' deve ser inteiro");
+    if(valor->inteiro<0) throw std::runtime_error("O campo '"+chave+"' não pode ser negativo");
+    return valor->inteiro;
+}
+static std::string adicionarAliasSQLite(const Valor& consulta,const std::string& chave) {
+    const std::string alias=textoCampoConsultaSQLite(consulta,chave);
+    return alias.empty()?"":" AS "+citarIdentificadorSQLite(alias);
+}
+static std::string montarConsultaEstruturadaSQLite(const Valor& consulta,std::vector<ParametroSQLite>& parametros) {
+    if(consulta.tipo!=VAL_REGISTRO) throw std::runtime_error("sqlite_consulta exige um registro de configuração");
+    const std::string tabela=textoCampoConsultaSQLite(consulta,"tabela","",true);
+    const auto& campos=exigirListaConsultaSQLite(consulta,"campos");
+    const auto& joins=exigirListaConsultaSQLite(consulta,"juntar");
+    const auto& agrupar=exigirListaConsultaSQLite(consulta,"agrupar");
+    const auto& ordenar=exigirListaConsultaSQLite(consulta,"ordenar");
+    const auto& filtros=exigirRegistroConsultaSQLite(consulta,"filtros");
+    const std::string logica=textoCampoConsultaSQLite(consulta,"logica","E");
+    std::ostringstream sql;
+    sql<<"SELECT ";
+    const Valor* distinto=campoRegistroConsultaSQLite(consulta,"distinto");
+    if(distinto && distinto->paraBooleano()) sql<<"DISTINCT ";
+    if(campos.lista.empty()) sql<<"*";
+    else {
+        for(size_t i=0;i<campos.lista.size();++i) {
+            if(campos.lista[i].tipo!=VAL_TEXTO) throw std::runtime_error("Cada campo selecionado deve ser texto");
+            if(i) sql<<", ";
+            sql<<citarCaminhoSQLite(campos.lista[i].texto);
+        }
+    }
+    sql<<" FROM "<<citarCaminhoSQLite(tabela)<<adicionarAliasSQLite(consulta,"alias");
+    for(const auto& j:joins.lista) {
+        if(j.tipo!=VAL_REGISTRO) throw std::runtime_error("Cada junção deve ser um registro");
+        const std::string tabelaJoin=textoCampoConsultaSQLite(j,"tabela","",true);
+        const std::string esquerda=textoCampoConsultaSQLite(j,"esquerda","",true);
+        const std::string direita=textoCampoConsultaSQLite(j,"direita","",true);
+        std::string tipo=textoCampoConsultaSQLite(j,"tipo","inner");
+        std::transform(tipo.begin(),tipo.end(),tipo.begin(),
+            [](unsigned char c){return static_cast<char>(std::tolower(c));});
+        if(tipo=="inner" || tipo=="interno") sql<<" INNER JOIN ";
+        else if(tipo=="left" || tipo=="esquerdo") sql<<" LEFT JOIN ";
+        else throw std::runtime_error("Tipo de junção permitido: inner ou left");
+        sql<<citarCaminhoSQLite(tabelaJoin)<<adicionarAliasSQLite(j,"alias")
+           <<" ON "<<citarCaminhoSQLite(esquerda)<<" = "<<citarCaminhoSQLite(direita);
+    }
+    const std::string where=montarWhereAvancadoSQLite(filtros,logica,parametros);
+    sql<<where;
+    if(!agrupar.lista.empty()) {
+        sql<<" GROUP BY ";
+        for(size_t i=0;i<agrupar.lista.size();++i) {
+            if(agrupar.lista[i].tipo!=VAL_TEXTO) throw std::runtime_error("Cada campo de agrupamento deve ser texto");
+            if(i) sql<<", ";
+            sql<<citarCaminhoSQLite(agrupar.lista[i].texto);
+        }
+    }
+    if(!ordenar.lista.empty()) {
+        sql<<" ORDER BY ";
+        for(size_t i=0;i<ordenar.lista.size();++i) {
+            const auto& ordem=ordenar.lista[i];
+            if(ordem.tipo!=VAL_REGISTRO) throw std::runtime_error("Cada ordenação deve ser um registro");
+            const std::string campo=textoCampoConsultaSQLite(ordem,"campo","",true);
+            std::string direcao=textoCampoConsultaSQLite(ordem,"direcao","ASC");
+            std::transform(direcao.begin(),direcao.end(),direcao.begin(),
+                [](unsigned char c){return static_cast<char>(std::tolower(c));});
+            if(direcao!="asc" && direcao!="desc") throw std::runtime_error("Direção de ordenação permitida: ASC ou DESC");
+            if(i) sql<<", ";
+            sql<<citarCaminhoSQLite(campo)<<(direcao=="asc"?" ASC":" DESC");
+        }
+    }
+    const int64_t limite=inteiroOpcionalConsultaSQLite(consulta,"limite");
+    const int64_t deslocamento=inteiroOpcionalConsultaSQLite(consulta,"deslocamento");
+    if(limite>=0) {
+        sql<<" LIMIT ?";
+        ParametroSQLite p; p.tipo=ParametroSQLite::INTEIRO; p.inteiro=limite; parametros.push_back(p);
+    } else if(deslocamento>=0) {
+        sql<<" LIMIT -1";
+    }
+    if(deslocamento>=0) {
+        sql<<" OFFSET ?";
+        ParametroSQLite p; p.tipo=ParametroSQLite::INTEIRO; p.inteiro=deslocamento; parametros.push_back(p);
+    }
+    return sql.str();
+}
+
+
+
 // Funções nativas de banco compartilhadas pelo interpretador e pela VM BRC1.
 static bool chamarBuiltinSQLite(const std::string& nome,const std::vector<Valor>& args,Valor& retorno) {
     if(nome=="sqlite_executar" || nome=="sqlite_consultar" || nome=="sqlite_json" ||
@@ -495,6 +714,14 @@ static bool chamarBuiltinSQLite(const std::string& nome,const std::vector<Valor>
         const std::string tabela=citarIdentificadorSQLite(args[0].paraTexto());
         const std::string banco=args.size()>=2?args[1].paraTexto():":memory:";
         const ResultadoSQLite resultado=executarSQLiteInterno("PRAGMA table_info("+tabela+")",banco);
+        if(!resultado.sucesso) throw std::runtime_error("SQLite: "+resultado.erro);
+        retorno=linhasSQLiteParaLista(resultado); return true;
+    }
+    if(nome=="sqlite_consulta" && !args.empty()) {
+        std::vector<ParametroSQLite> parametros;
+        const std::string sql=montarConsultaEstruturadaSQLite(args[0],parametros);
+        const std::string banco=args.size()>=2?args[1].paraTexto():":memory:";
+        const ResultadoSQLite resultado=executarSQLiteInterno(sql,banco,parametros);
         if(!resultado.sucesso) throw std::runtime_error("SQLite: "+resultado.erro);
         retorno=linhasSQLiteParaLista(resultado); return true;
     }

@@ -1,0 +1,103 @@
+# Fase 8: construtor de consultas tipadas, joins, operadores e paginação.
+importar "../lib/querybuilder" como consulta
+
+banco é ":memory:"
+sqlite_executar("CREATE TABLE departamentos (id INTEGER PRIMARY KEY, nome TEXT NOT NULL)", banco)
+sqlite_executar("CREATE TABLE pessoas (id INTEGER PRIMARY KEY, nome TEXT NOT NULL, idade INTEGER NOT NULL, cidade TEXT, departamento_id INTEGER, apelido TEXT)", banco)
+
+sqlite_inserir("departamentos", {id: 1, nome: "Engenharia"}, banco)
+sqlite_inserir("departamentos", {id: 2, nome: "Pesquisa"}, banco)
+sqlite_inserir("pessoas", {id: 1, nome: "Ana", idade: 28, cidade: "Belém", departamento_id: 1, apelido: nulo}, banco)
+sqlite_inserir("pessoas", {id: 2, nome: "Bruno", idade: 35, cidade: "Ourilândia", departamento_id: 2, apelido: "B"}, banco)
+sqlite_inserir("pessoas", {id: 3, nome: "Carla", idade: 22, cidade: "Belém", departamento_id: 1, apelido: "C"}, banco)
+sqlite_inserir("pessoas", {id: 4, nome: "Davi", idade: 41, cidade: "Marabá", departamento_id: 2, apelido: nulo}, banco)
+
+# Operadores numéricos, filtros combinados e ordenação.
+qIdade é consulta.nova("pessoas")
+consulta.filtrar(qIdade, {
+    idade: {operador: "maior_igual", valor: 25},
+    cidade: {operador: "nao_igual", valor: "Marabá"}
+})
+consulta.ordenar(qIdade, "idade", "DESC")
+resultadoIdade é consulta.executar(qIdade, banco)
+espere resultadoIdade.tamanho == 3
+espere resultadoIdade[0].nome == "Davi"
+espere resultadoIdade[1].nome == "Bruno"
+
+# LIKE, IN, BETWEEN, OR e NULL são operadores permitidos e parametrizados.
+qOperadores é consulta.nova("pessoas")
+consulta.filtrar(qOperadores, {
+    cidade: {operador: "em", valor: ["Belém", "Marabá"]},
+    idade: {operador: "entre", valor: [20, 30]}
+})
+resultadoOperadores é consulta.executar(qOperadores, banco)
+espere resultadoOperadores.tamanho == 2
+espere resultadoOperadores[0].nome == "Ana"
+
+qOr é consulta.nova("pessoas")
+consulta.logica(qOr, "OU")
+consulta.filtrar(qOr, {
+    nome: "Bruno",
+    nome2: {operador: "como", valor: "Car%"}
+})
+resultadoOr é consulta.executar(qOr, banco)
+espere resultadoOr.tamanho == 1
+espere resultadoOr[0].nome == "Bruno"
+
+qNulo é consulta.nova("pessoas")
+consulta.filtrar(qNulo, {apelido: nulo})
+espere consulta.executar(qNulo, banco).tamanho == 2
+
+# Seleção de colunas, alias, junção e colunas qualificadas.
+qJoin é consulta.nova("pessoas")
+consulta.usar_alias(qJoin, "p")
+consulta.selecionar_campos(qJoin, ["p.nome", "d.nome"])
+consulta.juntar(qJoin, "departamentos", "p.departamento_id", "d.id", "inner", "d")
+consulta.filtrar(qJoin, {"p.idade": {operador: "maior", valor: 25}})
+consulta.ordenar(qJoin, "p.nome", "ASC")
+resultadoJoin é consulta.executar(qJoin, banco)
+espere resultadoJoin.tamanho == 3
+espere resultadoJoin[0].nome == "Ana"
+espere resultadoJoin[0].nome_2 == "Engenharia"
+
+# Paginação com limite e deslocamento.
+qPagina é consulta.nova("pessoas")
+consulta.ordenar(qPagina, "id", "ASC")
+consulta.limitar(qPagina, 2)
+consulta.deslocar(qPagina, 1)
+pagina é consulta.executar(qPagina, banco)
+espere pagina.tamanho == 2
+espere pagina[0].nome == "Bruno"
+espere pagina[1].nome == "Carla"
+
+# DISTINCT e GROUP BY permanecem na gramática estruturada.
+qDistinto é consulta.nova("pessoas")
+consulta.selecionar_campos(qDistinto, ["cidade"])
+consulta.distinto(qDistinto)
+cidades é consulta.executar(qDistinto, banco)
+espere cidades.tamanho == 3
+
+qGrupo é consulta.nova("pessoas")
+consulta.selecionar_campos(qGrupo, ["cidade"])
+consulta.agrupar(qGrupo, "cidade")
+grupos é consulta.executar(qGrupo, banco)
+espere grupos.tamanho == 3
+
+# Valores parecidos com SQL continuam sendo dados, nunca SQL executável.
+qInjecao é consulta.nova("pessoas")
+consulta.filtrar(qInjecao, {nome: "' OR 1=1 --"})
+espere consulta.executar(qInjecao, banco).tamanho == 0
+
+# Direções e operadores inválidos são rejeitados.
+qInvalida é consulta.nova("pessoas")
+consulta.ordenar(qInvalida, "nome", "DESC; DROP TABLE pessoas")
+erroCapturado é falso
+tente
+    consulta.executar(qInvalida, banco)
+capture erro
+    erroCapturado é verdadeiro
+fim
+espere erroCapturado
+espere sqlite_contar("pessoas", nulo, banco) == 4
+
+mostre "Fase 8: query builder seguro, joins, operadores e paginação aprovados"
