@@ -44,7 +44,7 @@ espere contador() igual a 2
 
 # Depois que a última referência externa some, o mesmo ciclo pode ser coletado.
 contador é nulo
-coletadasDepois is coletar_lixo()
+coletadasDepois é coletar_lixo()
 espere coletadasDepois maior que 0
 
 mostre "Fase 17: coleta de ciclos aprovada"
