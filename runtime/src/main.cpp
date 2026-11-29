@@ -2823,7 +2823,7 @@ private:
             static const std::map<TipoValor, std::string> nomes = {
                 {VAL_INTEIRO, "inteiro"}, {VAL_DECIMAL, "decimal"}, {VAL_TEXTO, "texto"},
                 {VAL_BOOLEANO, "booleano"}, {VAL_NULO, "nulo"}, {VAL_LISTA, "lista"}, {VAL_REGISTRO, "registro"},
-                {VAL_INSTANCIA, "instancia"}, {VAL_TAREFA, "tarefa"}
+                {VAL_INSTANCIA, "instancia"}, {VAL_TAREFA, "tarefa"}, {VAL_GERADOR, "gerador"}
             };
             auto it = nomes.find(args[0].tipo);
             return Valor::criarTexto(it != nomes.end() ? it->second : "desconhecido");
