@@ -16,11 +16,11 @@ funcao versao
     devolva "2.0.0"
 fim
 
-funcao todos recebendo tabela, filtros, banco
+funcao todos recebendo tabela e filtros e banco
     devolva sqlite_selecionar(tabela, filtros, banco)
 fim
 
-funcao primeiro recebendo tabela, filtros, banco
+funcao primeiro recebendo tabela e filtros e banco
     linhas é sqlite_selecionar(tabela, filtros, banco)
     se tamanho(linhas) > 0 entao
         devolva linhas[0]
@@ -28,23 +28,23 @@ funcao primeiro recebendo tabela, filtros, banco
     devolva nulo
 fim
 
-funcao contar recebendo tabela, filtros, banco
+funcao contar recebendo tabela e filtros e banco
     devolva sqlite_contar(tabela, filtros, banco)
 fim
 
-funcao existe recebendo tabela, filtros, banco
+funcao existe recebendo tabela e filtros e banco
     devolva sqlite_existe(tabela, filtros, banco)
 fim
 
-funcao inserir recebendo tabela, dados, banco
+funcao inserir recebendo tabela e dados e banco
     devolva sqlite_inserir(tabela, dados, banco)
 fim
 
-funcao atualizar recebendo tabela, dados, filtros, banco
+funcao atualizar recebendo tabela e dados e filtros e banco
     devolva sqlite_atualizar(tabela, dados, filtros, banco)
 fim
 
-funcao remover recebendo tabela, filtros, banco
+funcao remover recebendo tabela e filtros e banco
     devolva sqlite_remover(tabela, filtros, banco)
 fim
 

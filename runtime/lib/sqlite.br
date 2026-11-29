@@ -15,55 +15,55 @@ funcao versao
     devolva sqlite_versao()
 fim
 
-funcao executar recebendo sql, banco, parametros
+funcao executar recebendo sql e banco e parametros
     devolva sqlite_executar(sql, banco, parametros)
 fim
 
-funcao consultar recebendo sql, banco, parametros
+funcao consultar recebendo sql e banco e parametros
     devolva sqlite_consultar(sql, banco, parametros)
 fim
 
-funcao resultado recebendo sql, banco, parametros
+funcao resultado recebendo sql e banco e parametros
     devolva sqlite_resultado(sql, banco, parametros)
 fim
 
-funcao linhas recebendo sql, banco, parametros
+funcao linhas recebendo sql e banco e parametros
     devolva sqlite_linhas(sql, banco, parametros)
 fim
 
-funcao primeiro recebendo sql, banco, parametros
+funcao primeiro recebendo sql e banco e parametros
     devolva sqlite_primeiro(sql, banco, parametros)
 fim
 
-funcao valor recebendo sql, banco, parametros
+funcao valor recebendo sql e banco e parametros
     devolva sqlite_valor(sql, banco, parametros)
 fim
 
-funcao selecionar recebendo tabela, filtros, banco
+funcao selecionar recebendo tabela e filtros e banco
     devolva sqlite_selecionar(tabela, filtros, banco)
 fim
 
-funcao inserir recebendo tabela, dados, banco
+funcao inserir recebendo tabela e dados e banco
     devolva sqlite_inserir(tabela, dados, banco)
 fim
 
-funcao atualizar recebendo tabela, dados, filtros, banco
+funcao atualizar recebendo tabela e dados e filtros e banco
     devolva sqlite_atualizar(tabela, dados, filtros, banco)
 fim
 
-funcao remover recebendo tabela, filtros, banco
+funcao remover recebendo tabela e filtros e banco
     devolva sqlite_remover(tabela, filtros, banco)
 fim
 
-funcao contar recebendo tabela, filtros, banco
+funcao contar recebendo tabela e filtros e banco
     devolva sqlite_contar(tabela, filtros, banco)
 fim
 
-funcao existe recebendo tabela, filtros, banco
+funcao existe recebendo tabela e filtros e banco
     devolva sqlite_existe(tabela, filtros, banco)
 fim
 
-funcao migrar recebendo versao, script, banco
+funcao migrar recebendo versao e script e banco
     devolva sqlite_migrar(versao, script, banco)
 fim
 
