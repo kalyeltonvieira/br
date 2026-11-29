@@ -1,0 +1,22 @@
+# Fase 13: operadores lógicos com precedência e curto-circuito.
+# As divisões por zero só são seguras quando o segundo operando não é avaliado.
+
+espere verdadeiro e verdadeiro
+espere falso ou verdadeiro
+espere nao falso
+espere falso e (1 / 0)
+espere verdadeiro ou (1 / 0)
+
+# "e" tem precedência maior que "ou".
+espere verdadeiro ou falso e falso
+espere nao ((verdadeiro ou falso) e falso)
+
+# Os operandos são normalizados para booleanos.
+espere verdadeiro e 42
+espere falso ou 42
+
+# Lógicas também podem compor expressões comparativas.
+espere 1 igual a 1 e 2 maior que 1
+espere 1 igual a 2 ou 3 igual a 3
+
+mostre "Fase 13: operadores e curto-circuito aprovados"
