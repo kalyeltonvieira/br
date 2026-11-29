@@ -905,6 +905,7 @@ Sem chaves `{}` ou ponto e vírgula `;`. A indentação define o escopo.
 - [x] 10 exemplos executáveis
 - [x] **SQLite nativo no runtime C++** (`runtime/src/sqlite_servico.cpp`)
 - [x] **GUI nativa (Qt)** (`runtime/include/servico_gui_qt.h/cpp`)
+- [x] **GUI nativa Win32 integrada ao interpretador e BRC1** (`runtime/lib/gui.br`, `runtime/src/servico_gui.cpp`): janelas, botões com callbacks, campos de texto e rótulos; backend visual Windows, stub headless nas demais plataformas.
 - [x] **Compilador e VM BRC1 v1.6 no runtime oficial** (`CompiladorBRC1`/`VMBRC1` em `runtime/src/main.cpp`): subconjunto validado em Linux e Windows; veja os limites em `runtime/README.md`.
 - [x] **Compilador BRC1 CLI** (`br compilar arquivo.br -o arquivo.brc`): integrado ao lexer/parser C++ oficial; inclui módulos seletivos/aninhados, async/await, generators eager, comprehensions, exceções, contexto, listas mutáveis e execução paralela com snapshots.
 - [ ] **Cobertura integral da linguagem no BRC1**: decorators, f-strings, generators lazy, scheduler cooperativo, cancelamento de tarefas, break/continue e outras construções restantes ainda não estão no subconjunto compilado.
