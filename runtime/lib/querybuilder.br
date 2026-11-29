@@ -31,9 +31,7 @@ funcao selecionar_campos recebendo consulta e lista_campos
 fim
 
 funcao filtrar recebendo consulta e filtros
-    para cada chave, valor em filtros
-        consulta.filtros[chave] é valor
-    fim
+    consulta.filtros é filtros
     devolva consulta
 fim
 
