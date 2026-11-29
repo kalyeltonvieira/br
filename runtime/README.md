@@ -65,6 +65,7 @@ O leitor mantém compatibilidade com arquivos BRC1 v1.0 a v1.7.
 
 - Variáveis e constantes, operações, comparações, chamadas, retorno e escopos léxicos. Atribuições atualizam a variável existente mais próxima; declarações criam nomes no escopo atual.
 - Closures léxicas: funções internas capturam o ambiente em que foram declaradas, podem escapar da função externa, compartilhar variáveis mutáveis e ser chamadas como valores.
+- Coleta de ciclos de closures: o runtime identifica referências internas nos ambientes capturados, preserva closures alcançáveis por raízes externas e libera ambientes de ciclos sem raízes.
 - Condicionais, `enquanto`, `repita`, `para cada` sobre listas e geradores lazy, além de `conte` em intervalos numéricos.
 - Listas e registros literais, indexação, leitura de propriedades e mutação.
 - Métodos de lista: `adicionar`, `definir`, `inserir`, `remover`, `limpar`, `contem`, `obter`, `primeiro`, `ultimo`, `tamanho` e `comprimento`.
@@ -89,7 +90,7 @@ não devem ser confundidos com suporte integral do runtime interpretado:
 - Declarações de tarefa aninhadas dentro de funções ou de outras tarefas ainda não são suportadas.
 - `execute em paralelo` usa snapshots isolados: mutações realizadas pelas threads não são mescladas de volta ao escopo original. A ordem de escrita concorrente no terminal pode variar. O bloco continua sendo uma instrução, não uma expressão que expõe a lista de resultados.
 - Decorators, pattern matching e outras construções da gramática ainda não fazem parte do subconjunto compilado.
-- O runtime ainda não possui coletor de ciclos para referências de closures; ambientes que armazenam closures que voltam a referenciá-los podem permanecer vivos até o encerramento do processo.
+- A coleta é específica para ciclos que envolvem closures e seus ambientes capturados. Ela reconhece referências em listas, registros, instâncias, classes e módulos, mas ainda não é um coletor geral para ciclos arbitrários entre instâncias, tarefas, geradores e todos os objetos compartilhados.
 - O protocolo `contexto` reconhece `entrar` e `sair`; ainda não implementa supressão de exceções pelo retorno do método de saída.
 - Campos tipados declarados diretamente no corpo da classe ainda não fazem parte do subconjunto; campos dinâmicos podem ser criados com `isto.campo é valor`.
 
@@ -384,3 +385,31 @@ volta para esse ambiente pode mantê-lo alocado até o encerramento do processo.
 
 Teste integrado: `runtime/tests/fase16_closures_lexicas.br`, executado como
 fonte e BRC1 no CI Linux e Windows/MinGW.
+
+
+## Fase 17: coleta de ciclos de closures
+
+O runtime agora possui um coletor de ciclos dedicado aos ambientes de closures.
+Ele percorre os ambientes capturados e valores compostos, conta as referências
+internas e identifica raízes externas. Uma closure mantida por uma variável
+global, lista retornada ou outro valor ainda alcançável preserva seu ambiente e
+as demais closures que dependem dele. Ciclos sem referências externas perdem
+suas ligações de captura e são liberados pelo `shared_ptr`.
+
+A função nativa `coletar_lixo()` solicita uma coleta e devolve a quantidade de
+closures cujos ambientes capturados foram liberados. A coleta também é tentada
+no fim da execução principal, na liberação do runtime interpretado e quando o
+último worker termina. Se houver tarefas, geradores ou callbacks em execução,
+a coleta é adiada para evitar percorrer ambientes compartilhados durante uma
+execução concorrente.
+
+Esta fase não altera o formato BRC1 v1.8. O interpretador e a VM BRC1 utilizam a
+mesma política de preservação de raízes para closures.
+
+Limite: este não é ainda um GC geral ou compactador. Ciclos arbitrários de
+propriedade entre outros objetos compartilhados — por exemplo, uma instância
+que contém uma referência a si própria — ainda não são coletados por esta fase.
+
+Teste integrado: `runtime/tests/fase17_coleta_ciclos.br`, executado em fonte e
+BRC1 nos jobs Linux e Windows/MinGW. O teste verifica ciclos diretos, referências
+por lista, preservação de closures globais e coleta após remover a última raiz.
