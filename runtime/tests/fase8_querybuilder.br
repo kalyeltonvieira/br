@@ -14,8 +14,8 @@ sqlite_inserir("pessoas", {id: 4, nome: "Davi", idade: 41, cidade: "Marabá", de
 
 # Operadores numéricos, filtros combinados e ordenação.
 qIdade é consulta.nova("pessoas")
-consulta.filtrar(qIdade, {idade: {operador: "maior_igual", valor: 25}, cidade: {operador: "nao_igual", valor: "Belém"}})
-consulta.ordenar(qIdade, "idade", "DESC")
+qIdade é consulta.filtrar(qIdade, {idade: {operador: "maior_igual", valor: 25}, cidade: {operador: "nao_igual", valor: "Belém"}})
+qIdade é consulta.ordenar(qIdade, "idade", "DESC")
 resultadoIdade é consulta.executar(qIdade, banco)
 espere resultadoIdade.tamanho == 2
 espere resultadoIdade[0].nome == "Davi"
@@ -23,28 +23,28 @@ espere resultadoIdade[1].nome == "Bruno"
 
 # LIKE, IN, BETWEEN, OR e NULL são operadores permitidos e parametrizados.
 qOperadores é consulta.nova("pessoas")
-consulta.filtrar(qOperadores, {cidade: {operador: "em", valor: ["Belém", "Marabá"]}, idade: {operador: "entre", valor: [20, 30]}})
+qOperadores é consulta.filtrar(qOperadores, {cidade: {operador: "em", valor: ["Belém", "Marabá"]}, idade: {operador: "entre", valor: [20, 30]}})
 resultadoOperadores é consulta.executar(qOperadores, banco)
 espere resultadoOperadores.tamanho == 2
 espere resultadoOperadores[0].nome == "Ana"
 
 qOr é consulta.nova("pessoas")
-consulta.logica(qOr, "OU")
-consulta.filtrar(qOr, {nome: "Bruno", idade: {operador: "menor", valor: 23}})
+qOr é consulta.logica(qOr, "OU")
+qOr é consulta.filtrar(qOr, {nome: "Bruno", idade: {operador: "menor", valor: 23}})
 resultadoOr é consulta.executar(qOr, banco)
 espere resultadoOr.tamanho == 2
 
 qNulo é consulta.nova("pessoas")
-consulta.filtrar(qNulo, {apelido: nulo})
+qNulo é consulta.filtrar(qNulo, {apelido: nulo})
 espere consulta.executar(qNulo, banco).tamanho == 2
 
 # Seleção de colunas, alias, junção e colunas qualificadas.
 qJoin é consulta.nova("pessoas")
-consulta.usar_alias(qJoin, "p")
-consulta.selecionar_campos(qJoin, ["p.nome", "d.nome"])
-consulta.juntar(qJoin, "departamentos", "p.departamento_id", "d.id", "inner", "d")
-consulta.filtrar(qJoin, {"p.idade": {operador: "maior", valor: 25}})
-consulta.ordenar(qJoin, "p.nome", "ASC")
+qJoin é consulta.usar_alias(qJoin, "p")
+qJoin é consulta.selecionar_campos(qJoin, ["p.nome", "d.nome"])
+qJoin é consulta.juntar(qJoin, "departamentos", "p.departamento_id", "d.id", "inner", "d")
+qJoin é consulta.filtrar(qJoin, {"p.idade": {operador: "maior", valor: 25}})
+qJoin é consulta.ordenar(qJoin, "p.nome", "ASC")
 resultadoJoin é consulta.executar(qJoin, banco)
 espere resultadoJoin.tamanho == 3
 espere resultadoJoin[0].nome == "Ana"
@@ -52,9 +52,9 @@ espere resultadoJoin[0].nome_2 == "Engenharia"
 
 # Paginação com limite e deslocamento.
 qPagina é consulta.nova("pessoas")
-consulta.ordenar(qPagina, "id", "ASC")
-consulta.limitar(qPagina, 2)
-consulta.deslocar(qPagina, 1)
+qPagina é consulta.ordenar(qPagina, "id", "ASC")
+qPagina é consulta.limitar(qPagina, 2)
+qPagina é consulta.deslocar(qPagina, 1)
 pagina é consulta.executar(qPagina, banco)
 espere pagina.tamanho == 2
 espere pagina[0].nome == "Bruno"
@@ -62,25 +62,25 @@ espere pagina[1].nome == "Carla"
 
 # DISTINCT e GROUP BY permanecem na gramática estruturada.
 qDistinto é consulta.nova("pessoas")
-consulta.selecionar_campos(qDistinto, ["cidade"])
-consulta.distinto(qDistinto)
+qDistinto é consulta.selecionar_campos(qDistinto, ["cidade"])
+qDistinto é consulta.distinto(qDistinto)
 cidades é consulta.executar(qDistinto, banco)
 espere cidades.tamanho == 3
 
 qGrupo é consulta.nova("pessoas")
-consulta.selecionar_campos(qGrupo, ["cidade"])
-consulta.agrupar(qGrupo, "cidade")
+qGrupo é consulta.selecionar_campos(qGrupo, ["cidade"])
+qGrupo é consulta.agrupar(qGrupo, "cidade")
 grupos é consulta.executar(qGrupo, banco)
 espere grupos.tamanho == 3
 
 # Valores parecidos com SQL continuam sendo dados, nunca SQL executável.
 qInjecao é consulta.nova("pessoas")
-consulta.filtrar(qInjecao, {nome: "' OR 1=1 --"})
+qInjecao é consulta.filtrar(qInjecao, {nome: "' OR 1=1 --"})
 espere consulta.executar(qInjecao, banco).tamanho == 0
 
 # Direções e operadores inválidos são rejeitados.
 qInvalida é consulta.nova("pessoas")
-consulta.ordenar(qInvalida, "nome", "DESC; DROP TABLE pessoas")
+qInvalida é consulta.ordenar(qInvalida, "nome", "DESC; DROP TABLE pessoas")
 erroCapturado é falso
 tente
     consulta.executar(qInvalida, banco)

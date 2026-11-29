@@ -177,12 +177,12 @@ Exemplo:
 importar "../lib/querybuilder" como consulta
 
 q é consulta.nova("usuarios")
-consulta.filtrar(q, {
+q é consulta.filtrar(q, {
     idade: {operador: "maior_igual", valor: 18},
     cidade: "Belém"
 })
-consulta.ordenar(q, "idade", "DESC")
-consulta.limitar(q, 20)
+q é consulta.ordenar(q, "idade", "DESC")
+q é consulta.limitar(q, 20)
 usuarios é consulta.executar(q, "dados.sqlite")
 ```
 

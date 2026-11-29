@@ -11,9 +11,9 @@ com filtros, joins e paginação sem interpolar valores de usuário no SQL.
 importar "../lib/querybuilder" como consulta
 
 q é consulta.nova("usuarios")
-consulta.filtrar(q, {idade: {operador: "maior_igual", valor: 18}})
-consulta.ordenar(q, "idade", "DESC")
-consulta.limitar(q, 20)
+q é consulta.filtrar(q, {idade: {operador: "maior_igual", valor: 18}})
+q é consulta.ordenar(q, "idade", "DESC")
+q é consulta.limitar(q, 20)
 linhas é consulta.executar(q, "dados.sqlite")
 ```
 
