@@ -2750,6 +2750,7 @@ private:
                 fn->corpoAST = no;
                 definirVariavel(no->nome, Valor::criarFuncao(fn));
                 if (ambienteLexicoAtivo) *ambienteLexicoAtivo = escopos;
+                GerenciadorMemoriaBR::registrar(fn);
                 return Valor::criarNulo();
             }
             case NO_CLASSE: {
@@ -2829,6 +2830,7 @@ private:
                     NoAST* instrucaoPtr = instrucao.get();
                     futuros.push_back(std::async(std::launch::async,
                         [instrucaoPtr, ambiente, cacheModulos, base]() mutable {
+                            GuardaTrabalhadorBR guardaTrabalhador;
                             VMBR trabalhador(base);
                             trabalhador.escopos = ambiente;
                             trabalhador.modulos = cacheModulos;
@@ -2898,6 +2900,7 @@ private:
             if (receptor) receptorCopia = *receptor;
             auto gerador = std::make_shared<GeradorBR>();
             gerador->produtor = [fn, argumentos, ambiente, captura, cache, base, linha, receptorCopia](GeradorBR* estado) mutable {
+                GuardaTrabalhadorBR guardaTrabalhador;
                 VMBR trabalhador(base);
                 trabalhador.escopos = captura ? *captura : ambiente;
                 trabalhador.ambienteLexicoAtivo = captura;
@@ -2918,6 +2921,7 @@ private:
             if (receptor) receptorCopia = *receptor;
             tarefa->futuro = std::async(std::launch::async,
                 [fn, argumentos, ambiente, captura, cache, base, linha, receptorCopia]() mutable {
+                    GuardaTrabalhadorBR guardaTrabalhador;
                     VMBR trabalhador(base);
                     trabalhador.escopos = captura ? *captura : ambiente;
                     trabalhador.ambienteLexicoAtivo = captura;
@@ -3007,6 +3011,8 @@ private:
     }
     
     Valor chamarFuncao(const std::string& nome, std::vector<Valor>& args, int linha) {
+        if (nome == "coletar_lixo" && args.empty())
+            return Valor::criarInteiro(static_cast<int64_t>(GerenciadorMemoriaBR::coletarFuncoesInterpretadas()));
         Valor resultadoSQLite;
         if(chamarBuiltinSQLite(nome,args,resultadoSQLite)) return resultadoSQLite;
 
@@ -3506,7 +3512,11 @@ public:
     }
     
     Valor executar(NoAST* ast) {
-        try { return executarNo(ast); }
+        try {
+            Valor resultado = executarNo(ast);
+            (void)GerenciadorMemoriaBR::coletarFuncoesInterpretadas();
+            return resultado;
+        }
         catch (const RetornoBR&) {
             throw ErroRuntime("'devolva' não pode ser usado fora de uma função ou tarefa");
         }
