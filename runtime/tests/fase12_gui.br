@@ -18,12 +18,8 @@ espere gui.adicionar_campo("nome", "", 16, 52, 280)
 espere gui.definir_valor_campo("nome", "Maria")
 espere gui.obter_valor_campo("nome") == "Maria"
 
-espere gui.adicionar_botao_ao_clicar(
-    "salvar", "Salvar", 16, 100, "evento_salvar"
-)
-espere gui.adicionar_botao_ao_clicar(
-    "cancelar", "Cancelar", 148, 100, "evento_cancelar"
-)
+espere gui.adicionar_botao_ao_clicar("salvar", "Salvar", 16, 100, "evento_salvar")
+espere gui.adicionar_botao_ao_clicar("cancelar", "Cancelar", 148, 100, "evento_cancelar")
 espere gui.acionar_botao("salvar")
 espere gui.acionar_botao("cancelar")
 espere nao gui.acionar_botao("nao_existe")
