@@ -884,7 +884,7 @@ struct GuardaPilhaValoresBR {
 
 enum TipoNo {
     NO_PROGRAMA, NO_BLOCO, NO_NUMERO_INT, NO_NUMERO_DEC, NO_TEXTO_LITERAL,
-    NO_BOOLEANO, NO_NULO, NO_IDENTIFICADOR,
+    NO_TEXTO_INTERPOLADO, NO_BOOLEANO, NO_NULO, NO_IDENTIFICADOR,
     NO_ATRIBUICAO, NO_DECLARACAO, NO_CONSTANTE,
     NO_OPERACAO_BINARIA, NO_OPERACAO_UNARIA,
     NO_CHAMADA_FUNCAO, NO_CHAMADA_METODO,
@@ -1246,6 +1246,14 @@ public:
         return programa;
     }
     
+    std::unique_ptr<NoAST> parseExpressaoIsolada() {
+        if (verificar(FIM_DE_ARQUIVO)) ErroSintaxe("Expressão interpolada vazia");
+        auto resultado = expressao();
+        pularNovasLinhas();
+        if (!verificar(FIM_DE_ARQUIVO)) ErroSintaxe("Texto inesperado após expressão interpolada");
+        return resultado;
+    }
+
     bool temErros() const { return !erros.empty(); }
     std::vector<std::string> getErros() const { return erros; }
 };
@@ -1455,27 +1463,33 @@ std::unique_ptr<NoAST> ParserBR::primario() {
     if (verificarPalavra("falso")) { avancarToken(); auto no = criarNo(NO_BOOLEANO); no->valBooleano = false; return no; }
     if (verificar(TEXTO)) { auto no = criarNo(NO_TEXTO_LITERAL); no->valTexto = avancarToken().valor; return no; }
     if (verificar(FSTRING)) {
-        auto no = criarNo(NO_TEXTO_LITERAL);
-        std::string fstr = avancarToken().valor;
-        std::string resultado;
+        auto no = criarNo(NO_TEXTO_INTERPOLADO);
+        const std::string fstr = avancarToken().valor;
         size_t pos = 0;
         while (pos < fstr.size()) {
-            size_t inicio = fstr.find("${", pos);
+            const size_t inicio = fstr.find("${", pos);
             if (inicio == std::string::npos) {
-                resultado += fstr.substr(pos);
+                if (pos < fstr.size()) {
+                    auto literal = std::make_unique<NoAST>(NO_TEXTO_LITERAL, no->linha, no->coluna);
+                    literal->valTexto = fstr.substr(pos);
+                    no->filhos.push_back(std::move(literal));
+                }
                 break;
             }
-            resultado += fstr.substr(pos, inicio - pos);
-            size_t fim = fstr.find("}", inicio);
-            if (fim == std::string::npos) {
-                resultado += fstr.substr(inicio);
-                break;
+            if (inicio > pos) {
+                auto literal = std::make_unique<NoAST>(NO_TEXTO_LITERAL, no->linha, no->coluna);
+                literal->valTexto = fstr.substr(pos, inicio - pos);
+                no->filhos.push_back(std::move(literal));
             }
-            std::string expr = fstr.substr(inicio + 2, fim - inicio - 2);
-            resultado += "${" + expr + "}";
+            const size_t fim = fstr.find("}", inicio + 2);
+            if (fim == std::string::npos)
+                ErroSintaxe("F-string sem fechamento '}' na interpolação");
+            const std::string codigoExpr = fstr.substr(inicio + 2, fim - inicio - 2);
+            LexerBR lexerExpr(codigoExpr);
+            ParserBR parserExpr(lexerExpr.tokenizar());
+            no->filhos.push_back(parserExpr.parseExpressaoIsolada());
             pos = fim + 1;
         }
-        no->valTexto = resultado;
         return no;
     }
     if (verificar(INTEIRO)) { auto no = criarNo(NO_NUMERO_INT); no->valInteiro = std::stoll(avancarToken().valor); return no; }
@@ -2007,6 +2021,12 @@ private:
             case NO_NUMERO_INT: return Valor::criarInteiro(no->valInteiro);
             case NO_NUMERO_DEC: return Valor::criarDecimal(no->valDecimal);
             case NO_TEXTO_LITERAL: return Valor::criarTexto(no->valTexto);
+            case NO_TEXTO_INTERPOLADO: {
+                std::string resultado;
+                for (const auto& parte : no->filhos)
+                    if (parte) resultado += executarNo(parte.get()).paraTexto();
+                return Valor::criarTexto(resultado);
+            }
             case NO_BOOLEANO: return Valor::criarBooleano(no->valBooleano);
             case NO_NULO: return Valor::criarNulo();
             case NO_IDENTIFICADOR: {
@@ -3495,6 +3515,13 @@ void CompiladorBRC1::expr(const NoAST*n){
         case NO_NUMERO_INT:opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(n->valInteiro))));return;
         case NO_NUMERO_DEC:opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarDecimal(n->valDecimal))));return;
         case NO_TEXTO_LITERAL:opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarTexto(n->valTexto))));return;
+        case NO_TEXTO_INTERPOLADO:
+            opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarTexto(""))));
+            for(const auto& parte:n->filhos) {
+                if(!parte)falha(n,"parte ausente na interpolação de texto");
+                expr(parte.get());op(BC_ADD);
+            }
+            return;
         case NO_BOOLEANO:opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarBooleano(n->valBooleano))));return;
         case NO_NULO:opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));return;
         case NO_IDENTIFICADOR:opArg(BC_LOAD,static_cast<uint32_t>(texto(nomeGlobal(n->nome))));return;
