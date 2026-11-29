@@ -1,0 +1,62 @@
+explicacao
+    Interface BR para a GUI nativa do runtime.
+    No Windows, cria controles Win32 reais; em outras plataformas, oferece
+    um backend de diagnóstico para permitir testes sem janela gráfica.
+    Uma janela principal por processo.
+fim
+
+funcao nome
+    devolva "gui"
+fim
+
+funcao descricao
+    devolva "Interface gráfica nativa com janelas, botões, campos e rótulos"
+fim
+
+funcao versao
+    devolva "1.0.0"
+fim
+
+funcao criar_janela recebendo titulo e largura e altura
+    devolva gui_criar_janela(titulo, largura, altura)
+fim
+
+funcao adicionar_botao recebendo id e texto e x e y
+    devolva gui_adicionar_botao(id, texto, x, y)
+fim
+
+funcao adicionar_botao_ao_clicar recebendo id e texto e x e y e manipulador
+    devolva gui_adicionar_botao(id, texto, x, y, manipulador)
+fim
+
+funcao adicionar_campo recebendo id e texto e x e y e largura
+    devolva gui_adicionar_campo(id, texto, x, y, largura)
+fim
+
+funcao adicionar_rotulo recebendo id e texto e x e y
+    devolva gui_adicionar_rotulo(id, texto, x, y)
+fim
+
+funcao obter_valor_campo recebendo id
+    devolva gui_obter_valor_campo(id)
+fim
+
+funcao definir_valor_campo recebendo id e valor
+    devolva gui_definir_valor_campo(id, valor)
+fim
+
+funcao acionar_botao recebendo id
+    devolva gui_acionar_botao(id)
+fim
+
+funcao esta_visivel
+    devolva gui_esta_visivel()
+fim
+
+funcao mostrar
+    devolva gui_mostrar()
+fim
+
+funcao fechar
+    devolva gui_fechar()
+fim
