@@ -124,6 +124,8 @@ jobs:
           ./bin/br compilar runtime/tests/fase11_websocket.br -o build/fase11_websocket.brc
           ./bin/br --quiet build/fase11_websocket.brc > bytecode-fase11.out
           diff -u source-fase11.out bytecode-fase11.out
+          grep -F "Fase 11:" source-fase11.out
+          grep -F "Fase 11:" bytecode-fase11.out
 
   runtime-nativo-windows:
     runs-on: windows-latest
@@ -294,3 +296,5 @@ jobs:
           $sourceFase11Texto = [string]::Join("`n", @($sourceFase11 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
           $bytecodeFase11Texto = [string]::Join("`n", @($bytecodeFase11 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
           if ($sourceFase11Texto -cne $bytecodeFase11Texto) { throw "A saída da Fase 11 BR e BRC1 divergiu" }
+          if ($sourceFase11Texto -notmatch "Fase 11:") { throw "O teste WebSocket interpretado não concluiu" }
+          if ($bytecodeFase11Texto -notmatch "Fase 11:") { throw "O teste WebSocket BRC1 não concluiu" }
