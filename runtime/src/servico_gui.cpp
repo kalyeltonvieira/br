@@ -292,6 +292,7 @@ bool ServicoGUI::acionarBotao(const std::string& id) {
     for (const auto& componente : componentes) {
         if (!componente || componente->id != id || componente->tipo != "botao")
             continue;
+        std::cerr << "[GUI DEBUG trigger] id=" << id << " callback=" << static_cast<bool>(componente->aoClicar) << std::endl;
         if (!componente->aoClicar) return false;
         componente->aoClicar();
         return true;
