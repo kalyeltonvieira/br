@@ -141,6 +141,13 @@ jobs:
           grep -F "Fase 13: operadores e curto-circuito" source-fase13.out
           grep -F "Fase 13: operadores e curto-circuito" bytecode-fase13.out
 
+          ./bin/br --quiet runtime/tests/fase14_interpolacao_dinamica.br > source-fase14.out
+          ./bin/br compilar runtime/tests/fase14_interpolacao_dinamica.br -o build/fase14_interpolacao_dinamica.brc
+          ./bin/br --quiet build/fase14_interpolacao_dinamica.brc > bytecode-fase14.out
+          diff -u source-fase14.out bytecode-fase14.out
+          grep -F "Fase 14: interpolação dinâmica aprovada" source-fase14.out
+          grep -F "Fase 14: interpolação dinâmica aprovada" bytecode-fase14.out
+
   runtime-nativo-windows:
     runs-on: windows-latest
     steps:
@@ -336,3 +343,15 @@ jobs:
           if ($sourceFase13Texto -cne $bytecodeFase13Texto) { throw "A saída lógica da Fase 13 BR e BRC1 divergiu" }
           if ($sourceFase13Texto -notmatch "Fase 13: operadores e curto-circuito") { throw "O teste lógico interpretado não concluiu" }
           if ($bytecodeFase13Texto -notmatch "Fase 13: operadores e curto-circuito") { throw "O teste lógico BRC1 não concluiu" }
+
+          $sourceFase14 = & .\\bin\\br.exe --quiet runtime\\tests\\fase14_interpolacao_dinamica.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 14 falhou" }
+          & .\\bin\\br.exe compilar runtime\\tests\\fase14_interpolacao_dinamica.br -o build\\fase14_interpolacao_dinamica.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 14 falhou" }
+          $bytecodeFase14 = & .\\bin\\br.exe --quiet build\\fase14_interpolacao_dinamica.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 14 falhou" }
+          $sourceFase14Texto = [string]::Join("`n", @($sourceFase14 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase14Texto = [string]::Join("`n", @($bytecodeFase14 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase14Texto -cne $bytecodeFase14Texto) { throw "A saída interpolada da Fase 14 BR e BRC1 divergiu" }
+          if ($sourceFase14Texto -notmatch "Fase 14: interpolação dinâmica aprovada") { throw "O teste interpolado interpretado não concluiu" }
+          if ($bytecodeFase14Texto -notmatch "Fase 14: interpolação dinâmica aprovada") { throw "O teste interpolado BRC1 não concluiu" }
