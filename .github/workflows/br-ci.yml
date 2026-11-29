@@ -148,6 +148,13 @@ jobs:
           grep -F "Fase 14: interpolação dinâmica aprovada" source-fase14.out
           grep -F "Fase 14: interpolação dinâmica aprovada" bytecode-fase14.out
 
+          ./bin/br --quiet runtime/tests/fase15_geradores_lazy.br > source-fase15.out
+          ./bin/br compilar runtime/tests/fase15_geradores_lazy.br -o build/fase15_geradores_lazy.brc
+          ./bin/br --quiet build/fase15_geradores_lazy.brc > bytecode-fase15.out
+          diff -u source-fase15.out bytecode-fase15.out
+          grep -F "Fase 15: geradores lazy aprovados" source-fase15.out
+          grep -F "Fase 15: geradores lazy aprovados" bytecode-fase15.out
+
   runtime-nativo-windows:
     runs-on: windows-latest
     steps:
@@ -355,3 +362,15 @@ jobs:
           if ($sourceFase14Texto -cne $bytecodeFase14Texto) { throw "A saída interpolada da Fase 14 BR e BRC1 divergiu" }
           if ($sourceFase14Texto -notmatch "Fase 14: interpolação dinâmica aprovada") { throw "O teste interpolado interpretado não concluiu" }
           if ($bytecodeFase14Texto -notmatch "Fase 14: interpolação dinâmica aprovada") { throw "O teste interpolado BRC1 não concluiu" }
+
+          $sourceFase15 = & .\\bin\\br.exe --quiet runtime\\tests\\fase15_geradores_lazy.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 15 falhou" }
+          & .\\bin\\br.exe compilar runtime\\tests\\fase15_geradores_lazy.br -o build\\fase15_geradores_lazy.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 15 falhou" }
+          $bytecodeFase15 = & .\\bin\\br.exe --quiet build\\fase15_geradores_lazy.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 15 falhou" }
+          $sourceFase15Texto = [string]::Join("`n", @($sourceFase15 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase15Texto = [string]::Join("`n", @($bytecodeFase15 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase15Texto -cne $bytecodeFase15Texto) { throw "A saída dos geradores lazy da Fase 15 BR e BRC1 divergiu" }
+          if ($sourceFase15Texto -notmatch "Fase 15: geradores lazy aprovados") { throw "O teste lazy interpretado não concluiu" }
+          if ($bytecodeFase15Texto -notmatch "Fase 15: geradores lazy aprovados") { throw "O teste lazy BRC1 não concluiu" }
