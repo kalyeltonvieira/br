@@ -487,7 +487,8 @@ static std::string montarConsultaEstruturadaSQLite(const Valor& consulta,std::ve
         for(size_t i=0;i<ordenar.lista.size();++i) {
             const auto& ordem=ordenar.lista[i];
             if(ordem.tipo!=VAL_REGISTRO) throw std::runtime_error("Cada ordenação deve ser um registro");
-            const std::string campo=textoCampoConsultaSQLite(ordem,"campo","",true);
+            std::string campo=textoCampoConsultaSQLite(ordem,"campo");
+            if(campo.empty()) campo=textoCampoConsultaSQLite(ordem,"coluna","",true);
             std::string direcao=textoCampoConsultaSQLite(ordem,"direcao","ASC");
             std::transform(direcao.begin(),direcao.end(),direcao.begin(),
                 [](unsigned char c){return static_cast<char>(std::tolower(c));});
