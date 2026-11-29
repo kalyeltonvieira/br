@@ -232,9 +232,17 @@ struct ClosureBRC1 {
 };
 
 static std::atomic<size_t> brTrabalhadoresAtivos{0};
+static size_t coletarCiclosInterpretadorBR();
+static size_t coletarCiclosBRC1BR();
 struct GuardaTrabalhadorBR {
     GuardaTrabalhadorBR() { brTrabalhadoresAtivos.fetch_add(1, std::memory_order_relaxed); }
-    ~GuardaTrabalhadorBR() { brTrabalhadoresAtivos.fetch_sub(1, std::memory_order_relaxed); }
+    ~GuardaTrabalhadorBR() {
+        const size_t anteriores=brTrabalhadoresAtivos.fetch_sub(1, std::memory_order_acq_rel);
+        if (anteriores==1) {
+            (void)coletarCiclosInterpretadorBR();
+            (void)coletarCiclosBRC1BR();
+        }
+    }
     GuardaTrabalhadorBR(const GuardaTrabalhadorBR&) = delete;
     GuardaTrabalhadorBR& operator=(const GuardaTrabalhadorBR&) = delete;
 };
@@ -427,6 +435,9 @@ public:
         return coletadas;
     }
 };
+
+static size_t coletarCiclosInterpretadorBR() { return GerenciadorMemoriaBR::coletarFuncoesInterpretadas(); }
+static size_t coletarCiclosBRC1BR() { return GerenciadorMemoriaBR::coletarClosuresBRC1(); }
 
 static Valor mapaHTTPParaRegistro(const std::map<std::string, std::string>& mapa) {
     Valor registro = Valor::criarRegistro();
@@ -3040,6 +3051,7 @@ private:
                 const auto modulosClique = modulos;
                 const std::string baseClique = diretorioBase;
                 acao = [manipulador, ambienteClique, modulosClique, baseClique]() {
+                    GuardaTrabalhadorBR guardaTrabalhador;
                     VMBR trabalhador(baseClique);
                     trabalhador.escopos = ambienteClique;
                     trabalhador.modulos = modulosClique;
@@ -3509,6 +3521,13 @@ private:
 public:
     VMBR(const std::string& baseDir = "") : callDepth(0), diretorioBase(baseDir) {
         escopos.push_back({});
+    }
+    ~VMBR() {
+        ambienteLexicoAtivo.reset();
+        escopos.clear();
+        modulos.clear();
+        if (brTrabalhadoresAtivos.load(std::memory_order_acquire)==0)
+            (void)GerenciadorMemoriaBR::coletarFuncoesInterpretadas();
     }
     
     Valor executar(NoAST* ast) {
@@ -4417,6 +4436,7 @@ class VMBRC1 {
                 VMBRC1 modelo=*this;
                 const auto ambienteClique=globals;
                 acao=[modelo,ambienteClique,nomeEvento]() mutable {
+                    GuardaTrabalhadorBR guardaTrabalhador;
                     VMBRC1 trabalhador=modelo;
                     auto ambienteEvento=ambienteClique;
                     (void)trabalhador.chamar(nomeEvento,{},ambienteEvento);
@@ -4980,7 +5000,7 @@ public:
         validar(principal,constantes.size(),modulos.size());
         estadoModulos.assign(modulos.size(),0);
     }
-    void executar(){std::map<std::string,Valor>g;estadoModulos.assign(modulos.size(),0);executar(principal,g,nullptr,false);(void)GerenciadorMemoriaBR::coletarClosuresBRC1();}
+    void executar(){std::map<std::string,Valor>g;estadoModulos.assign(modulos.size(),0);executar(principal,g,nullptr,false);g.clear();(void)GerenciadorMemoriaBR::coletarClosuresBRC1();}
 };
 
 // ===================== HTTP SERVER =====================
