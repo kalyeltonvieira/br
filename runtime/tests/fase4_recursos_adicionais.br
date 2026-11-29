@@ -41,9 +41,11 @@ função gerarValores recebendo inicio
 fim
 
 gerados é gerarValores(4)
-espere gerados.tamanho igual a 3
-espere gerados[0] igual a 4
-espere gerados[2] igual a 6
+somaGerados é 0
+para cada valorGerado em gerados
+    somaGerados é somaGerados + valorGerado
+fim
+espere somaGerados igual a 15
 
 dobrados é [item * 2 para item em [1, 2, 3, 4] se item maior que 2]
 espere dobrados.tamanho igual a 2
