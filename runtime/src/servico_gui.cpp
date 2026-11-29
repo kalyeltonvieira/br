@@ -325,8 +325,9 @@ void ServicoGUI::fechar() {
 #ifdef _WIN32
     if (hwndPrincipal) {
         HWND janela = hwndPrincipal;
-        hwndPrincipal = nullptr;
         DestroyWindow(janela);
+        // WM_DESTROY zera o handle e encerra o loop de mensagens quando ativo.
+        if (hwndPrincipal == janela) hwndPrincipal = nullptr;
     }
 #endif
     janelaVisivel = false;
