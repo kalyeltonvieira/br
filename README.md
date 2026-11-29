@@ -1,5 +1,5 @@
 # Linguagem BR - Programação em Português Brasileiro
-**Runtime C++ nativo — BRC1 v1.7** | **Validado em Linux e Windows**
+**Runtime C++ nativo — BRC1 v1.8** | **Validado em Linux e Windows**
 
 ---
 
@@ -906,12 +906,13 @@ Sem chaves `{}` ou ponto e vírgula `;`. A indentação define o escopo.
 - [x] **SQLite nativo no runtime C++** (`runtime/src/sqlite_servico.cpp`)
 - [~] **Backend GUI Qt experimental** (`runtime/include/servico_gui_qt.h/cpp`): código presente, mas ainda não integrado ao build oficial.
 - [x] **GUI nativa Win32 integrada ao interpretador e BRC1** (`runtime/lib/gui.br`, `runtime/src/servico_gui.cpp`): janelas, botões com callbacks, campos de texto e rótulos; backend visual Windows, stub headless nas demais plataformas.
-- [x] **Compilador e VM BRC1 v1.7 no runtime oficial** (`CompiladorBRC1`/`VMBRC1` em `runtime/src/main.cpp`): subconjunto validado em Linux e Windows; veja os limites em `runtime/README.md`.
-- [x] **Compilador BRC1 CLI** (`br compilar arquivo.br -o arquivo.brc`): integrado ao lexer/parser C++ oficial; inclui módulos seletivos/aninhados, async/await, geradores preguiçosos, comprehensions, exceções, contexto, listas mutáveis e execução paralela com snapshots.
+- [x] **Compilador e VM BRC1 v1.8 no runtime oficial** (`CompiladorBRC1`/`VMBRC1` em `runtime/src/main.cpp`): subconjunto validado em Linux e Windows; veja os limites em `runtime/README.md`.
+- [x] **Compilador BRC1 CLI** (`br compilar arquivo.br -o arquivo.brc`): integrado ao lexer/parser C++ oficial; inclui módulos seletivos/aninhados, async/await, geradores preguiçosos, closures léxicas, comprehensions, exceções, contexto, listas mutáveis e execução paralela com snapshots.
 - [x] **Fase 13 — lógica booleana com curto-circuito** (`runtime/src/main.cpp`, `runtime/tests/fase13_logica_curto_circuito.br`): `não`, `e`, `ou`, precedência e avaliação preguiçosa idênticas no interpretador e no BRC1.
 - [x] **Fase 14 — interpolação dinâmica de strings** (`runtime/src/main.cpp`, `runtime/tests/fase14_interpolacao_dinamica.br`): expressões `${...}` são avaliadas no escopo atual, com equivalência entre interpretador e BRC1.
 - [x] **Fase 15 — geradores preguiçosos** (`runtime/src/main.cpp`, `runtime/tests/fase15_geradores_lazy.br`): corpo iniciado sob demanda, pausa em cada `yield`, retomada sob solicitação e `para cada` no interpretador/BRC1.
-- [ ] **Cobertura integral da linguagem no BRC1**: decorators, closures, scheduler cooperativo, cancelamento de tarefas e outras construções restantes ainda não estão no subconjunto compilado.
+- [x] **Fase 16 — closures léxicas** (`runtime/src/main.cpp`, `runtime/tests/fase16_closures_lexicas.br`): funções internas capturam ambientes, compartilham variáveis mutáveis e podem ser retornadas e chamadas como valores no interpretador/BRC1.
+- [ ] **Cobertura integral da linguagem no BRC1**: decorators, pattern matching, scheduler cooperativo, cancelamento de tarefas e outras construções restantes ainda não estão no subconjunto compilado.
 - [x] **IA de execução nativa** (`runtime/include/servico_ia.h/cpp`)
 - [x] **Agentes autônomos persistentes** (integrado no serviço IA)
 - [x] **Geração de código por IA** (funções no serviço IA)
@@ -962,5 +963,5 @@ Criado com ❤️ para a comunidade brasileira de programação.
 ---
 
 **Última atualização**: 29/11/2026  
-**Runtime**: C++17 nativo, fases 1 a 15 (recursos com diferentes níveis de integração).  
-**Status**: BRC1 v1.7 é um subconjunto documentado da linguagem. As fases 1 a 15 passaram no CI Linux e Windows/MinGW; a fase 12 integra GUI Win32, a fase 13 alinha operadores lógicos, a fase 14 adiciona interpolação dinâmica e a fase 15 implementa geradores preguiçosos entre interpretador e BRC1 ([execução validada](https://github.com/kalyeltonvieira/br/actions/runs/46229407231)).
+**Runtime**: C++17 nativo, fases 1 a 16 (recursos com diferentes níveis de integração).  
+**Status**: BRC1 v1.8 é um subconjunto documentado da linguagem. As fases 1 a 16 são executadas no CI Linux e Windows/MinGW; a fase 12 integra GUI Win32, a fase 13 alinha operadores lógicos, a fase 14 adiciona interpolação dinâmica, a fase 15 implementa geradores preguiçosos e a fase 16 adiciona closures léxicas.
