@@ -61,9 +61,15 @@ echo Linkando runtime...
 g++ build\runtime\main.o build\runtime\servico_arquivo.o build\runtime\servico_rede.o build\runtime\servico_gui.o -o bin\br.exe -L"%MINGW_ROOT%\lib" -lws2_32 -luser32 -lgdi32 -lsqlite3
 if errorlevel 1 goto :erro
 
-echo Copiando biblioteca SQLite para bin...
+echo Copiando bibliotecas nativas para bin...
 copy /Y "%SQLITE_DLL%" "bin\libsqlite3-0.dll" >nul
 if errorlevel 1 goto :erro
+for %%F in (libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll zlib1.dll) do (
+    if exist "%MINGW_BIN%%%F" (
+        copy /Y "%MINGW_BIN%%%F" "bin\%%F" >nul
+        if errorlevel 1 goto :erro
+    )
+)
 
 echo.
 echo Build concluido: bin\br.exe

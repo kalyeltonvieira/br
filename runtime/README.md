@@ -12,7 +12,8 @@ de desenvolvimento antes de compilar:
 - Ubuntu/Debian: `sudo apt-get install build-essential libsqlite3-dev`
 - Windows/MSYS2 MINGW64: `pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-sqlite3`
 
-No Windows, `build.bat` copia `libsqlite3-0.dll` para `bin`, junto ao executável.
+No Windows, `build.bat` copia `libsqlite3-0.dll` e as DLLs de runtime MinGW
+necessárias para `bin`, mantendo as versões compatíveis com o compilador utilizado.
 
 ## Construção
 
