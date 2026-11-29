@@ -224,6 +224,7 @@ a saída:
   ping/pong e encerramento.
 - `runtime/tests/fase12_gui.br`: janela, rótulos, campos editáveis, callbacks de botões
   e equivalência entre interpretador e BRC1.
+- `runtime/tests/fase14_interpolacao_dinamica.br`: expressões interpoladas avaliadas no escopo atual e equivalência entre interpretador e BRC1.
 - `runtime/tests/fase13_logica_curto_circuito.br`: precedência lógica, `nao`, `e`, `ou`, curto-circuito e equivalência entre interpretador e BRC1.
 - `runtime/tests/fase1_nativa.br`: runtime nativo e serviços.
 
@@ -317,3 +318,18 @@ condicionais para preservar a mesma ordem e os mesmos efeitos colaterais.
 
 Teste integrado: `runtime/tests/fase13_logica_curto_circuito.br`, executado em
 source e BRC1 no CI Linux e Windows/MinGW.
+
+
+## Fase 14: interpolação dinâmica de strings
+
+Strings que contenham `${expressao}` são analisadas como interpolação dinâmica.
+Cada expressão interna usa a gramática normal da BR e é avaliada uma única vez
+quando a string é criada, no escopo ativo. O resultado é convertido com a mesma
+representação textual usada por `mostre`, incluindo booleanos e `nulo`.
+
+O interpretador concatena os segmentos de texto com os valores avaliados. O
+compilador BRC1 compila cada expressão e combina os segmentos com a operação de
+concatenação da VM. Isso mantém a saída idêntica entre código-fonte e bytecode.
+
+Teste integrado: `runtime/tests/fase14_interpolacao_dinamica.br`, executado no
+interpretador e no BRC1 em Linux e Windows/MinGW pelo workflow `BR CI`.
