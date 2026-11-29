@@ -910,7 +910,7 @@ Sem chaves `{}` ou ponto e vírgula `;`. A indentação define o escopo.
 - [x] **Compilador BRC1 CLI** (`br compilar arquivo.br -o arquivo.brc`): integrado ao lexer/parser C++ oficial; inclui módulos seletivos/aninhados, async/await, generators eager, comprehensions, exceções, contexto, listas mutáveis e execução paralela com snapshots.
 - [x] **Fase 13 — lógica booleana com curto-circuito** (`runtime/src/main.cpp`, `runtime/tests/fase13_logica_curto_circuito.br`): `não`, `e`, `ou`, precedência e avaliação preguiçosa idênticas no interpretador e no BRC1.
 - [x] **Fase 14 — interpolação dinâmica de strings** (`runtime/src/main.cpp`, `runtime/tests/fase14_interpolacao_dinamica.br`): expressões `${...}` são avaliadas no escopo atual, com equivalência entre interpretador e BRC1.
-- [ ] **Cobertura integral da linguagem no BRC1**: decorators, f-strings, generators lazy, scheduler cooperativo, cancelamento de tarefas, break/continue e outras construções restantes ainda não estão no subconjunto compilado.
+- [ ] **Cobertura integral da linguagem no BRC1**: decorators, generators lazy, closures, scheduler cooperativo, cancelamento de tarefas, break/continue e outras construções restantes ainda não estão no subconjunto compilado.
 - [x] **IA de execução nativa** (`runtime/include/servico_ia.h/cpp`)
 - [x] **Agentes autônomos persistentes** (integrado no serviço IA)
 - [x] **Geração de código por IA** (funções no serviço IA)
