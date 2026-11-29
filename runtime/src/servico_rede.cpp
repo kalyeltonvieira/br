@@ -990,7 +990,7 @@ bool ServicoRede::iniciar_servidor(int servidor_id) {
     servidor->rodando = true;
     servidor->thread_aceitacao = std::thread(threadAceitacao, servidor);
     
-    std::cout << "[Rede BR] Servidor HTTP rodando em http://localhost:" << servidor->porta << std::endl;
+    std::cerr << "[Rede BR] Servidor HTTP rodando em http://localhost:" << servidor->porta << std::endl;
     return true;
 }
 
