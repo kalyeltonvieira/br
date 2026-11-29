@@ -224,6 +224,7 @@ a saída:
   ping/pong e encerramento.
 - `runtime/tests/fase12_gui.br`: janela, rótulos, campos editáveis, callbacks de botões
   e equivalência entre interpretador e BRC1.
+- `runtime/tests/fase13_logica_curto_circuito.br`: precedência lógica, `nao`, `e`, `ou`, curto-circuito e equivalência entre interpretador e BRC1.
 - `runtime/tests/fase1_nativa.br`: runtime nativo e serviços.
 
 O workflow `BR CI` valida o build e a equivalência BRC1 em Linux e Windows/MinGW,
@@ -302,3 +303,17 @@ responsivos, menus e controles avançados permanecem pendentes.
 
 O CI executa `runtime/tests/fase12_gui.br` em source e BRC1 nos jobs Linux e
 Windows/MinGW e compara as saídas.
+
+
+## Fase 13: operadores lógicos e curto-circuito
+
+A gramática reconhece `nao` como negação unária, `e` como conjunção e
+`ou` como disjunção. A precedência é `nao`, comparação/aritmética, `e`,
+`ou`. Os operadores binários retornam booleanos.
+
+A avaliação é curta: `falso e X` não avalia `X`, e `verdadeiro ou X`
+também não. O interpretador implementa a regra diretamente; o BRC1 gera desvios
+condicionais para preservar a mesma ordem e os mesmos efeitos colaterais.
+
+Teste integrado: `runtime/tests/fase13_logica_curto_circuito.br`, executado em
+source e BRC1 no CI Linux e Windows/MinGW.
