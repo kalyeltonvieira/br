@@ -17,36 +17,36 @@ funcao versao
     devolva "1.0.0"
 fim
 
-funcao criar_janela recebendo titulo e largura e altura
-    devolva gui_criar_janela(titulo, largura, altura)
+funcao criar_janela recebendo nomeJanela e larguraPx e alturaPx
+    devolva gui_criar_janela(nomeJanela, larguraPx, alturaPx)
 fim
 
-funcao adicionar_botao recebendo id e texto e x e y
-    devolva gui_adicionar_botao(id, texto, x, y)
+funcao adicionar_botao recebendo idControle e rotuloTexto e posX e posY
+    devolva gui_adicionar_botao(idControle, rotuloTexto, posX, posY)
 fim
 
-funcao adicionar_botao_ao_clicar recebendo id e texto e x e y e manipulador
-    devolva gui_adicionar_botao(id, texto, x, y, manipulador)
+funcao adicionar_botao_ao_clicar recebendo idControle e rotuloTexto e posX e posY e funcaoEvento
+    devolva gui_adicionar_botao(idControle, rotuloTexto, posX, posY, funcaoEvento)
 fim
 
-funcao adicionar_campo recebendo id e texto e x e y e largura
-    devolva gui_adicionar_campo(id, texto, x, y, largura)
+funcao adicionar_campo recebendo idControle e textoInicial e posX e posY e larguraCampo
+    devolva gui_adicionar_campo(idControle, textoInicial, posX, posY, larguraCampo)
 fim
 
-funcao adicionar_rotulo recebendo id e texto e x e y
-    devolva gui_adicionar_rotulo(id, texto, x, y)
+funcao adicionar_rotulo recebendo idControle e rotuloTexto e posX e posY
+    devolva gui_adicionar_rotulo(idControle, rotuloTexto, posX, posY)
 fim
 
-funcao obter_valor_campo recebendo id
-    devolva gui_obter_valor_campo(id)
+funcao obter_valor_campo recebendo idControle
+    devolva gui_obter_valor_campo(idControle)
 fim
 
-funcao definir_valor_campo recebendo id e valor
-    devolva gui_definir_valor_campo(id, valor)
+funcao definir_valor_campo recebendo idControle e novoValor
+    devolva gui_definir_valor_campo(idControle, novoValor)
 fim
 
-funcao acionar_botao recebendo id
-    devolva gui_acionar_botao(id)
+funcao acionar_botao recebendo idControle
+    devolva gui_acionar_botao(idControle)
 fim
 
 funcao esta_visivel
