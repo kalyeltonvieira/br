@@ -1,0 +1,50 @@
+# Fase 17: coleta de ciclos de closures e preservação de raízes vivas.
+
+# Uma função que referencia a si própria cria um ciclo no ambiente capturado.
+função criar_ciclo
+    função elo
+        devolva elo
+    fim
+fim
+
+criar_ciclo()
+coletadas é coletar_lixo()
+espere coletadas maior que 0
+mostre "ciclos coletados=" + coletadas
+
+# Um ciclo também pode atravessar um valor composto.
+função criar_ciclo_em_lista
+    função elo
+        devolva elo
+    fim
+    referencias é [elo]
+fim
+
+criar_ciclo_em_lista()
+coletadasLista é coletar_lixo()
+espere coletadasLista maior que 0
+
+# Uma closure retida por uma variável global deve sobreviver à coleta.
+função criar_contador
+    valor é 0
+
+    função proximo
+        valor é valor + 1
+        devolva valor
+    fim
+
+    devolva proximo
+fim
+
+contador é criar_contador()
+antesDaColeta é coletar_lixo()
+espere antesDaColeta igual a 0
+espere contador() igual a 1
+espere contador() igual a 2
+
+# Depois que a última referência externa some, o mesmo ciclo pode ser coletado.
+contador é nulo
+coletadasDepois is coletar_lixo()
+espere coletadasDepois maior que 0
+
+mostre "Fase 17: coleta de ciclos aprovada"
