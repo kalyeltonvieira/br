@@ -48,8 +48,8 @@ funcao ordenar recebendo consulta e colunaNome e sentidoOrdenacao
     devolva consulta
 fim
 
-funcao agrupar recebendo consulta e campo
-    consulta.grupos é consulta.grupos + [campo]
+funcao agrupar recebendo consulta e colunaNome
+    consulta.grupos é consulta.grupos + [colunaNome]
     devolva consulta
 fim
 
