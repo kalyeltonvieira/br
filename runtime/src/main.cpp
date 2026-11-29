@@ -3184,6 +3184,14 @@ class VMBRC1 {
         if(name=="para_inteiro"&&args.size()==1)return Valor::criarInteiro(static_cast<int64_t>(args[0].paraNumero()));
         if(name=="para_decimal"&&args.size()==1)return Valor::criarDecimal(args[0].paraNumero());
         if(name=="tipo_de"&&args.size()==1){static const std::map<TipoValor,std::string>m={{VAL_INTEIRO,"inteiro"},{VAL_DECIMAL,"decimal"},{VAL_TEXTO,"texto"},{VAL_BOOLEANO,"booleano"},{VAL_NULO,"nulo"},{VAL_LISTA,"lista"},{VAL_REGISTRO,"registro"},{VAL_INSTANCIA,"instancia"}};auto i=m.find(args[0].tipo);return Valor::criarTexto(i==m.end()?"desconhecido":i->second);}
+        if(name=="texto_contem"&&args.size()==2)return Valor::criarBooleano(args[0].paraTexto().find(args[1].paraTexto())!=std::string::npos);
+        if(name=="texto_substituir"&&args.size()==3){
+            std::string texto=args[0].paraTexto(),antigo=args[1].paraTexto(),novo=args[2].paraTexto();
+            if(!antigo.empty()){size_t pos=0;while((pos=texto.find(antigo,pos))!=std::string::npos){texto.replace(pos,antigo.size(),novo);pos+=novo.size();}}
+            return Valor::criarTexto(texto);
+        }
+        if(name=="tamanho_lista"&&args.size()==1&&args[0].tipo==VAL_LISTA)
+            return Valor::criarInteiro(static_cast<int64_t>(args[0].lista.size()));
         throw ErroRuntime("Função '"+name+"' não encontrada no BRC1");
     }
     Valor executar(const std::vector<uint8_t>&code,std::map<std::string,Valor>&globals,
