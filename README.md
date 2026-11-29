@@ -960,4 +960,4 @@ Criado com ❤️ para a comunidade brasileira de programação.
 
 **Última atualização**: 29/11/2026  
 **Runtime**: C++17 nativo, fases 1 a 12 (recursos com diferentes níveis de integração).  
-**Status**: BRC1 v1.6 é um subconjunto documentado da linguagem; a equivalência das fases 1 a 11 é validada no CI Linux e Windows. A fase 12 adiciona a GUI Win32 ao interpretador e ao BRC1 e está em validação automatizada.
+**Status**: BRC1 v1.6 é um subconjunto documentado da linguagem. As fases 1 a 12 passaram no CI Linux e Windows/MinGW; a fase 12 integra a GUI Win32 ao interpretador e ao BRC1 ([execução validada](https://github.com/kalyeltonvieira/br/actions/runs/46228132727)).
