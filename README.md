@@ -959,5 +959,5 @@ Criado com ❤️ para a comunidade brasileira de programação.
 ---
 
 **Última atualização**: 29/11/2026  
-**Runtime**: C++17 nativo, Fases 1 a 4  
-**Status**: BRC1 v1.6 validado em Linux e Windows. Inclui imports seletivos/aninhados, tarefas, generators eager, comprehensions, exceções explícitas com `lance`, contexto, mutação de listas/registros e `execute em paralelo` com snapshots isolados. A equivalência `.br`/`.brc` passou no CI; o compilador continua sendo um subconjunto documentado da linguagem.
+**Runtime**: C++17 nativo, fases 1 a 12 (recursos com diferentes níveis de integração).  
+**Status**: BRC1 v1.6 é um subconjunto documentado da linguagem; a equivalência das fases 1 a 11 é validada no CI Linux e Windows. A fase 12 adiciona a GUI Win32 ao interpretador e ao BRC1 e está em validação automatizada.
