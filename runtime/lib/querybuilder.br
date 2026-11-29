@@ -41,17 +41,23 @@ funcao logica recebendo consulta e operador
 fim
 
 funcao ordenar recebendo consulta e campo e direcao
-    consulta.ordenar.adicionar({campo: campo, direcao: direcao})
+    itens é consulta.ordenar
+    itens.adicionar({campo: campo, direcao: direcao})
+    consulta.ordenar é itens
     devolva consulta
 fim
 
 funcao agrupar recebendo consulta e campo
-    consulta.agrupar.adicionar(campo)
+    itens é consulta.agrupar
+    itens.adicionar(campo)
+    consulta.agrupar é itens
     devolva consulta
 fim
 
 funcao com_juncao recebendo consulta e definicao
-    consulta.juntar.adicionar(definicao)
+    itens é consulta.juntar
+    itens.adicionar(definicao)
+    consulta.juntar é itens
     devolva consulta
 fim
 
