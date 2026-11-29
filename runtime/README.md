@@ -234,7 +234,7 @@ parametros e query.
 
 O bind padrão é 127.0.0.1. Para expor explicitamente em outras interfaces IPv4,
 use criar_em(porta, "0.0.0.0"). A porta 0 solicita uma porta efêmera do sistema,
-consultável por http.porta(servidor).
+consultável por http.obter_porta(servidor).
 
 Um manipulador pode devolver texto simples ou um registro com codigo, corpo,
 tipo_conteudo e cabecalhos. O parser limita requisições a 1 MiB, aplica timeout

@@ -17,15 +17,15 @@ funcao versao
     devolva "2.0.0"
 fim
 
-funcao criar recebendo porta
-    devolva servico_http(porta)
+funcao criar recebendo numeroPorta
+    devolva servico_http(numeroPorta)
 fim
 
-funcao criar_em recebendo porta e endereco
-    devolva servico_http(porta, endereco)
+funcao criar_em recebendo numeroPorta e endereco
+    devolva servico_http(numeroPorta, endereco)
 fim
 
-funcao rota recebendo servidor e metodo e caminho e manipulador
+funcao registrar recebendo servidor e metodo e caminho e manipulador
     devolva servidor_rota(servidor, metodo, caminho, manipulador)
 fim
 
@@ -61,7 +61,7 @@ funcao rodando recebendo servidor
     devolva servidor_rodando(servidor)
 fim
 
-funcao porta recebendo servidor
+funcao obter_porta recebendo servidor
     devolva servidor_porta(servidor)
 fim
 

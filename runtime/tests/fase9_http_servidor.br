@@ -21,15 +21,15 @@ espere servidor maior que 0
 espere http.obter(servidor, "/", "responder_raiz")
 espere http.obter(servidor, "/usuarios/:id", "responder_usuario")
 espere http.obter(servidor, "/json", "responder_json")
-porta é http.porta(servidor)
-espere porta maior que 0
+numeroPorta é http.obter_porta(servidor)
+espere numeroPorta maior que 0
 espere http.iniciar(servidor)
 espere http.rodando(servidor)
 
-urlRaiz é "http://127.0.0.1:" + porta + "/"
-urlUsuario é "http://127.0.0.1:" + porta + "/usuarios/42?origem=teste"
-urlJson é "http://127.0.0.1:" + porta + "/json"
-urlInexistente é "http://127.0.0.1:" + porta + "/nao-existe"
+urlRaiz é "http://127.0.0.1:" + numeroPorta + "/"
+urlUsuario é "http://127.0.0.1:" + numeroPorta + "/usuarios/42?origem=teste"
+urlJson é "http://127.0.0.1:" + numeroPorta + "/json"
+urlInexistente é "http://127.0.0.1:" + numeroPorta + "/nao-existe"
 
 respostaRaiz é acesse(urlRaiz)
 respostaUsuario é acesse(urlUsuario)
