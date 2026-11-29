@@ -1,6 +1,7 @@
 explicacao
-    Modulo orm compatibilidade BR.
-    Implementacao simples e carregavel pela sintaxe atual.
+    Camada ORM enxuta da BR sobre SQLite.
+    Os filtros são registros e seus valores são vinculados como parâmetros.
+    Operações de atualização e remoção exigem filtros não vazios.
 fim
 
 funcao nome
@@ -8,17 +9,45 @@ funcao nome
 fim
 
 funcao descricao
-    devolva "Modulo orm compatibilidade BR"
+    devolva "Mapeamento de registros BR para tabelas SQLite"
 fim
 
 funcao versao
-    devolva "1.0.0"
+    devolva "2.0.0"
 fim
 
-funcao exemplo recebendo x
-    devolva x
+funcao todos recebendo tabela, filtros, banco
+    devolva sqlite_selecionar(tabela, filtros, banco)
 fim
 
-funcao fechar
-    devolva verdadeiro
+funcao primeiro recebendo tabela, filtros, banco
+    linhas é sqlite_selecionar(tabela, filtros, banco)
+    se tamanho(linhas) > 0 entao
+        devolva linhas[0]
+    fim
+    devolva nulo
+fim
+
+funcao contar recebendo tabela, filtros, banco
+    devolva sqlite_contar(tabela, filtros, banco)
+fim
+
+funcao existe recebendo tabela, filtros, banco
+    devolva sqlite_existe(tabela, filtros, banco)
+fim
+
+funcao inserir recebendo tabela, dados, banco
+    devolva sqlite_inserir(tabela, dados, banco)
+fim
+
+funcao atualizar recebendo tabela, dados, filtros, banco
+    devolva sqlite_atualizar(tabela, dados, filtros, banco)
+fim
+
+funcao remover recebendo tabela, filtros, banco
+    devolva sqlite_remover(tabela, filtros, banco)
+fim
+
+funcao fechar recebendo banco
+    devolva fechar_banco(banco)
 fim

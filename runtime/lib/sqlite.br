@@ -1,6 +1,6 @@
 explicacao
-    Modulo sqlite compatibilidade BR.
-    Implementacao simples e carregavel pela sintaxe atual.
+    Interface idiomática da BR para o serviço SQLite nativo.
+    Consultas estruturadas retornam listas e registros BR.
 fim
 
 funcao nome
@@ -8,17 +8,73 @@ funcao nome
 fim
 
 funcao descricao
-    devolva "Modulo sqlite compatibilidade BR"
+    devolva "SQLite nativo com parâmetros seguros e resultados estruturados"
 fim
 
 funcao versao
-    devolva "1.0.0"
+    devolva sqlite_versao()
 fim
 
-funcao exemplo recebendo x
-    devolva x
+funcao executar recebendo sql, banco, parametros
+    devolva sqlite_executar(sql, banco, parametros)
 fim
 
-funcao fechar
-    devolva verdadeiro
+funcao consultar recebendo sql, banco, parametros
+    devolva sqlite_consultar(sql, banco, parametros)
+fim
+
+funcao resultado recebendo sql, banco, parametros
+    devolva sqlite_resultado(sql, banco, parametros)
+fim
+
+funcao linhas recebendo sql, banco, parametros
+    devolva sqlite_linhas(sql, banco, parametros)
+fim
+
+funcao primeiro recebendo sql, banco, parametros
+    devolva sqlite_primeiro(sql, banco, parametros)
+fim
+
+funcao valor recebendo sql, banco, parametros
+    devolva sqlite_valor(sql, banco, parametros)
+fim
+
+funcao selecionar recebendo tabela, filtros, banco
+    devolva sqlite_selecionar(tabela, filtros, banco)
+fim
+
+funcao inserir recebendo tabela, dados, banco
+    devolva sqlite_inserir(tabela, dados, banco)
+fim
+
+funcao atualizar recebendo tabela, dados, filtros, banco
+    devolva sqlite_atualizar(tabela, dados, filtros, banco)
+fim
+
+funcao remover recebendo tabela, filtros, banco
+    devolva sqlite_remover(tabela, filtros, banco)
+fim
+
+funcao contar recebendo tabela, filtros, banco
+    devolva sqlite_contar(tabela, filtros, banco)
+fim
+
+funcao existe recebendo tabela, filtros, banco
+    devolva sqlite_existe(tabela, filtros, banco)
+fim
+
+funcao migrar recebendo versao, script, banco
+    devolva sqlite_migrar(versao, script, banco)
+fim
+
+funcao integridade recebendo banco
+    devolva sqlite_integridade(banco)
+fim
+
+funcao fechar recebendo banco
+    devolva fechar_banco(banco)
+fim
+
+funcao fechar_todos
+    devolva sqlite_fechar_todos()
 fim

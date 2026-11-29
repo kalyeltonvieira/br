@@ -100,6 +100,11 @@ jobs:
           ./bin/br --quiet build/fase6_sqlite_real.brc > bytecode-sqlite.out
           diff -u source-sqlite.out bytecode-sqlite.out
 
+          ./bin/br --quiet runtime/tests/fase7_sqlite_estruturado.br > source-fase7.out
+          ./bin/br compilar runtime/tests/fase7_sqlite_estruturado.br -o build/fase7_sqlite_estruturado.brc
+          ./bin/br --quiet build/fase7_sqlite_estruturado.brc > bytecode-fase7.out
+          diff -u source-fase7.out bytecode-fase7.out
+
   runtime-nativo-windows:
     runs-on: windows-latest
     steps:
@@ -219,3 +224,13 @@ jobs:
           $sourceSQLiteTexto = [string]::Join("`n", @($sourceSQLite | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
           $bytecodeSQLiteTexto = [string]::Join("`n", @($bytecodeSQLite | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
           if ($sourceSQLiteTexto -cne $bytecodeSQLiteTexto) { throw "A saída SQLite BR e BRC1 divergiu" }
+
+          $sourceFase7 = & .\bin\br.exe --quiet runtime\tests\fase7_sqlite_estruturado.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 7 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase7_sqlite_estruturado.br -o build\fase7_sqlite_estruturado.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 7 falhou" }
+          $bytecodeFase7 = & .\bin\br.exe --quiet build\fase7_sqlite_estruturado.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 7 falhou" }
+          $sourceFase7Texto = [string]::Join("`n", @($sourceFase7 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase7Texto = [string]::Join("`n", @($bytecodeFase7 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase7Texto -cne $bytecodeFase7Texto) { throw "A saída da Fase 7 BR e BRC1 divergiu" }

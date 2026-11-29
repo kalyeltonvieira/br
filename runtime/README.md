@@ -121,6 +121,44 @@ Funções disponíveis em fonte e BRC1:
   `descrever_tabela`. Os valores de registro são vinculados como parâmetros;
   as condições informadas aos helpers são fragmentos SQL e devem ser confiáveis.
 
+### Fase 7: resultados nativos e camada ORM
+
+As novas funções entregam valores BR diretamente, sem exigir decodificação de JSON:
+
+- `sqlite_linhas(sql, banco, parametros)`: lista de registros, um por linha.
+  Colunas repetidas recebem sufixos (`id`, `id_2`); valores NULL viram `nulo`,
+  inteiros/decimais mantêm seus tipos, textos permanecem textos e BLOBs viram
+  texto hexadecimal com prefixo `0x`.
+- `sqlite_primeiro(...)` devolve o primeiro registro ou `nulo`.
+- `sqlite_valor(...)` devolve a primeira célula ou `nulo`.
+- `sqlite_resultado(...)` devolve um registro com `sucesso`, `erro`,
+  `colunas`, `linhas`, `quantidade`, `linhas_afetadas` e `ultimo_id`.
+  Diferentemente de `sqlite_linhas`, ele preserva erros no próprio registro.
+- `sqlite_selecionar(tabela, filtros, banco)` recebe filtros como registro.
+  Os identificadores são citados e os valores são vinculados com prepared
+  statements; filtros são combinados por AND e `nulo` gera `IS NULL`.
+- `sqlite_inserir`, `sqlite_atualizar` e `sqlite_remover` oferecem CRUD
+  estruturado. Atualizar/remover recusam filtros vazios para evitar alterações
+  acidentais em toda a tabela. Para operações em massa deliberadas, use SQL
+  explícito com parâmetros.
+- `sqlite_contar`, `sqlite_existe` e `sqlite_tabela_info` complementam a API.
+
+A biblioteca padrão oferece `runtime/lib/sqlite.br` e `runtime/lib/orm.br`.
+Exemplo:
+
+```br
+importar "../lib/orm" como orm
+
+banco é "dados.sqlite"
+sqlite_executar("CREATE TABLE IF NOT EXISTS usuarios (id INTEGER PRIMARY KEY, nome TEXT)", banco)
+orm.inserir("usuarios", {nome: "Ana"}, banco)
+usuarios é orm.todos("usuarios", {nome: "Ana"}, banco)
+```
+
+Os helpers antigos que recebem condições SQL textuais permanecem disponíveis
+para compatibilidade; trate esses fragmentos como SQL confiável. Prefira a nova
+API de filtros em registro para consultas comuns.
+
 As migrações recebem DDL/DML sem comandos explícitos de transação; a própria função
 abre, confirma ou reverte a transação. Para controle transacional manual, use SQL
 direto com `sqlite_executar`.
@@ -142,6 +180,8 @@ a saída:
 - `runtime/tests/fase5_interrompa_fora_laco.br` e `fase5_prossiga_fora_laco.br`: rejeição de controle de laço fora de laços.
 - `runtime/tests/fase6_sqlite_real.br`: SQL real, parâmetros tipados, JOIN, índice,
   rollback, migrações e equivalência entre interpretador e BRC1.
+- `runtime/tests/fase7_sqlite_estruturado.br`: linhas tipadas, filtros vinculados,
+  CRUD seguro, ORM e equivalência entre interpretador e BRC1.
 - `runtime/tests/fase1_nativa.br`: runtime nativo e serviços.
 
 O workflow `BR CI` valida o build e a equivalência BRC1 em Linux e Windows/MinGW,

@@ -227,9 +227,77 @@ static std::vector<ParametroSQLite> parametrosSQLiteOpcionais(const std::vector<
 }
 static Valor textoSQLite(const std::string& valor) { return Valor::criarTexto(valor); }
 
+static Valor valorCelulaSQLiteParaBR(const CelulaSQLite& celula) {
+    if(celula.tipo==SQLITE_NULL) return Valor::criarNulo();
+    if(celula.tipo==SQLITE_INTEGER) {
+        try { return Valor::criarInteiro(std::stoll(celula.valor)); }
+        catch(...) { return Valor::criarTexto(celula.valor); }
+    }
+    if(celula.tipo==SQLITE_FLOAT) {
+        try { return Valor::criarDecimal(std::stod(celula.valor)); }
+        catch(...) { return Valor::criarTexto(celula.valor); }
+    }
+    if(celula.tipo==SQLITE_BLOB) return Valor::criarTexto("0x"+celula.valor);
+    return Valor::criarTexto(celula.valor);
+}
+static Valor linhaSQLiteParaRegistro(const ResultadoSQLite& resultado,const std::vector<CelulaSQLite>& linha) {
+    Valor registro=Valor::criarRegistro();
+    for(size_t i=0;i<linha.size() && i<resultado.colunas.size();++i) {
+        std::string nome=resultado.colunas[i].empty()?"coluna_"+std::to_string(i+1):resultado.colunas[i];
+        if(registro.registro.find(nome)!=registro.registro.end()) {
+            const std::string base=nome;
+            unsigned int sufixo=2;
+            do { nome=base+"_"+std::to_string(sufixo++); }
+            while(registro.registro.find(nome)!=registro.registro.end());
+        }
+        registro.registro[nome]=valorCelulaSQLiteParaBR(linha[i]);
+    }
+    return registro;
+}
+static Valor linhasSQLiteParaLista(const ResultadoSQLite& resultado) {
+    Valor linhas=Valor::criarLista();
+    for(const auto& linha:resultado.linhas) linhas.lista.push_back(linhaSQLiteParaRegistro(resultado,linha));
+    return linhas;
+}
+static Valor resultadoSQLiteParaRegistro(const ResultadoSQLite& resultado) {
+    Valor registro=Valor::criarRegistro();
+    registro.registro["sucesso"]=Valor::criarBooleano(resultado.sucesso);
+    registro.registro["erro"]=resultado.erro.empty()?Valor::criarNulo():Valor::criarTexto(resultado.erro);
+    registro.registro["linhas_afetadas"]=Valor::criarInteiro(resultado.linhas_afetadas);
+    registro.registro["ultimo_id"]=Valor::criarInteiro(resultado.ultimo_id);
+    registro.registro["quantidade"]=Valor::criarInteiro(static_cast<int64_t>(resultado.linhas.size()));
+    Valor colunas=Valor::criarLista();
+    for(const auto& nome:resultado.colunas) colunas.lista.push_back(Valor::criarTexto(nome));
+    registro.registro["colunas"]=std::move(colunas);
+    registro.registro["linhas"]=linhasSQLiteParaLista(resultado);
+    return registro;
+}
+static std::string whereFiltrosSQLite(const Valor& filtros,std::vector<ParametroSQLite>& parametros) {
+    if(filtros.tipo==VAL_NULO) return "";
+    if(filtros.tipo!=VAL_REGISTRO)
+        throw std::runtime_error("Os filtros devem ser informados como registro (campo: valor)");
+    if(filtros.registro.empty()) return "";
+    std::ostringstream where;
+    where<<" WHERE ";
+    bool primeiro=true;
+    for(const auto& item:filtros.registro) {
+        if(!primeiro) where<<" AND ";
+        where<<citarIdentificadorSQLite(item.first);
+        if(item.second.tipo==VAL_NULO) where<<" IS NULL";
+        else {
+            where<<" = ?";
+            parametros.push_back(parametroSQLiteDeValor(item.second));
+        }
+        primeiro=false;
+    }
+    return where.str();
+}
+
+
 // Funções nativas de banco compartilhadas pelo interpretador e pela VM BRC1.
 static bool chamarBuiltinSQLite(const std::string& nome,const std::vector<Valor>& args,Valor& retorno) {
-    if(nome=="sqlite_executar" || nome=="sqlite_consultar" || nome=="sqlite_json") {
+    if(nome=="sqlite_executar" || nome=="sqlite_consultar" || nome=="sqlite_json" ||
+       nome=="sqlite_resultado" || nome=="sqlite_linhas" || nome=="sqlite_primeiro" || nome=="sqlite_valor") {
         if(args.empty()) throw std::runtime_error(nome+" exige uma consulta SQL");
         std::string banco=":memory:";
         size_t indiceParametros=2;
@@ -239,9 +307,22 @@ static bool chamarBuiltinSQLite(const std::string& nome,const std::vector<Valor>
         }
         const auto parametros=parametrosSQLiteOpcionais(args,indiceParametros);
         const std::string consulta=args[0].paraTexto();
-        retorno=textoSQLite(nome=="sqlite_json"
-            ? executarSQLiteJSON(consulta,banco,parametros)
-            : executarSQLite(consulta,banco,parametros));
+        if(nome=="sqlite_json") retorno=textoSQLite(executarSQLiteJSON(consulta,banco,parametros));
+        else if(nome=="sqlite_executar" || nome=="sqlite_consultar")
+            retorno=textoSQLite(executarSQLite(consulta,banco,parametros));
+        else {
+            const ResultadoSQLite resultado=executarSQLiteInterno(consulta,banco,parametros);
+            if(nome=="sqlite_resultado") retorno=resultadoSQLiteParaRegistro(resultado);
+            else {
+                if(!resultado.sucesso) throw std::runtime_error("SQLite: "+resultado.erro);
+                if(nome=="sqlite_linhas") retorno=linhasSQLiteParaLista(resultado);
+                else if(nome=="sqlite_primeiro")
+                    retorno=resultado.linhas.empty()?Valor::criarNulo():linhaSQLiteParaRegistro(resultado,resultado.linhas.front());
+                else
+                    retorno=resultado.linhas.empty() || resultado.linhas.front().empty()
+                        ? Valor::criarNulo():valorCelulaSQLiteParaBR(resultado.linhas.front().front());
+            }
+        }
         return true;
     }
     if(nome=="sqlite_versao") {
@@ -331,6 +412,91 @@ static bool chamarBuiltinSQLite(const std::string& nome,const std::vector<Valor>
     }
     if(nome=="fechar_banco" && !args.empty()) {
         fecharBanco(args[0].paraTexto()); retorno=textoSQLite("[SQLite] Banco fechado"); return true;
+    }
+    if(nome=="sqlite_selecionar" && !args.empty()) {
+        const std::string tabela=citarIdentificadorSQLite(args[0].paraTexto());
+        const Valor filtros=args.size()>=2?args[1]:Valor::criarNulo();
+        const std::string banco=args.size()>=3?args[2].paraTexto():":memory:";
+        std::vector<ParametroSQLite> parametros;
+        const std::string where=whereFiltrosSQLite(filtros,parametros);
+        const ResultadoSQLite resultado=executarSQLiteInterno("SELECT * FROM "+tabela+where,banco,parametros);
+        if(!resultado.sucesso) throw std::runtime_error("SQLite: "+resultado.erro);
+        retorno=linhasSQLiteParaLista(resultado); return true;
+    }
+    if(nome=="sqlite_inserir" && args.size()>=2) {
+        if(args[1].tipo!=VAL_REGISTRO || args[1].registro.empty())
+            throw std::runtime_error("sqlite_inserir exige um registro com pelo menos um campo");
+        std::ostringstream sql, placeholders;
+        std::vector<ParametroSQLite> parametros;
+        sql<<"INSERT INTO "<<citarIdentificadorSQLite(args[0].paraTexto())<<" (";
+        bool primeiro=true;
+        for(const auto& item:args[1].registro) {
+            if(!primeiro) { sql<<", "; placeholders<<", "; }
+            sql<<citarIdentificadorSQLite(item.first);
+            placeholders<<"?";
+            parametros.push_back(parametroSQLiteDeValor(item.second));
+            primeiro=false;
+        }
+        sql<<") VALUES ("<<placeholders.str()<<")";
+        const std::string banco=args.size()>=3?args[2].paraTexto():":memory:";
+        retorno=resultadoSQLiteParaRegistro(executarSQLiteInterno(sql.str(),banco,parametros)); return true;
+    }
+    if(nome=="sqlite_atualizar" && args.size()>=3) {
+        if(args[1].tipo!=VAL_REGISTRO || args[1].registro.empty())
+            throw std::runtime_error("sqlite_atualizar exige um registro de campos para alterar");
+        if(args[2].tipo!=VAL_REGISTRO || args[2].registro.empty())
+            throw std::runtime_error("sqlite_atualizar exige filtros não vazios; use SQL direto para alterar todos os registros");
+        std::ostringstream sql;
+        std::vector<ParametroSQLite> parametros;
+        sql<<"UPDATE "<<citarIdentificadorSQLite(args[0].paraTexto())<<" SET ";
+        bool primeiro=true;
+        for(const auto& item:args[1].registro) {
+            if(!primeiro) sql<<", ";
+            sql<<citarIdentificadorSQLite(item.first)<<" = ?";
+            parametros.push_back(parametroSQLiteDeValor(item.second));
+            primeiro=false;
+        }
+        const std::string where=whereFiltrosSQLite(args[2],parametros);
+        const std::string banco=args.size()>=4?args[3].paraTexto():":memory:";
+        retorno=resultadoSQLiteParaRegistro(executarSQLiteInterno(sql.str()+where,banco,parametros)); return true;
+    }
+    if(nome=="sqlite_remover" && args.size()>=2) {
+        if(args[1].tipo!=VAL_REGISTRO || args[1].registro.empty())
+            throw std::runtime_error("sqlite_remover exige filtros não vazios; use SQL direto para remover todos os registros");
+        std::vector<ParametroSQLite> parametros;
+        const std::string where=whereFiltrosSQLite(args[1],parametros);
+        const std::string banco=args.size()>=3?args[2].paraTexto():":memory:";
+        retorno=resultadoSQLiteParaRegistro(executarSQLiteInterno(
+            "DELETE FROM "+citarIdentificadorSQLite(args[0].paraTexto())+where,banco,parametros)); return true;
+    }
+    if(nome=="sqlite_contar" && !args.empty()) {
+        std::vector<ParametroSQLite> parametros;
+        const Valor filtros=args.size()>=2?args[1]:Valor::criarNulo();
+        const std::string where=whereFiltrosSQLite(filtros,parametros);
+        const std::string banco=args.size()>=3?args[2].paraTexto():":memory:";
+        const ResultadoSQLite resultado=executarSQLiteInterno(
+            "SELECT COUNT(*) AS total FROM "+citarIdentificadorSQLite(args[0].paraTexto())+where,banco,parametros);
+        if(!resultado.sucesso) throw std::runtime_error("SQLite: "+resultado.erro);
+        retorno=resultado.linhas.empty() || resultado.linhas.front().empty()
+            ?Valor::criarInteiro(0):valorCelulaSQLiteParaBR(resultado.linhas.front().front());
+        return true;
+    }
+    if(nome=="sqlite_existe" && !args.empty()) {
+        std::vector<ParametroSQLite> parametros;
+        const Valor filtros=args.size()>=2?args[1]:Valor::criarNulo();
+        const std::string where=whereFiltrosSQLite(filtros,parametros);
+        const std::string banco=args.size()>=3?args[2].paraTexto():":memory:";
+        const ResultadoSQLite resultado=executarSQLiteInterno(
+            "SELECT 1 AS encontrado FROM "+citarIdentificadorSQLite(args[0].paraTexto())+where+" LIMIT 1",banco,parametros);
+        if(!resultado.sucesso) throw std::runtime_error("SQLite: "+resultado.erro);
+        retorno=Valor::criarBooleano(!resultado.linhas.empty()); return true;
+    }
+    if(nome=="sqlite_tabela_info" && !args.empty()) {
+        const std::string tabela=citarIdentificadorSQLite(args[0].paraTexto());
+        const std::string banco=args.size()>=2?args[1].paraTexto():":memory:";
+        const ResultadoSQLite resultado=executarSQLiteInterno("PRAGMA table_info("+tabela+")",banco);
+        if(!resultado.sucesso) throw std::runtime_error("SQLite: "+resultado.erro);
+        retorno=linhasSQLiteParaLista(resultado); return true;
     }
     return false;
 }

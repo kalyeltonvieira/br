@@ -1,0 +1,63 @@
+# Fase 7: resultados SQLite tipados e camada de dados BR.
+importar "../lib/orm" como orm
+
+banco é ":memory:"
+sqlite_executar("CREATE TABLE clientes (id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, idade INTEGER, saldo REAL, ativo INTEGER, apelido TEXT)", banco)
+
+insercaoAna é orm.inserir("clientes", {"nome": "Ana d'Ávila", "idade": 28, "saldo": 10.5, "ativo": 1, "apelido": nulo}, banco)
+insercaoBruno é orm.inserir("clientes", {"nome": "Bruno", "idade": 35, "saldo": 4.25, "ativo": 0, "apelido": "B"}, banco)
+espere insercaoAna.sucesso
+espere insercaoBruno.sucesso
+espere insercaoAna.ultimo_id > 0
+espere insercaoAna.linhas_afetadas == 1
+
+# Resultado nativo: lista de registros BR com tipos, em vez de JSON textual.
+linhas é sqlite_linhas("SELECT nome, idade, saldo, ativo, apelido FROM clientes ORDER BY id", banco)
+espere tamanho(linhas) == 2
+espere linhas[0].nome == "Ana d'Ávila"
+espere linhas[0].idade == 28
+espere linhas[0].saldo == 10.5
+espere linhas[0].ativo == 1
+espere linhas[0].apelido == nulo
+espere linhas[1].apelido == "B"
+
+primeira é sqlite_primeiro("SELECT nome, idade FROM clientes ORDER BY id", banco)
+espere primeira.nome == "Ana d'Ávila"
+espere sqlite_valor("SELECT COUNT(*) FROM clientes", banco) == 2
+
+detalhes é sqlite_resultado("SELECT nome FROM clientes ORDER BY id", banco)
+espere detalhes.sucesso
+espere detalhes.quantidade == 2
+espere tamanho(detalhes.colunas) == 1
+espere tamanho(detalhes.linhas) == 2
+
+# Filtros são registros: identificadores citados e valores vinculados por prepared statement.
+ana é orm.todos("clientes", {"nome": "Ana d'Ávila"}, banco)
+espere tamanho(ana) == 1
+espere ana[0].idade == 28
+espere tamanho(orm.todos("clientes", {"nome": "' OR 1=1 --"}, banco)) == 0
+espere orm.contar("clientes", {"idade": 28}, banco) == 1
+espere orm.existe("clientes", {"nome": "Bruno"}, banco)
+espere tamanho(orm.todos("clientes", {"apelido": nulo}, banco)) == 1
+
+atualizacao é orm.atualizar("clientes", {"idade": 29}, {"nome": "Ana d'Ávila"}, banco)
+espere atualizacao.sucesso
+espere atualizacao.linhas_afetadas == 1
+espere orm.primeiro("clientes", {"nome": "Ana d'Ávila"}, banco).idade == 29
+
+remocao é orm.remover("clientes", {"nome": "Bruno"}, banco)
+espere remocao.sucesso
+espere remocao.linhas_afetadas == 1
+espere orm.contar("clientes", nulo, banco) == 1
+
+# Metadados da tabela também são registros BR.
+colunasTabela é sqlite_tabela_info("clientes", banco)
+espere tamanho(colunasTabela) == 6
+espere colunasTabela[1].name == "nome"
+
+# O modo de resultado detalhado preserva falhas sem perder o formato estruturado.
+falha é sqlite_resultado("SELECT * FROM tabela_inexistente", banco)
+espere nao falha.sucesso
+espere falha.erro != nulo
+
+mostre "Fase 7: linhas tipadas, filtros vinculados e ORM aprovados"
