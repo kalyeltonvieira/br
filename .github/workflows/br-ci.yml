@@ -170,6 +170,13 @@ jobs:
             ' "$arquivo" || { echo "Ordem de suspensão/retomada inválida em $arquivo" >&2; exit 1; }
           done
 
+          ./bin/br --quiet runtime/tests/fase16_closures_lexicas.br > source-fase16.out
+          ./bin/br compilar runtime/tests/fase16_closures_lexicas.br -o build/fase16_closures_lexicas.brc
+          ./bin/br --quiet build/fase16_closures_lexicas.brc > bytecode-fase16.out
+          diff -u source-fase16.out bytecode-fase16.out
+          grep -F "Fase 16: closures lexicas aprovadas" source-fase16.out
+          grep -F "Fase 16: closures lexicas aprovadas" bytecode-fase16.out
+
   runtime-nativo-windows:
     runs-on: windows-latest
     steps:
@@ -405,3 +412,15 @@ jobs:
           }
           Assert-OrdemGeradorLazy $sourceFase15Texto "interpretador"
           Assert-OrdemGeradorLazy $bytecodeFase15Texto "BRC1"
+
+          $sourceFase16 = & .\bin\br.exe --quiet runtime\tests\fase16_closures_lexicas.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 16 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase16_closures_lexicas.br -o build\fase16_closures_lexicas.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 16 falhou" }
+          $bytecodeFase16 = & .\bin\br.exe --quiet build\fase16_closures_lexicas.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 16 falhou" }
+          $sourceFase16Texto = [string]::Join([Environment]::NewLine, @($sourceFase16 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase16Texto = [string]::Join([Environment]::NewLine, @($bytecodeFase16 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase16Texto -cne $bytecodeFase16Texto) { throw "A saída das closures da Fase 16 BR e BRC1 divergiu" }
+          if ($sourceFase16Texto -notmatch "Fase 16: closures lexicas aprovadas") { throw "O teste de closures interpretado não concluiu" }
+          if ($bytecodeFase16Texto -notmatch "Fase 16: closures lexicas aprovadas") { throw "O teste de closures BRC1 não concluiu" }
