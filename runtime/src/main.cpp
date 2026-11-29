@@ -29,6 +29,12 @@
 #include "servico_gui.h"
 #include "sqlite_servico.cpp"
 
+// Instância única compartilhada pelo interpretador e pela VM BRC1.
+static ServicoGUI& obterServicoGUIBR() {
+    static ServicoGUI servico;
+    return servico;
+}
+
 #define VERSAO_BR "3.0.0"
 #define MAX_PILHA 10000
 #define MAX_CALL_DEPTH 1000
@@ -2607,6 +2613,71 @@ private:
     Valor chamarFuncao(const std::string& nome, std::vector<Valor>& args, int linha) {
         Valor resultadoSQLite;
         if(chamarBuiltinSQLite(nome,args,resultadoSQLite)) return resultadoSQLite;
+
+        // ==== GUI nativa ====
+        if (nome == "gui_criar_janela" && args.size() == 3)
+            return Valor::criarBooleano(obterServicoGUIBR().criarJanela(
+                args[0].paraTexto(), static_cast<int>(args[1].paraNumero()),
+                static_cast<int>(args[2].paraNumero())));
+        if (nome == "gui_adicionar_botao" && (args.size() == 4 || args.size() == 5)) {
+            std::function<void()> acao;
+            if (args.size() == 5) {
+                if (args[4].tipo != VAL_TEXTO)
+                    throw ErroRuntime("O evento do botão deve ser informado pelo nome da função", linha);
+                std::shared_ptr<FuncaoBR> manipulador;
+                for (auto escopo = escopos.rbegin(); escopo != escopos.rend() && !manipulador; ++escopo) {
+                    auto encontrado = escopo->find(args[4].texto);
+                    if (encontrado != escopo->end() && encontrado->second.tipo == VAL_FUNCAO)
+                        manipulador = encontrado->second.funcao;
+                }
+                if (!manipulador || !manipulador->corpoAST)
+                    throw ErroRuntime("Função de evento '" + args[4].texto + "' não encontrada", linha);
+                if (!manipulador->parametros.empty())
+                    throw ErroRuntime("A função de evento do botão não pode exigir parâmetros", linha);
+                const auto ambienteClique = escopos;
+                const auto modulosClique = modulos;
+                const std::string baseClique = diretorioBase;
+                acao = [manipulador, ambienteClique, modulosClique, baseClique]() {
+                    VMBR trabalhador(baseClique);
+                    trabalhador.escopos = ambienteClique;
+                    trabalhador.modulos = modulosClique;
+                    (void)trabalhador.executarCorpoFuncao(manipulador, {}, 0);
+                };
+            }
+            return Valor::criarBooleano(obterServicoGUIBR().adicionarBotao(
+                args[0].paraTexto(), args[1].paraTexto(),
+                static_cast<int>(args[2].paraNumero()),
+                static_cast<int>(args[3].paraNumero()), std::move(acao)));
+        }
+        if (nome == "gui_adicionar_campo" && (args.size() == 4 || args.size() == 5))
+            return Valor::criarBooleano(obterServicoGUIBR().adicionarCampo(
+                args[0].paraTexto(), args[1].paraTexto(),
+                static_cast<int>(args[2].paraNumero()),
+                static_cast<int>(args[3].paraNumero()),
+                args.size() == 5 ? static_cast<int>(args[4].paraNumero()) : 200));
+        if (nome == "gui_adicionar_rotulo" && args.size() == 4)
+            return Valor::criarBooleano(obterServicoGUIBR().adicionarRotulo(
+                args[0].paraTexto(), args[1].paraTexto(),
+                static_cast<int>(args[2].paraNumero()),
+                static_cast<int>(args[3].paraNumero())));
+        if (nome == "gui_obter_valor_campo" && args.size() == 1)
+            return Valor::criarTexto(obterServicoGUIBR().obterValorCampo(args[0].paraTexto()));
+        if (nome == "gui_definir_valor_campo" && args.size() == 2)
+            return Valor::criarBooleano(obterServicoGUIBR().definirValorCampo(
+                args[0].paraTexto(), args[1].paraTexto()));
+        if (nome == "gui_acionar_botao" && args.size() == 1)
+            return Valor::criarBooleano(obterServicoGUIBR().acionarBotao(args[0].paraTexto()));
+        if (nome == "gui_esta_visivel" && args.empty())
+            return Valor::criarBooleano(obterServicoGUIBR().estaVisivel());
+        if (nome == "gui_mostrar" && args.empty()) {
+            obterServicoGUIBR().mostrar();
+            return Valor::criarNulo();
+        }
+        if (nome == "gui_fechar" && args.empty()) {
+            obterServicoGUIBR().fechar();
+            return Valor::criarBooleano(true);
+        }
+
         if (nome == "leia_arquivo" && args.size() >= 1) return Valor::criarTexto(ServicoArquivo::ler(args[0].paraTexto()));
         if (nome == "tipo_de" && args.size() >= 1) {
             static const std::map<TipoValor, std::string> nomes = {
@@ -3863,6 +3934,64 @@ class VMBRC1 {
         if(x!=globals.end()&&x->second.tipo==VAL_CLASSE&&x->second.classe)return instanciar(x->second.classe,args,globals);
         Valor resultadoSQLite;
         if(chamarBuiltinSQLite(name,args,resultadoSQLite)) return resultadoSQLite;
+
+        // ==== GUI nativa (mesmo contrato da VM interpretada) ====
+        if(name=="gui_criar_janela" && args.size()==3)
+            return Valor::criarBooleano(obterServicoGUIBR().criarJanela(
+                args[0].paraTexto(),static_cast<int>(args[1].paraNumero()),
+                static_cast<int>(args[2].paraNumero())));
+        if(name=="gui_adicionar_botao" && (args.size()==4 || args.size()==5)) {
+            std::function<void()> acao;
+            if(args.size()==5) {
+                if(args[4].tipo!=VAL_TEXTO)
+                    throw ErroRuntime("O evento do botão deve ser informado pelo nome da função");
+                const std::string nomeEvento=args[4].texto;
+                if(!funcoes.count(nomeEvento))
+                    throw ErroRuntime("Função de evento '"+nomeEvento+"' não foi compilada no BRC1");
+                if(!funcoes.at(nomeEvento).params.empty())
+                    throw ErroRuntime("A função de evento do botão não pode exigir parâmetros");
+                VMBRC1 modelo=*this;
+                const auto ambienteClique=globals;
+                acao=[modelo,ambienteClique,nomeEvento]() mutable {
+                    VMBRC1 trabalhador=modelo;
+                    auto ambienteEvento=ambienteClique;
+                    (void)trabalhador.chamar(nomeEvento,{},ambienteEvento);
+                };
+            }
+            return Valor::criarBooleano(obterServicoGUIBR().adicionarBotao(
+                args[0].paraTexto(),args[1].paraTexto(),
+                static_cast<int>(args[2].paraNumero()),
+                static_cast<int>(args[3].paraNumero()),std::move(acao)));
+        }
+        if(name=="gui_adicionar_campo" && (args.size()==4 || args.size()==5))
+            return Valor::criarBooleano(obterServicoGUIBR().adicionarCampo(
+                args[0].paraTexto(),args[1].paraTexto(),
+                static_cast<int>(args[2].paraNumero()),
+                static_cast<int>(args[3].paraNumero()),
+                args.size()==5?static_cast<int>(args[4].paraNumero()):200));
+        if(name=="gui_adicionar_rotulo" && args.size()==4)
+            return Valor::criarBooleano(obterServicoGUIBR().adicionarRotulo(
+                args[0].paraTexto(),args[1].paraTexto(),
+                static_cast<int>(args[2].paraNumero()),
+                static_cast<int>(args[3].paraNumero())));
+        if(name=="gui_obter_valor_campo" && args.size()==1)
+            return Valor::criarTexto(obterServicoGUIBR().obterValorCampo(args[0].paraTexto()));
+        if(name=="gui_definir_valor_campo" && args.size()==2)
+            return Valor::criarBooleano(obterServicoGUIBR().definirValorCampo(
+                args[0].paraTexto(),args[1].paraTexto()));
+        if(name=="gui_acionar_botao" && args.size()==1)
+            return Valor::criarBooleano(obterServicoGUIBR().acionarBotao(args[0].paraTexto()));
+        if(name=="gui_esta_visivel" && args.empty())
+            return Valor::criarBooleano(obterServicoGUIBR().estaVisivel());
+        if(name=="gui_mostrar" && args.empty()) {
+            obterServicoGUIBR().mostrar();
+            return Valor::criarNulo();
+        }
+        if(name=="gui_fechar" && args.empty()) {
+            obterServicoGUIBR().fechar();
+            return Valor::criarBooleano(true);
+        }
+
         if(name=="acesse" && args.size()==1) {
             RespostaHTTP resposta=ServicoRede::http_get(args[0].paraTexto());
             return resposta.falhou?Valor::criarTexto("[Erro] "+resposta.erro):Valor::criarTexto(resposta.conteudo);
