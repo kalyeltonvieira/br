@@ -1,0 +1,62 @@
+# Fase 16: closures com escopo léxico e captura por referência.
+
+função criar_par
+    atual é 4
+
+    função incrementar
+        atual é atual + 1
+        devolva atual
+    fim
+
+    função ler
+        devolva atual
+    fim
+
+    devolva [incrementar, ler]
+fim
+
+par é criar_par()
+incrementar é par[0]
+ler é par[1]
+
+espere incrementar() igual a 5
+espere ler() igual a 5
+espere incrementar() igual a 6
+espere ler() igual a 6
+
+# Cada chamada da fábrica deve possuir seu próprio ambiente.
+função criar_contador recebendo inicio
+    atual é inicio
+
+    função proximo
+        atual é atual + 1
+        devolva atual
+    fim
+
+    devolva proximo
+fim
+
+contadorA é criar_contador(10)
+contadorB é criar_contador(100)
+espere contadorA() igual a 11
+espere contadorA() igual a 12
+espere contadorB() igual a 101
+espere contadorA() igual a 13
+espere contadorB() igual a 102
+
+# Uma closure também pode retornar outra closure.
+função construir_adicionador recebendo base
+    função adicionar recebendo valor
+        devolva base + valor
+    fim
+
+    devolva adicionar
+fim
+
+somarSete é construir_adicionador(7)
+somarVinte é construir_adicionador(20)
+espere somarSete(5) igual a 12
+espere somarSete(3) igual a 10
+espere somarVinte(2) igual a 22
+
+mostre "Fase 16: closures lexicas aprovadas"
