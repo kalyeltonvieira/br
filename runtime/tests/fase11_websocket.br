@@ -1,0 +1,29 @@
+# Fase 11: servidor e cliente WebSocket nativos (RFC 6455).
+
+importar "../lib/http_servidor" como http
+
+funcao responder_mensagem recebendo requisicao e mensagem
+    devolva requisicao.parametros.canal + ":" + mensagem
+fim
+
+servidor é http.criar(0)
+espere servidor maior que 0
+espere http.registrar_websocket(servidor, "/eco/:canal", "responder_mensagem")
+numeroPorta é http.obter_porta(servidor)
+espere numeroPorta maior que 0
+espere http.iniciar(servidor)
+
+conexao é http.conectar_websocket("ws://127.0.0.1:" + numeroPorta + "/eco/geral")
+espere conexao maior que 0
+espere http.enviar_websocket(conexao, "ola")
+resposta é http.receber_websocket(conexao)
+espere resposta igual a "geral:ola"
+
+espere http.ping_websocket(conexao, "verificacao")
+espere http.enviar_websocket(conexao, "ação 🌎")
+respostaUnicode é http.receber_websocket(conexao)
+espere respostaUnicode igual a "geral:ação 🌎"
+
+espere http.fechar_websocket(conexao)
+espere http.parar(servidor)
+mostre "Fase 11: handshake, rota dinâmica, texto UTF-8, ping/pong e fechamento aprovados"

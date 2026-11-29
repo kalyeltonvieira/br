@@ -67,6 +67,7 @@ typedef std::function<RespostaServidor(const RequisicaoHTTP&)> HandlerHTTP;
 
 // Middleware: processa antes do handler
 typedef std::function<bool(const RequisicaoHTTP&, RespostaServidor&)> MiddlewareHTTP;
+typedef std::function<std::string(const RequisicaoHTTP&, const std::string&)> HandlerWebSocket;
 
 class ServicoRede {
 public:
@@ -96,10 +97,18 @@ public:
     static int porta_servidor(int servidor_id);
     static bool adicionar_rota(int servidor_id, const std::string& metodo, const std::string& caminho, HandlerHTTP handler);
     static bool adicionar_middleware(int servidor_id, MiddlewareHTTP middleware);
+    static bool adicionar_websocket(int servidor_id, const std::string& caminho, HandlerWebSocket handler);
     static bool iniciar_servidor(int servidor_id);
     static bool parar_servidor(int servidor_id);
     static bool servidor_rodando(int servidor_id);
     static void parar_todos_servidores();
+
+    // Cliente WebSocket RFC 6455 (ws://; TLS fica fora desta fase).
+    static int websocket_conectar(const std::string& url);
+    static bool websocket_enviar(int cliente_id, const std::string& mensagem);
+    static std::string websocket_receber(int cliente_id);
+    static bool websocket_ping(int cliente_id, const std::string& dados = "");
+    static bool websocket_fechar(int cliente_id);
     
     // DNS
     static std::vector<std::string> dns_resolver(const std::string& hostname);

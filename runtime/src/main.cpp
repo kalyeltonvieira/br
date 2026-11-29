@@ -2714,6 +2714,38 @@ private:
                 });
             return Valor::criarBooleano(adicionada);
         }
+        if (nome == "servidor_websocket" && args.size() == 3) {
+            if (args[0].tipo != VAL_INTEIRO || args[1].tipo != VAL_TEXTO)
+                throw ErroRuntime("servidor_websocket exige id, caminho e função", linha);
+            std::shared_ptr<FuncaoBR> manipulador;
+            if (args[2].tipo == VAL_FUNCAO) manipulador = args[2].funcao;
+            else if (args[2].tipo == VAL_TEXTO) {
+                for (auto escopo = escopos.rbegin(); escopo != escopos.rend() && !manipulador; ++escopo) {
+                    auto item = escopo->find(args[2].texto);
+                    if (item != escopo->end() && item->second.tipo == VAL_FUNCAO)
+                        manipulador = item->second.funcao;
+                }
+            }
+            if (!manipulador || !manipulador->corpoAST)
+                throw ErroRuntime("Manipulador WebSocket deve ser uma função BR existente", linha);
+            const int id = static_cast<int>(args[0].paraNumero());
+            const std::string caminhoWs = args[1].texto;
+            const auto escoposWs = escopos;
+            const auto modulosWs = modulos;
+            const std::string baseWs = diretorioBase;
+            const bool adicionada = ServicoRede::adicionar_websocket(id, caminhoWs,
+                [manipulador, escoposWs, modulosWs, baseWs](
+                    const RequisicaoHTTP& requisicao, const std::string& mensagem) {
+                    VMBR trabalhador(baseWs);
+                    trabalhador.escopos = escoposWs;
+                    trabalhador.modulos = modulosWs;
+                    const Valor reqValor = requisicaoHTTPParaValor(requisicao);
+                    const Valor retorno = trabalhador.executarCorpoFuncao(
+                        manipulador, {reqValor, Valor::criarTexto(mensagem)}, 0);
+                    return retorno.paraTexto();
+                });
+            return Valor::criarBooleano(adicionada);
+        }
         if (nome == "servidor_iniciar" && args.size() == 1)
             return Valor::criarBooleano(ServicoRede::iniciar_servidor(static_cast<int>(args[0].paraNumero())));
         if (nome == "servidor_parar" && args.size() == 1)
@@ -2724,6 +2756,20 @@ private:
             return Valor::criarInteiro(ServicoRede::porta_servidor(static_cast<int>(args[0].paraNumero())));
         if (nome == "servidor_parar_todos")
             return Valor::criarBooleano((ServicoRede::parar_todos_servidores(), true));
+        if (nome == "websocket_conectar" && args.size() == 1)
+            return Valor::criarInteiro(ServicoRede::websocket_conectar(args[0].paraTexto()));
+        if (nome == "websocket_enviar" && args.size() == 2)
+            return Valor::criarBooleano(ServicoRede::websocket_enviar(
+                static_cast<int>(args[0].paraNumero()), args[1].paraTexto()));
+        if (nome == "websocket_receber" && args.size() == 1)
+            return Valor::criarTexto(ServicoRede::websocket_receber(static_cast<int>(args[0].paraNumero())));
+        if (nome == "websocket_ping" && (args.size() == 1 || args.size() == 2))
+            return Valor::criarBooleano(ServicoRede::websocket_ping(
+                static_cast<int>(args[0].paraNumero()), args.size() == 2 ? args[1].paraTexto() : ""));
+        if (nome == "websocket_fechar" && args.size() == 1)
+            return Valor::criarBooleano(ServicoRede::websocket_fechar(static_cast<int>(args[0].paraNumero())));
+
+
         
         Valor funcVal;
         for (auto it = escopos.rbegin(); it != escopos.rend(); ++it) {
@@ -2756,6 +2802,10 @@ private:
             if (metodo == "middleware" && args.size() == 1) {
                 chamada = {obj, args[0]};
                 return chamarFuncao("servidor_middleware", chamada, linha);
+            }
+            if (metodo == "websocket" && args.size() == 2) {
+                chamada = {obj, args[0], args[1]};
+                return chamarFuncao("servidor_websocket", chamada, linha);
             }
             if ((metodo == "inicie" || metodo == "iniciar") && args.empty()) {
                 chamada = {obj};
@@ -3741,6 +3791,10 @@ class VMBRC1 {
                 chamada={obj,args[0]};
                 return chamar("servidor_middleware",chamada,globals);
             }
+            if(nome=="websocket"&&args.size()==2) {
+                chamada={obj,args[0],args[1]};
+                return chamar("servidor_websocket",chamada,globals);
+            }
             if((nome=="inicie"||nome=="iniciar")&&args.empty())
                 return chamar("servidor_iniciar",std::vector<Valor>{obj},globals);
             if((nome=="pare"||nome=="parar")&&args.empty())
@@ -3873,6 +3927,27 @@ class VMBRC1 {
                 });
             return Valor::criarBooleano(adicionada);
         }
+        if(name=="servidor_websocket"&&args.size()==3) {
+            if(args[0].tipo!=VAL_INTEIRO||args[1].tipo!=VAL_TEXTO||args[2].tipo!=VAL_TEXTO)
+                throw ErroRuntime("servidor_websocket no BRC1 exige id, caminho e nome de função");
+            const std::string nomeHandler=args[2].texto;
+            if(funcoes.find(nomeHandler)==funcoes.end())
+                throw ErroRuntime("Manipulador WebSocket '"+nomeHandler+"' não foi compilado no BRC1");
+            const int id=static_cast<int>(args[0].paraNumero());
+            const std::string caminho=args[1].texto;
+            VMBRC1 modelo=*this;
+            const auto ambiente=globals;
+            const bool adicionada=ServicoRede::adicionar_websocket(id,caminho,
+                [modelo,ambiente,nomeHandler](const RequisicaoHTTP& requisicao,const std::string& mensagem) {
+                    VMBRC1 trabalhador=modelo;
+                    auto ambienteMensagem=ambiente;
+                    const Valor reqValor=requisicaoHTTPParaValor(requisicao);
+                    const Valor retorno=trabalhador.chamar(
+                        nomeHandler,{reqValor,Valor::criarTexto(mensagem)},ambienteMensagem);
+                    return retorno.paraTexto();
+                });
+            return Valor::criarBooleano(adicionada);
+        }
         if(name=="servidor_iniciar"&&args.size()==1)
             return Valor::criarBooleano(ServicoRede::iniciar_servidor(static_cast<int>(args[0].paraNumero())));
         if(name=="servidor_parar"&&args.size()==1)
@@ -3883,6 +3958,17 @@ class VMBRC1 {
             return Valor::criarInteiro(ServicoRede::porta_servidor(static_cast<int>(args[0].paraNumero())));
         if(name=="servidor_parar_todos")
             return Valor::criarBooleano((ServicoRede::parar_todos_servidores(),true));
+        if(name=="websocket_conectar"&&args.size()==1)
+            return Valor::criarInteiro(ServicoRede::websocket_conectar(args[0].paraTexto()));
+        if(name=="websocket_enviar"&&args.size()==2)
+            return Valor::criarBooleano(ServicoRede::websocket_enviar(static_cast<int>(args[0].paraNumero()),args[1].paraTexto()));
+        if(name=="websocket_receber"&&args.size()==1)
+            return Valor::criarTexto(ServicoRede::websocket_receber(static_cast<int>(args[0].paraNumero())));
+        if(name=="websocket_ping"&&(args.size()==1||args.size()==2))
+            return Valor::criarBooleano(ServicoRede::websocket_ping(static_cast<int>(args[0].paraNumero()),args.size()==2?args[1].paraTexto():""));
+        if(name=="websocket_fechar"&&args.size()==1)
+            return Valor::criarBooleano(ServicoRede::websocket_fechar(static_cast<int>(args[0].paraNumero())));
+
         if(name=="para_inteiro"&&args.size()==1)return Valor::criarInteiro(static_cast<int64_t>(args[0].paraNumero()));
         if(name=="para_decimal"&&args.size()==1)return Valor::criarDecimal(args[0].paraNumero());
         if(name=="tipo_de"&&args.size()==1){static const std::map<TipoValor,std::string>m={{VAL_INTEIRO,"inteiro"},{VAL_DECIMAL,"decimal"},{VAL_TEXTO,"texto"},{VAL_BOOLEANO,"booleano"},{VAL_NULO,"nulo"},{VAL_LISTA,"lista"},{VAL_REGISTRO,"registro"},{VAL_INSTANCIA,"instancia"}};auto i=m.find(args[0].tipo);return Valor::criarTexto(i==m.end()?"desconhecido":i->second);}

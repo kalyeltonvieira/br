@@ -14,7 +14,7 @@ funcao descricao
 fim
 
 funcao versao
-    devolva "2.0.0"
+    devolva "3.0.0"
 fim
 
 funcao criar recebendo numeroPorta
@@ -35,6 +35,30 @@ fim
 
 funcao middleware recebendo servidor e manipulador
     devolva servidor_middleware(servidor, manipulador)
+fim
+
+funcao registrar_websocket recebendo servidor e caminho e manipulador
+    devolva servidor_websocket(servidor, caminho, manipulador)
+fim
+
+funcao conectar_websocket recebendo endereco
+    devolva websocket_conectar(endereco)
+fim
+
+funcao enviar_websocket recebendo conexao e mensagem
+    devolva websocket_enviar(conexao, mensagem)
+fim
+
+funcao receber_websocket recebendo conexao
+    devolva websocket_receber(conexao)
+fim
+
+funcao ping_websocket recebendo conexao e mensagem
+    devolva websocket_ping(conexao, mensagem)
+fim
+
+funcao fechar_websocket recebendo conexao
+    devolva websocket_fechar(conexao)
 fim
 
 funcao postar recebendo servidor e caminho e manipulador

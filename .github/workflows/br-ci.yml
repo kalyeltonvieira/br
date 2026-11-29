@@ -120,6 +120,11 @@ jobs:
           ./bin/br --quiet build/fase10_middleware_http.brc > bytecode-fase10.out
           diff -u source-fase10.out bytecode-fase10.out
 
+          ./bin/br --quiet runtime/tests/fase11_websocket.br > source-fase11.out
+          ./bin/br compilar runtime/tests/fase11_websocket.br -o build/fase11_websocket.brc
+          ./bin/br --quiet build/fase11_websocket.brc > bytecode-fase11.out
+          diff -u source-fase11.out bytecode-fase11.out
+
   runtime-nativo-windows:
     runs-on: windows-latest
     steps:
@@ -279,3 +284,13 @@ jobs:
           $sourceFase10Texto = [string]::Join("`n", @($sourceFase10 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
           $bytecodeFase10Texto = [string]::Join("`n", @($bytecodeFase10 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
           if ($sourceFase10Texto -cne $bytecodeFase10Texto) { throw "A saída da Fase 10 BR e BRC1 divergiu" }
+
+          $sourceFase11 = & .\bin\br.exe --quiet runtime\tests\fase11_websocket.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 11 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase11_websocket.br -o build\fase11_websocket.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 11 falhou" }
+          $bytecodeFase11 = & .\bin\br.exe --quiet build\fase11_websocket.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 11 falhou" }
+          $sourceFase11Texto = [string]::Join("`n", @($sourceFase11 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase11Texto = [string]::Join("`n", @($bytecodeFase11 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase11Texto -cne $bytecodeFase11Texto) { throw "A saída da Fase 11 BR e BRC1 divergiu" }

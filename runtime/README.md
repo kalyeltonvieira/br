@@ -252,3 +252,19 @@ para continuar; `falso` bloqueia com HTTP 403; texto ou registro de resposta
 interrompe a cadeia e responde imediatamente. Middlewares executam em ordem de
 registro, inclusive antes do tratamento OPTIONS. Exceções são convertidas em
 HTTP 500. Registre os middlewares antes de iniciar o servidor.
+
+
+## Fase 11 — WebSockets nativos
+
+O runtime oferece servidor WebSocket RFC 6455 e cliente ws:// sem biblioteca de terceiros. A API BR está em runtime/lib/http_servidor.br:
+
+- http.registrar_websocket(servidor, caminho, "manipulador")
+- http.conectar_websocket("ws://127.0.0.1:porta/caminho")
+- http.enviar_websocket(conexao, mensagem)
+- http.receber_websocket(conexao)
+- http.ping_websocket(conexao, mensagem)
+- http.fechar_websocket(conexao)
+
+O manipulador recebe a requisição e o texto da mensagem e devolve o texto de resposta. A implementação valida handshake, máscaras, UTF-8 e fragmentação; responde a ping com pong e encerra sessões com códigos WebSocket. Mensagens têm limite de 64 KiB. Esta fase aceita texto e URLs ws://; TLS/wss://, frames binários e extensões não fazem parte do escopo.
+
+Teste integrado: runtime/tests/fase11_websocket.br, executado em source e BRC1 no CI Linux e Windows/MinGW.
