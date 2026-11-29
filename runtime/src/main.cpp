@@ -2674,7 +2674,7 @@ private:
                objeto.classe->metodos.find(nome) != objeto.classe->metodos.end();
     }
 
-    Valor executarCorpoFuncao(const std::shared_ptr<FuncaoBR>& fn,
+    Valor executarCorpoFuncao(std::shared_ptr<FuncaoBR> fn,
                               const std::vector<Valor>& argumentos, int linha,
                               const Valor* receptor = nullptr, bool executarTarefaSincrona = false,
                               GeradorBR* geradorAtual = nullptr) {
