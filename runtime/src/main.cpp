@@ -2614,6 +2614,10 @@ private:
             RespostaHTTP resp = ServicoRede::http_get(args[0].paraTexto());
             return resp.falhou ? Valor::criarTexto("[Erro] " + resp.erro) : Valor::criarTexto(resp.conteudo);
         }
+        if (nome == "http_get" && args.size() == 1) {
+            RespostaHTTP resp = ServicoRede::http_get(args[0].paraTexto());
+            return resp.falhou ? Valor::criarTexto("[Erro] " + resp.erro) : Valor::criarTexto(resp.conteudo);
+        }
         
         // ==== HTTP Server ====
         if (nome == "servico_http" && (args.size() == 1 || args.size() == 2)) {
@@ -3740,6 +3744,10 @@ class VMBRC1 {
         Valor resultadoSQLite;
         if(chamarBuiltinSQLite(name,args,resultadoSQLite)) return resultadoSQLite;
         if(name=="acesse" && args.size()==1) {
+            RespostaHTTP resposta=ServicoRede::http_get(args[0].paraTexto());
+            return resposta.falhou?Valor::criarTexto("[Erro] "+resposta.erro):Valor::criarTexto(resposta.conteudo);
+        }
+        if(name=="http_get" && args.size()==1) {
             RespostaHTTP resposta=ServicoRede::http_get(args[0].paraTexto());
             return resposta.falhou?Valor::criarTexto("[Erro] "+resposta.erro):Valor::criarTexto(resposta.conteudo);
         }

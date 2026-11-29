@@ -31,10 +31,10 @@ urlUsuario é "http://127.0.0.1:" + numeroPorta + "/usuarios/42?origem=teste"
 urlJson é "http://127.0.0.1:" + numeroPorta + "/json"
 urlInexistente é "http://127.0.0.1:" + numeroPorta + "/nao-existe"
 
-respostaRaiz é acesse(urlRaiz)
-respostaUsuario é acesse(urlUsuario)
-respostaJson é acesse(urlJson)
-resposta404 é acesse(urlInexistente)
+respostaRaiz é http_get(urlRaiz)
+respostaUsuario é http_get(urlUsuario)
+respostaJson é http_get(urlJson)
+resposta404 é http_get(urlInexistente)
 
 espere respostaRaiz igual a "BR HTTP ATIVO"
 espere respostaUsuario igual a "usuario:42:teste"
