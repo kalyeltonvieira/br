@@ -220,6 +220,10 @@ a saída:
   query strings, respostas estruturadas, porta efêmera e encerramento.
 - `runtime/tests/fase10_middleware_http.br`: cadeia de middlewares BR, passagem,
   bloqueio, respostas antecipadas, ordem e curto-circuito.
+- `runtime/tests/fase11_websocket.br`: servidor/cliente WebSocket RFC 6455, texto UTF-8,
+  ping/pong e encerramento.
+- `runtime/tests/fase12_gui.br`: janela, rótulos, campos editáveis, callbacks de botões
+  e equivalência entre interpretador e BRC1.
 - `runtime/tests/fase1_nativa.br`: runtime nativo e serviços.
 
 O workflow `BR CI` valida o build e a equivalência BRC1 em Linux e Windows/MinGW,
@@ -268,3 +272,33 @@ O runtime oferece servidor WebSocket RFC 6455 e cliente ws:// sem biblioteca de 
 O manipulador recebe a requisição e o texto da mensagem e devolve o texto de resposta. A implementação valida handshake, máscaras, UTF-8 e fragmentação; responde a ping com pong e encerra sessões com códigos WebSocket. Mensagens têm limite de 64 KiB. Esta fase aceita texto e URLs ws://; TLS/wss://, frames binários e extensões não fazem parte do escopo.
 
 Teste integrado: runtime/tests/fase11_websocket.br, executado em source e BRC1 no CI Linux e Windows/MinGW.
+
+
+## Fase 12: GUI nativa
+
+A biblioteca `runtime/lib/gui.br` expõe o serviço gráfico ao código BR e funciona
+no interpretador e no BRC1. No Windows, a implementação cria uma janela Win32
+real com controles nativos:
+
+- `gui.criar_janela(titulo, largura, altura)`
+- `gui.adicionar_rotulo(id, texto, x, y)`
+- `gui.adicionar_campo(id, texto_inicial, x, y, largura)`
+- `gui.obter_valor_campo(id)` e `gui.definir_valor_campo(id, valor)`
+- `gui.adicionar_botao(id, texto, x, y)`
+- `gui.adicionar_botao_ao_clicar(id, texto, x, y, "nome_da_funcao")`
+- `gui.acionar_botao(id)`, `gui.mostrar()`, `gui.fechar()` e
+  `gui.esta_visivel()`
+
+Cada botão recebe um identificador nativo próprio. Campos leem e escrevem o
+conteúdo real do controle Win32. A camada converte UTF-8 para UTF-16 e vice-versa,
+preservando acentos. Callbacks são funções BR sem parâmetros, identificadas pelo
+nome e executadas numa VM isolada com o estado capturado no registro. As
+alterações locais do callback não são mescladas ao escopo do programa chamador.
+
+O backend gráfico real desta fase é Windows/Win32. Em Linux/macOS, a API mantém
+um backend de diagnóstico sem janela visual para permitir testes headless; isso
+não deve ser confundido com suporte gráfico multiplataforma. Qt, layouts
+responsivos, menus e controles avançados permanecem pendentes.
+
+O CI executa `runtime/tests/fase12_gui.br` em source e BRC1 nos jobs Linux e
+Windows/MinGW e compara as saídas.
