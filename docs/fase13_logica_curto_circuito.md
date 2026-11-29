@@ -9,7 +9,7 @@ lexer/parser, interpretador e compilador/VM BRC1.
 
 A linguagem oferece:
 
-- `nao expressao`: negação lógica unária.
+- `não expressao` (também aceita `nao`): negação lógica unária.
 - `esquerda e direita`: conjunção lógica.
 - `esquerda ou direita`: disjunção lógica.
 
