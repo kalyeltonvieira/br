@@ -54,17 +54,17 @@ A compilação BRC1 reutiliza o mesmo lexer e parser C++:
 fonte .br → LexerBR → ParserBR → AST → CompiladorBRC1 → arquivo .brc → VMBRC1
 ```
 
-## Bytecode BRC1 v1.6
+## Bytecode BRC1 v1.7
 
-O formato v1.6 possui assinatura, versão, tamanho do payload e checksum FNV-1a.
+O formato v1.7 possui assinatura, versão, tamanho do payload e checksum FNV-1a.
 Campos numéricos são serializados em big-endian. Antes da execução, o leitor
 valida limites, constantes, opcodes, destinos de salto e referências a módulos.
-O leitor mantém compatibilidade com arquivos BRC1 v1.0 a v1.5.
+O leitor mantém compatibilidade com arquivos BRC1 v1.0 a v1.6.
 
 ### Recursos compilados e validados
 
 - Variáveis e constantes, operações, comparações, chamadas, retorno e escopos lexicais. Atribuições atualizam a variável existente mais próxima; declarações criam nomes no escopo atual.
-- Condicionais, `enquanto`, `repita`, `para cada` sobre listas e `conte` em intervalos numéricos.
+- Condicionais, `enquanto`, `repita`, `para cada` sobre listas e geradores lazy, além de `conte` em intervalos numéricos.
 - Listas e registros literais, indexação, leitura de propriedades e mutação.
 - Métodos de lista: `adicionar`, `definir`, `inserir`, `remover`, `limpar`, `contem`, `obter`, `primeiro`, `ultimo`, `tamanho` e `comprimento`.
 - Atribuição por índice (`itens[0] é valor`) e atribuição de campos em registros e instâncias.
@@ -74,7 +74,7 @@ O leitor mantém compatibilidade com arquivos BRC1 v1.0 a v1.5.
 - Tarefas declaradas com `tarefa`, inclusive como métodos de classe (com herança), executadas em thread de trabalho, e sincronização com `aguarde`.
 - Controle de fluxo de laços com `interrompa` (encerra o laço mais interno) e `prossiga` (avança para a próxima iteração), nos quatro tipos de laço. O compilador valida o contexto e desenrola escopos e recursos `contexto` ao sair.
 - `execute em paralelo`: compila cada instrução do bloco como uma unidade independente, executa em threads com snapshot dos escopos e coleta os resultados em ordem de declaração.
-- Generators com `yield`, coletados como lista ordenada.
+- Generators com `yield` suspenso; cada chamada interna de avanço libera apenas um item.
 - List comprehensions com filtro: `[expressao para item em colecao se condicao]`.
 - `tente/capture` e lançamento explícito com `lance`.
 - `contexto` com protocolo `entrar()` / `sair()`, incluindo encerramento quando ocorre erro.
@@ -84,11 +84,10 @@ O leitor mantém compatibilidade com arquivos BRC1 v1.0 a v1.5.
 O BRC1 continua sendo um subconjunto deliberado da linguagem. Os pontos abaixo
 não devem ser confundidos com suporte integral do runtime interpretado:
 
-- Generators são avaliados imediatamente e retornam uma lista. Ainda não são iteradores preguiçosos que suspendem e retomam a função.
 - `aguarde` bloqueia até a tarefa terminar; ainda não existe scheduler cooperativo, cancelamento ou integração com I/O assíncrono.
 - Declarações de tarefa aninhadas dentro de funções ou de outras tarefas ainda não são suportadas.
 - `execute em paralelo` usa snapshots isolados: mutações realizadas pelas threads não são mescladas de volta ao escopo original. A ordem de escrita concorrente no terminal pode variar. O bloco continua sendo uma instrução, não uma expressão que expõe a lista de resultados.
-- Decorators, f-strings, pattern matching, generators lazy e outras construções da gramática ainda não fazem parte do subconjunto compilado.
+- Decorators, pattern matching, closures e outras construções da gramática ainda não fazem parte do subconjunto compilado.
 - O protocolo `contexto` reconhece `entrar` e `sair`; ainda não implementa supressão de exceções pelo retorno do método de saída.
 - Campos tipados declarados diretamente no corpo da classe ainda não fazem parte do subconjunto; campos dinâmicos podem ser criados com `isto.campo é valor`.
 
@@ -225,6 +224,7 @@ a saída:
 - `runtime/tests/fase12_gui.br`: janela, rótulos, campos editáveis, callbacks de botões
   e equivalência entre interpretador e BRC1.
 - `runtime/tests/fase14_interpolacao_dinamica.br`: expressões interpoladas avaliadas no escopo atual e equivalência entre interpretador e BRC1.
+- `runtime/tests/fase15_geradores_lazy.br`: início adiado, suspensão/retomada em `yield`, interrupção antecipada e equivalência entre fonte e BRC1.
 - `runtime/tests/fase13_logica_curto_circuito.br`: precedência lógica, `nao`, `e`, `ou`, curto-circuito e equivalência entre interpretador e BRC1.
 - `runtime/tests/fase1_nativa.br`: runtime nativo e serviços.
 
@@ -333,3 +333,29 @@ concatenação da VM. Isso mantém a saída idêntica entre código-fonte e byte
 
 Teste integrado: `runtime/tests/fase14_interpolacao_dinamica.br`, executado no
 interpretador e no BRC1 em Linux e Windows/MinGW pelo workflow `BR CI`.
+
+
+## Fase 15: geradores preguiçosos
+
+Uma função que contém `devolva yield expressão` agora retorna um valor do tipo
+`gerador`, não uma lista já calculada. O corpo da função só começa quando o
+gerador é consumido por `para cada`. Em cada pausa, o produtor publica um único
+valor e fica suspenso até o consumidor pedir o próximo item. A função então
+continua exatamente depois do `yield`.
+
+O interpretador e a VM BRC1 usam o mesmo protocolo de produtor/consumidor, com
+uma fila de capacidade efetiva de um item. O runtime inicia uma thread dedicada
+por gerador consumido; essa thread só é criada no primeiro avanço. Descartar ou
+interromper um gerador parado em `yield` sinaliza cancelamento e aguarda o
+encerramento do produtor.
+
+O bytecode BRC1 passa para v1.7 por causa do novo opcode de avanço de iterador.
+O leitor continua aceitando as versões anteriores.
+
+Limites desta fase: ainda não há método público `proximo()`/sentinela para
+consumo manual, nem scheduler cooperativo compartilhado entre muitos geradores.
+O custo de uma thread por gerador ativo é documentado e não é apresentado como
+scheduler assíncrono.
+
+Teste integrado: `runtime/tests/fase15_geradores_lazy.br`, executado como fonte
+e BRC1 no CI Linux e Windows/MinGW.
