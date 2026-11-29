@@ -1,6 +1,8 @@
 explicacao
-    Modulo http_servidor compatibilidade BR.
-    Implementacao simples e carregavel pela sintaxe atual.
+    Servidor HTTP nativo da linguagem BR.
+    Escuta conexoes HTTP, despacha rotas BR e entrega requisicoes como registros.
+    Por seguranca, o padrao aceita conexoes somente em 127.0.0.1.
+    Use criar_em(porta, "0.0.0.0") para expor explicitamente em todas as interfaces IPv4.
 fim
 
 funcao nome
@@ -8,25 +10,62 @@ funcao nome
 fim
 
 funcao descricao
-    devolva "Modulo http_servidor compatibilidade BR"
+    devolva "Servidor HTTP nativo com rotas, parametros e respostas BR"
 fim
 
 funcao versao
-    devolva "1.0.0"
+    devolva "2.0.0"
 fim
 
-funcao exemplo
-    devolva verdadeiro
+funcao criar recebendo porta
+    devolva servico_http(porta)
 fim
 
-funcao iniciar_servidor recebendo porta
-    devolva porta
+funcao criar_em recebendo porta e endereco
+    devolva servico_http(porta, endereco)
 fim
 
-funcao parar_servidor
-    devolva verdadeiro
+funcao rota recebendo servidor e metodo e caminho e manipulador
+    devolva servidor_rota(servidor, metodo, caminho, manipulador)
+fim
+
+funcao obter recebendo servidor e caminho e manipulador
+    devolva servidor_rota(servidor, "GET", caminho, manipulador)
+fim
+
+funcao postar recebendo servidor e caminho e manipulador
+    devolva servidor_rota(servidor, "POST", caminho, manipulador)
+fim
+
+funcao put recebendo servidor e caminho e manipulador
+    devolva servidor_rota(servidor, "PUT", caminho, manipulador)
+fim
+
+funcao deletar recebendo servidor e caminho e manipulador
+    devolva servidor_rota(servidor, "DELETE", caminho, manipulador)
+fim
+
+funcao patch recebendo servidor e caminho e manipulador
+    devolva servidor_rota(servidor, "PATCH", caminho, manipulador)
+fim
+
+funcao iniciar recebendo servidor
+    devolva servidor_iniciar(servidor)
+fim
+
+funcao parar recebendo servidor
+    devolva servidor_parar(servidor)
+fim
+
+funcao rodando recebendo servidor
+    devolva servidor_rodando(servidor)
+fim
+
+funcao porta recebendo servidor
+    devolva servidor_porta(servidor)
 fim
 
 funcao fechar
+    servidor_parar_todos()
     devolva verdadeiro
 fim

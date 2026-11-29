@@ -51,6 +51,16 @@ namespace {
         close(fd);
 #endif
     }
+
+    void interromper_socket_plataforma(int fd) {
+        if (fd < 0) return;
+#ifdef _WIN32
+        shutdown(fd, SD_BOTH);
+#else
+        shutdown(fd, SHUT_RDWR);
+#endif
+        fechar_socket_plataforma(fd);
+    }
 }
 
 // ============ HTTP CLIENT ============
@@ -140,6 +150,10 @@ std::string ServicoRede::url_decodificar(const std::string& texto) {
     std::string resultado;
     
     for (size_t i = 0; i < texto.length(); ++i) {
+        if (texto[i] == '+') {
+            resultado += ' ';
+            continue;
+        }
         if (texto[i] == '%' && i + 2 < texto.length()) {
             char hex[3] = {texto[i+1], texto[i+2], '\0'};
             char* endptr;
@@ -657,7 +671,7 @@ namespace {
         for (size_t i = 0; i < partes_rota.size(); i++) {
             if (!partes_rota[i].empty() && partes_rota[i][0] == ':') {
                 std::string nome = partes_rota[i].substr(1);
-                parametros_valores[nome] = partes_req[i];
+                parametros_valores[nome] = ServicoRede::url_decodificar(partes_req[i]);
             } else if (partes_rota[i] != partes_req[i]) {
                 return false;
             }
@@ -667,79 +681,86 @@ namespace {
     }
     
     std::string lerRequisicaoCompleta(int socket) {
+        constexpr size_t LIMITE_REQUISICAO = 1024u * 1024u;
         std::string resultado;
         char buffer[8192];
-        
-        while (true) {
-            int bytes = recv(socket, buffer, sizeof(buffer) - 1, 0);
+        size_t tamanho_corpo = 0;
+        bool possui_tamanho_corpo = false;
+
+        while (resultado.size() <= LIMITE_REQUISICAO) {
+            int bytes = recv(socket, buffer, sizeof(buffer), 0);
             if (bytes <= 0) break;
-            buffer[bytes] = '\0';
-            resultado += buffer;
-            
-            size_t headers_end = resultado.find("\r\n\r\n");
-            if (headers_end != std::string::npos) {
-                std::string headers = resultado.substr(0, headers_end);
-                size_t cl_pos = paraMinusculas(headers).find("content-length:");
-                if (cl_pos != std::string::npos) {
-                    size_t valor_start = headers.find(':', cl_pos) + 1;
-                    size_t valor_end = headers.find('\r', valor_start);
-                    int content_length = atoi(headers.substr(valor_start, valor_end - valor_start).c_str());
-                    size_t corpo_inicio = headers_end + 4;
-                    if (resultado.length() - corpo_inicio >= (size_t)content_length) {
-                        break;
-                    }
-                } else {
-                    break;
+            resultado.append(buffer, static_cast<size_t>(bytes));
+            if (resultado.size() > LIMITE_REQUISICAO) return "";
+
+            const size_t headers_end = resultado.find("\r\n\r\n");
+            if (headers_end == std::string::npos) continue;
+
+            std::stringstream linhas(resultado.substr(0, headers_end));
+            std::string linha;
+            bool primeira = true;
+            while (std::getline(linhas, linha)) {
+                if (!linha.empty() && linha.back() == '\r') linha.pop_back();
+                if (primeira) { primeira = false; continue; }
+                const size_t colon = linha.find(':');
+                if (colon == std::string::npos) continue;
+                const std::string chave = paraMinusculas(trim(linha.substr(0, colon)));
+                const std::string valor = trim(linha.substr(colon + 1));
+                if (chave == "transfer-encoding" && paraMinusculas(valor) != "identity")
+                    return "";
+                if (chave == "content-length") {
+                    try {
+                        size_t consumidos = 0;
+                        const unsigned long long declarado = std::stoull(valor, &consumidos);
+                        if (consumidos != valor.size() || declarado > LIMITE_REQUISICAO)
+                            return "";
+                        tamanho_corpo = static_cast<size_t>(declarado);
+                        possui_tamanho_corpo = true;
+                    } catch (...) { return ""; }
                 }
             }
+            const size_t inicio_corpo = headers_end + 4;
+            if (!possui_tamanho_corpo || resultado.size() >= inicio_corpo + tamanho_corpo)
+                break;
         }
-        
         return resultado;
     }
-    
+
     RequisicaoHTTP parsearRequisicao(const std::string& raw) {
         RequisicaoHTTP req;
-        
-        std::stringstream ss(raw);
+        const size_t separador = raw.find("\r\n\r\n");
+        if (separador == std::string::npos) return req;
+        std::stringstream ss(raw.substr(0, separador));
         std::string linha;
-        
-        if (std::getline(ss, linha)) {
-            if (linha.back() == '\r') linha.pop_back();
-            std::stringstream linha_ss(linha);
-            linha_ss >> req.metodo >> req.caminho >> req.protocolo;
-            
-            size_t q_pos = req.caminho.find('?');
-            if (q_pos != std::string::npos) {
-                std::string query_str = req.caminho.substr(q_pos);
-                req.caminho = req.caminho.substr(0, q_pos);
-                req.query = parsearQueryString(query_str);
-            }
+        if (!std::getline(ss, linha)) return req;
+        if (!linha.empty() && linha.back() == '\r') linha.pop_back();
+        std::stringstream linha_ss(linha);
+        linha_ss >> req.metodo >> req.caminho >> req.protocolo;
+
+        const size_t q_pos = req.caminho.find('?');
+        if (q_pos != std::string::npos) {
+            const std::string query_str = req.caminho.substr(q_pos);
+            req.caminho = req.caminho.substr(0, q_pos);
+            req.query = parsearQueryString(query_str);
         }
-        
-        bool corpo_iniciado = false;
         while (std::getline(ss, linha)) {
-            if (linha.back() == '\r') linha.pop_back();
-            if (linha.empty()) {
-                corpo_iniciado = true;
-                continue;
-            }
-            
-            if (!corpo_iniciado) {
-                size_t colon = linha.find(':');
-                if (colon != std::string::npos) {
-                    std::string chave = trim(linha.substr(0, colon));
-                    std::string valor = trim(linha.substr(colon + 1));
-                    req.cabecalhos[chave] = valor;
-                }
-            } else {
-                req.corpo += linha + "\n";
+            if (!linha.empty() && linha.back() == '\r') linha.pop_back();
+            const size_t colon = linha.find(':');
+            if (colon == std::string::npos) continue;
+            const std::string chave = trim(linha.substr(0, colon));
+            const std::string valor = trim(linha.substr(colon + 1));
+            if (!chave.empty()) req.cabecalhos[chave] = valor;
+        }
+        req.corpo = raw.substr(separador + 4);
+        for (const auto& cab : req.cabecalhos) {
+            if (paraMinusculas(cab.first) == "content-length") {
+                try {
+                    const size_t esperado = static_cast<size_t>(std::stoull(cab.second));
+                    if (req.corpo.size() > esperado) req.corpo.resize(esperado);
+                } catch (...) { req.metodo.clear(); }
+                break;
             }
         }
-        
-        if (!req.corpo.empty() && req.corpo.back() == '\n') {
-            req.corpo.pop_back();
-        }
-        
         return req;
     }
     
@@ -771,7 +792,12 @@ namespace {
         ss << "Access-Control-Allow-Headers: Content-Type, Authorization\r\n";
         ss << "Connection: close\r\n";
         
-        for (auto& [chave, valor] : resp.cabecalhos) {
+        for (const auto& [chave, valor] : resp.cabecalhos) {
+            const std::string nome = paraMinusculas(chave);
+            if (chave.empty() || chave.find_first_of("\r\n:") != std::string::npos ||
+                valor.find_first_of("\r\n") != std::string::npos ||
+                nome == "content-length" || nome == "content-type" || nome == "connection")
+                continue;
             ss << chave << ": " << valor << "\r\n";
         }
         
@@ -782,6 +808,15 @@ namespace {
     }
     
     void processarConexao(std::shared_ptr<ServidorHTTPInterno> servidor, int socket_cliente) {
+#ifdef _WIN32
+        int timeout_rede = 5000;
+        setsockopt(socket_cliente, SOL_SOCKET, SO_RCVTIMEO,
+                   reinterpret_cast<const char*>(&timeout_rede), sizeof(timeout_rede));
+#else
+        timeval timeout_rede{};
+        timeout_rede.tv_sec = 5;
+        setsockopt(socket_cliente, SOL_SOCKET, SO_RCVTIMEO, &timeout_rede, sizeof(timeout_rede));
+#endif
         std::string raw = lerRequisicaoCompleta(socket_cliente);
         if (raw.empty()) {
             fechar_socket_plataforma(socket_cliente);
@@ -789,7 +824,14 @@ namespace {
         }
         
         RequisicaoHTTP req = parsearRequisicao(raw);
-        
+        if (req.metodo.empty() || req.caminho.empty() ||
+            (req.protocolo != "HTTP/1.0" && req.protocolo != "HTTP/1.1")) {
+            RespostaServidor invalida = RespostaServidor::erro(400, "Requisição HTTP inválida");
+            ServicoRede::enviar_socket_publico(socket_cliente, construirRespostaHTTP(invalida));
+            fechar_socket_plataforma(socket_cliente);
+            return;
+        }
+
         if (req.metodo == "OPTIONS") {
             RespostaServidor resp;
             resp.codigo = 204;
@@ -857,53 +899,62 @@ namespace {
 }
 
 // API pública do servidor HTTP
-int ServicoRede::criar_servidor(int porta) {
+int ServicoRede::criar_servidor(int porta, const std::string& endereco_bind) {
+    if (porta < 0 || porta > 65535 || endereco_bind.empty()) return -1;
 #ifdef _WIN32
     if (!iniciar_winsock()) return -1;
 #endif
-    
-    int id = proximo_id_servidor++;
+    const int id = proximo_id_servidor++;
     auto servidor = std::make_shared<ServidorHTTPInterno>(id, porta);
-    
     servidor->socket_servidor = socket(AF_INET, SOCK_STREAM, 0);
-    if (servidor->socket_servidor < 0) {
-        std::cerr << "[Rede BR] Erro ao criar socket do servidor" << std::endl;
-        return -1;
-    }
-    
+    if (servidor->socket_servidor < 0) return -1;
     int opt = 1;
-    setsockopt(servidor->socket_servidor, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
-    
-    sockaddr_in endereco;
+    setsockopt(servidor->socket_servidor, SOL_SOCKET, SO_REUSEADDR,
+               reinterpret_cast<const char*>(&opt), sizeof(opt));
+
+    sockaddr_in endereco{};
     endereco.sin_family = AF_INET;
-    endereco.sin_addr.s_addr = INADDR_ANY;
-    endereco.sin_port = htons(porta);
-    
-    if (bind(servidor->socket_servidor, (struct sockaddr*)&endereco, sizeof(endereco)) < 0) {
-        std::cerr << "[Rede BR] Erro ao fazer bind na porta " << porta << std::endl;
+    endereco.sin_port = htons(static_cast<uint16_t>(porta));
+    if (endereco_bind == "localhost") {
+        endereco.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    } else if (inet_pton(AF_INET, endereco_bind.c_str(), &endereco.sin_addr) != 1) {
         fechar_socket_plataforma(servidor->socket_servidor);
         return -1;
     }
-    
-    if (listen(servidor->socket_servidor, 10) < 0) {
+    if (bind(servidor->socket_servidor, reinterpret_cast<struct sockaddr*>(&endereco), sizeof(endereco)) < 0) {
+        std::cerr << "[Rede BR] Erro ao fazer bind em " << endereco_bind << ":" << porta << std::endl;
+        fechar_socket_plataforma(servidor->socket_servidor);
+        return -1;
+    }
+    if (listen(servidor->socket_servidor, 32) < 0) {
         std::cerr << "[Rede BR] Erro ao escutar na porta " << porta << std::endl;
         fechar_socket_plataforma(servidor->socket_servidor);
         return -1;
     }
-    
+    sockaddr_in endereco_real{};
+    socklen_t tamanho_endereco = sizeof(endereco_real);
+    if (getsockname(servidor->socket_servidor,
+                    reinterpret_cast<struct sockaddr*>(&endereco_real), &tamanho_endereco) == 0)
+        servidor->porta = ntohs(endereco_real.sin_port);
+
     {
         std::lock_guard<std::mutex> lock(servidores_mutex);
         servidores[id] = servidor;
     }
-    
     return id;
+}
+
+int ServicoRede::porta_servidor(int servidor_id) {
+    std::lock_guard<std::mutex> lock(servidores_mutex);
+    auto it = servidores.find(servidor_id);
+    return it == servidores.end() ? -1 : it->second->porta;
 }
 
 bool ServicoRede::adicionar_rota(int servidor_id, const std::string& metodo, const std::string& caminho, HandlerHTTP handler) {
     std::lock_guard<std::mutex> lock(servidores_mutex);
     auto it = servidores.find(servidor_id);
-    if (it == servidores.end()) return false;
-    
+    if (it == servidores.end() || it->second->rodando) return false;
+
     RotaHTTP rota;
     rota.metodo = metodo;
     rota.caminho = caminho;
@@ -922,8 +973,8 @@ bool ServicoRede::adicionar_rota(int servidor_id, const std::string& metodo, con
 bool ServicoRede::adicionar_middleware(int servidor_id, MiddlewareHTTP middleware) {
     std::lock_guard<std::mutex> lock(servidores_mutex);
     auto it = servidores.find(servidor_id);
-    if (it == servidores.end()) return false;
-    
+    if (it == servidores.end() || it->second->rodando) return false;
+
     it->second->middlewares.push_back(middleware);
     return true;
 }
@@ -952,7 +1003,7 @@ bool ServicoRede::parar_servidor(int servidor_id) {
     servidor->rodando = false;
     
     if (servidor->socket_servidor >= 0) {
-        fechar_socket_plataforma(servidor->socket_servidor);
+        interromper_socket_plataforma(servidor->socket_servidor);
         servidor->socket_servidor = -1;
     }
     
@@ -976,7 +1027,7 @@ void ServicoRede::parar_todos_servidores() {
     for (auto& [id, servidor] : servidores) {
         servidor->rodando = false;
         if (servidor->socket_servidor >= 0) {
-            fechar_socket_plataforma(servidor->socket_servidor);
+            interromper_socket_plataforma(servidor->socket_servidor);
             servidor->socket_servidor = -1;
         }
         if (servidor->thread_aceitacao.joinable()) {

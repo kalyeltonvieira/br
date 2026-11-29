@@ -1,0 +1,51 @@
+# Fase 9: integração do servidor HTTP nativo com BR e BRC1.
+
+importar "../lib/http_servidor" como http
+
+funcao responder_raiz recebendo requisicao
+    devolva "BR HTTP ATIVO"
+fim
+
+funcao responder_usuario recebendo requisicao
+    identificador é requisicao.parametros["id"]
+    origem é requisicao.query["origem"]
+    devolva "usuario:" + identificador + ":" + origem
+fim
+
+funcao responder_json recebendo requisicao
+    devolva {
+        codigo: 201,
+        corpo: "{\"criado\":true}",
+        tipo_conteudo: "application/json",
+        cabecalhos: {"X-BR-Fase": "9"}
+    }
+fim
+
+servidor é http.criar(0)
+espere servidor maior que 0
+espere http.obter(servidor, "/", "responder_raiz")
+espere http.obter(servidor, "/usuarios/:id", "responder_usuario")
+espere http.obter(servidor, "/json", "responder_json")
+porta é http.porta(servidor)
+espere porta maior que 0
+espere http.iniciar(servidor)
+espere http.rodando(servidor)
+
+urlRaiz é "http://127.0.0.1:" + porta + "/"
+urlUsuario é "http://127.0.0.1:" + porta + "/usuarios/42?origem=teste"
+urlJson é "http://127.0.0.1:" + porta + "/json"
+urlInexistente é "http://127.0.0.1:" + porta + "/nao-existe"
+
+respostaRaiz é acesse(urlRaiz)
+respostaUsuario é acesse(urlUsuario)
+respostaJson é acesse(urlJson)
+resposta404 é acesse(urlInexistente)
+
+espere respostaRaiz igual a "BR HTTP ATIVO"
+espere respostaUsuario igual a "usuario:42:teste"
+espere respostaJson igual a "{\"criado\":true}"
+espere resposta404.contem("404")
+
+espere http.parar(servidor)
+espere http.rodando(servidor) igual a falso
+mostre "Fase 9: servidor HTTP nativo, rotas BR, parâmetros, query e respostas aprovados"

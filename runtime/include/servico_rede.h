@@ -92,7 +92,8 @@ public:
     static std::string url_decodificar(const std::string& texto);
     
     // Servidor HTTP completo
-    static int criar_servidor(int porta);
+    static int criar_servidor(int porta, const std::string& endereco = "127.0.0.1");
+    static int porta_servidor(int servidor_id);
     static bool adicionar_rota(int servidor_id, const std::string& metodo, const std::string& caminho, HandlerHTTP handler);
     static bool adicionar_middleware(int servidor_id, MiddlewareHTTP middleware);
     static bool iniciar_servidor(int servidor_id);

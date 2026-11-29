@@ -202,6 +202,70 @@ struct Valor {
     }
 };
 
+static Valor mapaHTTPParaRegistro(const std::map<std::string, std::string>& mapa) {
+    Valor registro = Valor::criarRegistro();
+    for (const auto& item : mapa)
+        registro.registro[item.first] = Valor::criarTexto(item.second);
+    return registro;
+}
+
+static Valor requisicaoHTTPParaValor(const RequisicaoHTTP& requisicao) {
+    Valor valor = Valor::criarRegistro();
+    valor.registro["metodo"] = Valor::criarTexto(requisicao.metodo);
+    valor.registro["caminho"] = Valor::criarTexto(requisicao.caminho);
+    valor.registro["protocolo"] = Valor::criarTexto(requisicao.protocolo);
+    valor.registro["corpo"] = Valor::criarTexto(requisicao.corpo);
+    valor.registro["cabecalhos"] = mapaHTTPParaRegistro(requisicao.cabecalhos);
+    valor.registro["parametros"] = mapaHTTPParaRegistro(requisicao.parametros);
+    valor.registro["query"] = mapaHTTPParaRegistro(requisicao.query);
+    return valor;
+}
+
+static const Valor* campoHTTP(const Valor& registro, const std::string& nome) {
+    if (registro.tipo != VAL_REGISTRO) return nullptr;
+    auto it = registro.registro.find(nome);
+    return it == registro.registro.end() ? nullptr : &it->second;
+}
+
+static RespostaServidor valorParaRespostaHTTP(const Valor& valor) {
+    RespostaServidor resposta;
+    resposta.tipo_conteudo = "text/plain; charset=utf-8";
+    if (valor.tipo == VAL_TEXTO) {
+        resposta.conteudo = valor.texto;
+        return resposta;
+    }
+    if (valor.tipo != VAL_REGISTRO) {
+        if (valor.tipo != VAL_NULO) resposta.conteudo = valor.paraTexto();
+        return resposta;
+    }
+    const Valor* codigo = campoHTTP(valor, "codigo");
+    if (!codigo) codigo = campoHTTP(valor, "status");
+    if (codigo && (codigo->tipo == VAL_INTEIRO || codigo->tipo == VAL_DECIMAL)) {
+        const int status = static_cast<int>(codigo->paraNumero());
+        if (status >= 100 && status <= 599) resposta.codigo = status;
+    }
+    const Valor* corpo = campoHTTP(valor, "corpo");
+    if (!corpo) corpo = campoHTTP(valor, "conteudo");
+    if (!corpo) corpo = campoHTTP(valor, "body");
+    if (corpo && corpo->tipo != VAL_NULO) resposta.conteudo = corpo->paraTexto();
+    const Valor* tipo = campoHTTP(valor, "tipo_conteudo");
+    if (!tipo) tipo = campoHTTP(valor, "tipo");
+    if (!tipo) tipo = campoHTTP(valor, "content_type");
+    if (tipo && tipo->tipo == VAL_TEXTO && !tipo->texto.empty())
+        resposta.tipo_conteudo = tipo->texto;
+    const Valor* cabecalhos = campoHTTP(valor, "cabecalhos");
+    if (!cabecalhos) cabecalhos = campoHTTP(valor, "headers");
+    if (cabecalhos && cabecalhos->tipo == VAL_REGISTRO) {
+        for (const auto& item : cabecalhos->registro) {
+            const std::string conteudo = item.second.paraTexto();
+            if (!item.first.empty() && item.first.find_first_of("\r\n:") == std::string::npos &&
+                conteudo.find_first_of("\r\n") == std::string::npos)
+                resposta.cabecalhos[item.first] = conteudo;
+        }
+    }
+    return resposta;
+}
+
 static ParametroSQLite parametroSQLiteDeValor(const Valor& valor) {
     ParametroSQLite p;
     switch(valor.tipo) {
@@ -2552,26 +2616,52 @@ private:
         }
         
         // ==== HTTP Server ====
-        if (nome == "servico_http" && args.size() >= 1) {
-            int porta = (int)args[0].paraNumero();
-            int id = ServicoRede::criar_servidor(porta);
-            return Valor::criarInteiro(id);
+        if (nome == "servico_http" && (args.size() == 1 || args.size() == 2)) {
+            const int porta = static_cast<int>(args[0].paraNumero());
+            const std::string endereco = args.size() == 2 ? args[1].paraTexto() : "127.0.0.1";
+            return Valor::criarInteiro(ServicoRede::criar_servidor(porta, endereco));
         }
-        if (nome == "servidor_iniciar" && args.size() >= 1) {
-            int id = (int)args[0].paraNumero();
-            bool ok = ServicoRede::iniciar_servidor(id);
-            return Valor::criarBooleano(ok);
+        if (nome == "servidor_rota" && args.size() == 4) {
+            if (args[0].tipo != VAL_INTEIRO || args[1].tipo != VAL_TEXTO ||
+                args[2].tipo != VAL_TEXTO)
+                throw ErroRuntime("servidor_rota exige id, método, caminho e manipulador", linha);
+            std::shared_ptr<FuncaoBR> handler;
+            if (args[3].tipo == VAL_FUNCAO) handler = args[3].funcao;
+            else if (args[3].tipo == VAL_TEXTO) {
+                for (auto escopo = escopos.rbegin(); escopo != escopos.rend() && !handler; ++escopo) {
+                    auto item = escopo->find(args[3].texto);
+                    if (item != escopo->end() && item->second.tipo == VAL_FUNCAO)
+                        handler = item->second.funcao;
+                }
+            }
+            if (!handler || !handler->corpoAST)
+                throw ErroRuntime("Manipulador HTTP deve ser uma função BR existente", linha);
+            const int id = static_cast<int>(args[0].paraNumero());
+            const std::string metodoHTTP = args[1].texto, caminhoHTTP = args[2].texto;
+            const auto escoposHTTP = escopos;
+            const auto modulosHTTP = modulos;
+            const std::string baseHTTP = diretorioBase;
+            const bool adicionada = ServicoRede::adicionar_rota(id, metodoHTTP, caminhoHTTP,
+                [handler, escoposHTTP, modulosHTTP, baseHTTP](const RequisicaoHTTP& requisicao) {
+                    VMBR trabalhador(baseHTTP);
+                    trabalhador.escopos = escoposHTTP;
+                    trabalhador.modulos = modulosHTTP;
+                    const Valor argumento = requisicaoHTTPParaValor(requisicao);
+                    const Valor retorno = trabalhador.executarCorpoFuncao(handler, {argumento}, 0);
+                    return valorParaRespostaHTTP(retorno);
+                });
+            return Valor::criarBooleano(adicionada);
         }
-        if (nome == "servidor_parar" && args.size() >= 1) {
-            int id = (int)args[0].paraNumero();
-            bool ok = ServicoRede::parar_servidor(id);
-            return Valor::criarBooleano(ok);
-        }
-        if (nome == "servidor_rodando" && args.size() >= 1) {
-            int id = (int)args[0].paraNumero();
-            bool ok = ServicoRede::servidor_rodando(id);
-            return Valor::criarBooleano(ok);
-        }
+        if (nome == "servidor_iniciar" && args.size() == 1)
+            return Valor::criarBooleano(ServicoRede::iniciar_servidor(static_cast<int>(args[0].paraNumero())));
+        if (nome == "servidor_parar" && args.size() == 1)
+            return Valor::criarBooleano(ServicoRede::parar_servidor(static_cast<int>(args[0].paraNumero())));
+        if (nome == "servidor_rodando" && args.size() == 1)
+            return Valor::criarBooleano(ServicoRede::servidor_rodando(static_cast<int>(args[0].paraNumero())));
+        if (nome == "servidor_porta" && args.size() == 1)
+            return Valor::criarInteiro(ServicoRede::porta_servidor(static_cast<int>(args[0].paraNumero())));
+        if (nome == "servidor_parar_todos")
+            return Valor::criarBooleano((ServicoRede::parar_todos_servidores(), true));
         
         Valor funcVal;
         for (auto it = escopos.rbegin(); it != escopos.rend(); ++it) {
@@ -2587,6 +2677,29 @@ private:
     }
     
     Valor chamarMetodoObjeto(Valor& obj, const std::string& metodo, const std::vector<Valor>& args, int linha) {
+        if (obj.tipo == VAL_INTEIRO) {
+            std::vector<Valor> chamada;
+            if ((metodo == "obter" || metodo == "postar" || metodo == "put" ||
+                 metodo == "deletar" || metodo == "remover" || metodo == "patch") && args.size() == 2) {
+                const std::string verbo = metodo == "obter" ? "GET" :
+                    (metodo == "postar" ? "POST" : (metodo == "put" ? "PUT" :
+                    ((metodo == "deletar" || metodo == "remover") ? "DELETE" : "PATCH")));
+                chamada = {obj, Valor::criarTexto(verbo), args[0], args[1]};
+                return chamarFuncao("servidor_rota", chamada, linha);
+            }
+            if (metodo == "rota" && args.size() == 3) {
+                chamada = {obj, args[0], args[1], args[2]};
+                return chamarFuncao("servidor_rota", chamada, linha);
+            }
+            if ((metodo == "inicie" || metodo == "iniciar") && args.empty())
+                return chamarFuncao("servidor_iniciar", std::vector<Valor>{obj}, linha);
+            if ((metodo == "pare" || metodo == "parar") && args.empty())
+                return chamarFuncao("servidor_parar", std::vector<Valor>{obj}, linha);
+            if ((metodo == "rodando" || metodo == "esta_rodando") && args.empty())
+                return chamarFuncao("servidor_rodando", std::vector<Valor>{obj}, linha);
+            if (metodo == "porta" && args.empty())
+                return chamarFuncao("servidor_porta", std::vector<Valor>{obj}, linha);
+        }
         if (obj.tipo == VAL_TEXTO) {
             if (metodo == "tamanho" || metodo == "comprimento") return Valor::criarInteiro((int64_t)obj.texto.size());
             if (metodo == "contem" && args.size() >= 1) return Valor::criarBooleano(obj.texto.find(args[0].paraTexto()) != std::string::npos);
@@ -3539,6 +3652,26 @@ class VMBRC1 {
         return executar(funcao.codigo,globals,&local,true);
     }
     Valor chamarMetodo(Valor&obj,const std::string&nome,const std::vector<Valor>&args,std::map<std::string,Valor>&globals) {
+        if(obj.tipo==VAL_INTEIRO) {
+            std::vector<Valor> chamada;
+            if((nome=="obter"||nome=="postar"||nome=="put"||nome=="deletar"||nome=="remover"||nome=="patch")&&args.size()==2) {
+                const std::string verbo=nome=="obter"?"GET":(nome=="postar"?"POST":(nome=="put"?"PUT":((nome=="deletar"||nome=="remover")?"DELETE":"PATCH")));
+                chamada={obj,Valor::criarTexto(verbo),args[0],args[1]};
+                return chamar("servidor_rota",chamada,globals);
+            }
+            if(nome=="rota"&&args.size()==3) {
+                chamada={obj,args[0],args[1],args[2]};
+                return chamar("servidor_rota",chamada,globals);
+            }
+            if((nome=="inicie"||nome=="iniciar")&&args.empty())
+                return chamar("servidor_iniciar",std::vector<Valor>{obj},globals);
+            if((nome=="pare"||nome=="parar")&&args.empty())
+                return chamar("servidor_parar",std::vector<Valor>{obj},globals);
+            if((nome=="rodando"||nome=="esta_rodando")&&args.empty())
+                return chamar("servidor_rodando",std::vector<Valor>{obj},globals);
+            if(nome=="porta"&&args.empty())
+                return chamar("servidor_porta",std::vector<Valor>{obj},globals);
+        }
         if(obj.tipo==VAL_INSTANCIA&&obj.classe) {
             auto m=obj.classe->metodos.find(nome);
             if(m==obj.classe->metodos.end()||!m->second)throw ErroRuntime("Método '"+nome+"' não encontrado");
@@ -3598,6 +3731,45 @@ class VMBRC1 {
         if(x!=globals.end()&&x->second.tipo==VAL_CLASSE&&x->second.classe)return instanciar(x->second.classe,args,globals);
         Valor resultadoSQLite;
         if(chamarBuiltinSQLite(name,args,resultadoSQLite)) return resultadoSQLite;
+        if(name=="acesse" && args.size()==1) {
+            RespostaHTTP resposta=ServicoRede::http_get(args[0].paraTexto());
+            return resposta.falhou?Valor::criarTexto("[Erro] "+resposta.erro):Valor::criarTexto(resposta.conteudo);
+        }
+        if(name=="servico_http" && (args.size()==1 || args.size()==2)) {
+            const int porta=static_cast<int>(args[0].paraNumero());
+            const std::string endereco=args.size()==2?args[1].paraTexto():"127.0.0.1";
+            return Valor::criarInteiro(ServicoRede::criar_servidor(porta,endereco));
+        }
+        if(name=="servidor_rota" && args.size()==4) {
+            if(args[0].tipo!=VAL_INTEIRO||args[1].tipo!=VAL_TEXTO||
+               args[2].tipo!=VAL_TEXTO||args[3].tipo!=VAL_TEXTO)
+                throw ErroRuntime("servidor_rota no BRC1 exige id, método, caminho e nome de função");
+            const std::string nomeHandler=args[3].texto;
+            if(funcoes.find(nomeHandler)==funcoes.end())
+                throw ErroRuntime("Manipulador HTTP '"+nomeHandler+"' não foi compilado no BRC1");
+            const int id=static_cast<int>(args[0].paraNumero());
+            const std::string metodoHTTP=args[1].texto,caminhoHTTP=args[2].texto;
+            VMBRC1 trabalhador=*this;
+            const auto ambienteHTTP=globals;
+            const bool adicionada=ServicoRede::adicionar_rota(id,metodoHTTP,caminhoHTTP,
+                [trabalhador=std::move(trabalhador),ambienteHTTP,nomeHandler](const RequisicaoHTTP& requisicao) mutable {
+                    auto ambienteRequisicao=ambienteHTTP;
+                    const Valor argumento=requisicaoHTTPParaValor(requisicao);
+                    const Valor retorno=trabalhador.chamar(nomeHandler,{argumento},ambienteRequisicao);
+                    return valorParaRespostaHTTP(retorno);
+                });
+            return Valor::criarBooleano(adicionada);
+        }
+        if(name=="servidor_iniciar"&&args.size()==1)
+            return Valor::criarBooleano(ServicoRede::iniciar_servidor(static_cast<int>(args[0].paraNumero())));
+        if(name=="servidor_parar"&&args.size()==1)
+            return Valor::criarBooleano(ServicoRede::parar_servidor(static_cast<int>(args[0].paraNumero())));
+        if(name=="servidor_rodando"&&args.size()==1)
+            return Valor::criarBooleano(ServicoRede::servidor_rodando(static_cast<int>(args[0].paraNumero())));
+        if(name=="servidor_porta"&&args.size()==1)
+            return Valor::criarInteiro(ServicoRede::porta_servidor(static_cast<int>(args[0].paraNumero())));
+        if(name=="servidor_parar_todos")
+            return Valor::criarBooleano((ServicoRede::parar_todos_servidores(),true));
         if(name=="para_inteiro"&&args.size()==1)return Valor::criarInteiro(static_cast<int64_t>(args[0].paraNumero()));
         if(name=="para_decimal"&&args.size()==1)return Valor::criarDecimal(args[0].paraNumero());
         if(name=="tipo_de"&&args.size()==1){static const std::map<TipoValor,std::string>m={{VAL_INTEIRO,"inteiro"},{VAL_DECIMAL,"decimal"},{VAL_TEXTO,"texto"},{VAL_BOOLEANO,"booleano"},{VAL_NULO,"nulo"},{VAL_LISTA,"lista"},{VAL_REGISTRO,"registro"},{VAL_INSTANCIA,"instancia"}};auto i=m.find(args[0].tipo);return Valor::criarTexto(i==m.end()?"desconhecido":i->second);}
