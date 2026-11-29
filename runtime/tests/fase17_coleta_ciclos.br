@@ -20,7 +20,8 @@ função criar_ciclo_em_lista
     referencias é [elo]
 fim
 
-criar_ciclo_em_lista()
+lixoLista é criar_ciclo_em_lista()
+lixoLista é nulo
 coletadasLista é coletar_lixo()
 espere coletadasLista maior que 0
 
