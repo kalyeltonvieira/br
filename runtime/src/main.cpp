@@ -3570,8 +3570,9 @@ public:
         if(!ast||ast->tipo!=NO_PROGRAMA)throw std::runtime_error("AST inválida para BRC1");
         prepararImportsRaiz(ast,diretorioRaiz);
         auto importsRaiz=importsAtuais;auto aliasesRaiz=aliasesAtuais;auto simbolosRaiz=simbolosAtuais;
+        auto globaisRaiz=globaisAtuais;
         compilarModulos();
-        prefixoAtual.clear();globaisAtuais.clear();locaisAtuais.clear();
+        prefixoAtual.clear();globaisAtuais=std::move(globaisRaiz);locaisAtuais.clear();
         importsAtuais=std::move(importsRaiz);aliasesAtuais=std::move(aliasesRaiz);simbolosAtuais=std::move(simbolosRaiz);
         for(const auto& n:ast->filhos)if(n) {
             if(n->tipo==NO_FUNCAO)func(n.get(),n->nome);
