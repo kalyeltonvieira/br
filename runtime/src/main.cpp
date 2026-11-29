@@ -3266,7 +3266,7 @@ enum OpBRC : uint8_t {
     BC_LIST, BC_RECORD, BC_PROPERTY, BC_INDEX, BC_SET_PROPERTY, BC_METHOD, BC_CLASS, BC_IMPORT,
     BC_LIST_NEW, BC_LIST_APPEND, BC_SET_PROPERTY_ROOT, BC_AWAIT, BC_YIELD,
     BC_TRY_BEGIN, BC_TRY_END, BC_RETHROW, BC_CONTEXT_ENTER, BC_CONTEXT_EXIT, BC_DEFINE,
-    BC_SET_INDEX_ROOT, BC_METHOD_ROOT, BC_THROW, BC_PARALLEL
+    BC_SET_INDEX_ROOT, BC_METHOD_ROOT, BC_THROW, BC_PARALLEL, BC_ITER_NEXT
 };
 static void bc8(std::vector<uint8_t>& b,uint8_t v){b.push_back(v);}
 static void bc16(std::vector<uint8_t>& b,uint16_t v){b.push_back(v>>8);b.push_back(v);}
@@ -3856,7 +3856,7 @@ void CompiladorBRC1::stmt(const NoAST*n){
         case NO_PARA_CADA: {
             if(n->filhos.size()<2)falha(n,"para cada incompleto");
             const std::string sufixo=std::to_string(temp++);
-            const std::string colecao="$br_para_lista_"+sufixo,indice="$br_para_indice_"+sufixo;
+            const std::string colecao="$br_para_colecao_"+sufixo,indice="$br_para_indice_"+sufixo;
             op(BC_SCOPE_IN);
             expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(colecao)));
             opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(0))));
@@ -3864,12 +3864,10 @@ void CompiladorBRC1::stmt(const NoAST*n){
             opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));
             opArg(BC_DEFINE,static_cast<uint32_t>(texto(n->nome)));
             const size_t inicio=out->size();
+            opArg(BC_LOAD,static_cast<uint32_t>(texto(colecao)));
             opArg(BC_LOAD,static_cast<uint32_t>(texto(indice)));
-            opArg(BC_LOAD,static_cast<uint32_t>(texto(colecao)));
-            op(BC_PROPERTY);arg(static_cast<uint32_t>(texto("tamanho")));op(BC_LT);
+            op(BC_ITER_NEXT);
             const size_t fim=salto(BC_JUMP_FALSE);
-            opArg(BC_LOAD,static_cast<uint32_t>(texto(colecao)));
-            opArg(BC_LOAD,static_cast<uint32_t>(texto(indice)));op(BC_INDEX);
             opArg(BC_STORE,static_cast<uint32_t>(texto(n->nome)));
             entrarLaco();stmt(n->filhos[1].get());
             const size_t destinoProssiga=out->size();
@@ -3877,6 +3875,7 @@ void CompiladorBRC1::stmt(const NoAST*n){
             opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(1))));
             op(BC_ADD);opArg(BC_STORE,static_cast<uint32_t>(texto(indice)));
             op(BC_JUMP);arg(static_cast<uint32_t>(inicio));corrigir(fim);
+            op(BC_POP);
             const size_t saida=out->size();resolverLaco(destinoProssiga,saida);
             op(BC_SCOPE_OUT);return;
         }
@@ -3975,35 +3974,38 @@ class VMBRC1 {
                 case BC_IMPORT:{uint32_t id=a();if(nmods!=static_cast<size_t>(-1)&&id>=nmods)throw std::runtime_error("BRC1: índice de módulo inválido");break;}
                 case BC_LIST:case BC_RECORD:{uint32_t total=a();if(total>100000)throw std::runtime_error("BRC1: coleção grande demais");if(o==BC_RECORD)for(uint32_t i=0;i<total;++i)if(a()>=nc)throw std::runtime_error("BRC1: chave de registro inválida");break;}
                 case BC_INDEX:case BC_POP:case BC_ADD:case BC_SUB:case BC_MUL:case BC_DIV:case BC_EQ:case BC_NE:case BC_GT:case BC_LT:case BC_GE:case BC_LE:case BC_NEG:case BC_NOT:case BC_PRINT:case BC_RETURN:case BC_ASSERT:case BC_HALT:case BC_SCOPE_IN:case BC_SCOPE_OUT:
-                case BC_LIST_NEW:case BC_LIST_APPEND:case BC_AWAIT:case BC_YIELD:case BC_TRY_END:case BC_RETHROW:case BC_THROW:break;
+                case BC_LIST_NEW:case BC_LIST_APPEND:case BC_AWAIT:case BC_YIELD:case BC_TRY_END:case BC_RETHROW:case BC_THROW:case BC_ITER_NEXT:break;
                 default:throw std::runtime_error("BRC1: opcode inválido "+std::to_string(o));
             }}
         limites.insert(c.size());for(uint32_t d:saltos)if(d>c.size()||!limites.count(d))throw std::runtime_error("BRC1: destino de salto inválido");
     }
     Valor executarFuncaoBC(const FuncaoBC& funcao,std::map<std::string,Valor>& globals,
                            std::map<std::string,Valor> local) {
+        if(funcao.geradora) {
+            VMBRC1 trabalhador=*this;
+            const auto codigo=funcao.codigo;
+            auto copiaGlobais=globals;
+            auto gerador=std::make_shared<GeradorBR>();
+            gerador->produtor = [trabalhador=std::move(trabalhador),codigo,
+                                 copiaGlobais=std::move(copiaGlobais),local=std::move(local)](GeradorBR* estado) mutable {
+                auto vm=trabalhador;
+                auto globaisGerador=copiaGlobais;
+                auto locaisGerador=local;
+                (void)vm.executar(codigo,globaisGerador,&locaisGerador,true,estado);
+            };
+            return Valor::criarGerador(std::move(gerador));
+        }
         if(funcao.tarefa) {
             auto tarefa=std::make_shared<TarefaBR>();
             VMBRC1 trabalhador=*this;
             const auto codigo=funcao.codigo;
-            const bool geradora=funcao.geradora;
             auto copiaGlobais=globals;
             tarefa->futuro=std::async(std::launch::async,
                 [trabalhador=std::move(trabalhador),codigo,copiaGlobais=std::move(copiaGlobais),
-                 local=std::move(local),geradora]() mutable {
-                    if(geradora) {
-                        std::vector<Valor> valores;
-                        (void)trabalhador.executar(codigo,copiaGlobais,&local,true,&valores);
-                        Valor lista=Valor::criarLista();lista.lista=std::move(valores);return lista;
-                    }
+                 local=std::move(local)]() mutable {
                     return trabalhador.executar(codigo,copiaGlobais,&local,true);
                 }).share();
             return Valor::criarTarefa(tarefa);
-        }
-        if(funcao.geradora) {
-            std::vector<Valor> valores;
-            (void)executar(funcao.codigo,globals,&local,true,&valores);
-            Valor lista=Valor::criarLista();lista.lista=std::move(valores);return lista;
         }
         return executar(funcao.codigo,globals,&local,true);
     }
@@ -4261,7 +4263,7 @@ class VMBRC1 {
 
         if(name=="para_inteiro"&&args.size()==1)return Valor::criarInteiro(static_cast<int64_t>(args[0].paraNumero()));
         if(name=="para_decimal"&&args.size()==1)return Valor::criarDecimal(args[0].paraNumero());
-        if(name=="tipo_de"&&args.size()==1){static const std::map<TipoValor,std::string>m={{VAL_INTEIRO,"inteiro"},{VAL_DECIMAL,"decimal"},{VAL_TEXTO,"texto"},{VAL_BOOLEANO,"booleano"},{VAL_NULO,"nulo"},{VAL_LISTA,"lista"},{VAL_REGISTRO,"registro"},{VAL_INSTANCIA,"instancia"}};auto i=m.find(args[0].tipo);return Valor::criarTexto(i==m.end()?"desconhecido":i->second);}
+        if(name=="tipo_de"&&args.size()==1){static const std::map<TipoValor,std::string>m={{VAL_INTEIRO,"inteiro"},{VAL_DECIMAL,"decimal"},{VAL_TEXTO,"texto"},{VAL_BOOLEANO,"booleano"},{VAL_NULO,"nulo"},{VAL_LISTA,"lista"},{VAL_REGISTRO,"registro"},{VAL_INSTANCIA,"instancia"},{VAL_GERADOR,"gerador"}};auto i=m.find(args[0].tipo);return Valor::criarTexto(i==m.end()?"desconhecido":i->second);}
         if(name=="texto_contem"&&args.size()==2)return Valor::criarBooleano(args[0].paraTexto().find(args[1].paraTexto())!=std::string::npos);
         if(name=="texto_substituir"&&args.size()==3){
             std::string texto=args[0].paraTexto(),antigo=args[1].paraTexto(),novo=args[2].paraTexto();
@@ -4274,7 +4276,7 @@ class VMBRC1 {
     }
     Valor executar(const std::vector<uint8_t>&code,std::map<std::string,Valor>&globals,
                     std::map<std::string,Valor>*locals,bool inFunction,
-                    std::vector<Valor>* valoresYield=nullptr){
+                    GeradorBR* geradorAtual=nullptr){
         std::vector<Valor>s;std::vector<std::map<std::string,Valor>> scopes;if(locals)scopes.push_back(*locals);size_t ip=0;int line=0;
         auto push=[&](const Valor&v){if(s.size()>=MAX_PILHA)throw ErroRuntime("Pilha BRC1 excedida",line);s.push_back(v);};
         auto get=[&](const std::string&n)->Valor{for(auto i=scopes.rbegin();i!=scopes.rend();++i){auto x=i->find(n);if(x!=i->end())return x->second;}auto g=globals.find(n);if(g!=globals.end())return g->second;throw ErroRuntime("Variável '"+n+"' não definida no BRC1",line);};
@@ -4380,8 +4382,26 @@ class VMBRC1 {
                 break;
             }
             case BC_YIELD:
-                if(!valoresYield)throw ErroRuntime("yield fora de generator no BRC1",line);
-                valoresYield->push_back(pop(s));break;
+                if(!geradorAtual)throw ErroRuntime("yield fora de generator no BRC1",line);
+                geradorAtual->publicar(pop(s));break;
+            case BC_ITER_NEXT: {
+                Valor indice=pop(s),colecao=pop(s),item=Valor::criarNulo();
+                bool disponivel=false;
+                if(colecao.tipo==VAL_LISTA) {
+                    const int64_t i=static_cast<int64_t>(indice.paraNumero());
+                    if(i>=0&&static_cast<size_t>(i)<colecao.lista.size()) {
+                        item=colecao.lista[static_cast<size_t>(i)];
+                        disponivel=true;
+                    }
+                } else if(colecao.tipo==VAL_GERADOR&&colecao.gerador) {
+                    disponivel=colecao.gerador->proximo(item);
+                } else {
+                    throw ErroRuntime("'para cada' exige uma lista ou um gerador",line);
+                }
+                push(item);
+                push(Valor::criarBooleano(disponivel));
+                break;
+            }
             case BC_TRY_BEGIN: {
                 uint32_t destino=read32(code,ip),nome=read32(code,ip);
                 const Valor& variavel=cst(nome);
