@@ -29,6 +29,8 @@ if defined MSYS2_LOCATION (
     for %%I in ("%MINGW_GXX%") do set "MINGW_BIN=%%~dpI"
     for %%I in ("%MINGW_BIN%..") do set "MINGW_ROOT=%%~fI"
 )
+rem Prioriza o compilador e as bibliotecas do mesmo prefixo MSYS2 para evitar mistura de toolchains.
+set "PATH=%MINGW_BIN%;%PATH%"
 set "SQLITE_DLL=%MINGW_BIN%libsqlite3-0.dll"
 if not exist "%MINGW_ROOT%\include\sqlite3.h" (
     echo ERRO: sqlite3.h nao encontrado em "%MINGW_ROOT%\include".
