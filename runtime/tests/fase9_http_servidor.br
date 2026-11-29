@@ -7,8 +7,8 @@ funcao responder_raiz recebendo requisicao
 fim
 
 funcao responder_usuario recebendo requisicao
-    identificador é requisicao.parametros["id"]
-    origem é requisicao.query["origem"]
+    identificador é requisicao.parametros.id
+    origem é requisicao.query.origem
     devolva "usuario:" + identificador + ":" + origem
 fim
 
