@@ -2691,14 +2691,22 @@ private:
                 chamada = {obj, args[0], args[1], args[2]};
                 return chamarFuncao("servidor_rota", chamada, linha);
             }
-            if ((metodo == "inicie" || metodo == "iniciar") && args.empty())
-                return chamarFuncao("servidor_iniciar", std::vector<Valor>{obj}, linha);
-            if ((metodo == "pare" || metodo == "parar") && args.empty())
-                return chamarFuncao("servidor_parar", std::vector<Valor>{obj}, linha);
-            if ((metodo == "rodando" || metodo == "esta_rodando") && args.empty())
-                return chamarFuncao("servidor_rodando", std::vector<Valor>{obj}, linha);
-            if (metodo == "porta" && args.empty())
-                return chamarFuncao("servidor_porta", std::vector<Valor>{obj}, linha);
+            if ((metodo == "inicie" || metodo == "iniciar") && args.empty()) {
+                chamada = {obj};
+                return chamarFuncao("servidor_iniciar", chamada, linha);
+            }
+            if ((metodo == "pare" || metodo == "parar") && args.empty()) {
+                chamada = {obj};
+                return chamarFuncao("servidor_parar", chamada, linha);
+            }
+            if ((metodo == "rodando" || metodo == "esta_rodando") && args.empty()) {
+                chamada = {obj};
+                return chamarFuncao("servidor_rodando", chamada, linha);
+            }
+            if (metodo == "porta" && args.empty()) {
+                chamada = {obj};
+                return chamarFuncao("servidor_porta", chamada, linha);
+            }
         }
         if (obj.tipo == VAL_TEXTO) {
             if (metodo == "tamanho" || metodo == "comprimento") return Valor::criarInteiro((int64_t)obj.texto.size());
