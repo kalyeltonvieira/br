@@ -1665,6 +1665,19 @@ private:
                             atribuirVariavel(callee->filhos[0]->nome,receptor);
                         return resultado;
                     }
+                    if (callee->tipo == NO_IDENTIFICADOR) {
+                        for (auto it = escopos.rbegin(); it != escopos.rend(); ++it) {
+                            auto encontrado = it->find(callee->nome);
+                            if (encontrado == it->end()) continue;
+                            const Valor& valorChamada = encontrado->second;
+                            if (valorChamada.tipo == VAL_FUNCAO && valorChamada.funcao)
+                                return executarCorpoFuncao(valorChamada.funcao, args, no->linha);
+                            if (valorChamada.tipo == VAL_CLASSE && valorChamada.classe)
+                                return instanciarClasse(valorChamada.classe, args, no->linha);
+                            throw ErroRuntime("O valor informado não é uma função ou classe chamável", no->linha, no->coluna);
+                        }
+                        return chamarFuncao(callee->nome, args, no->linha);
+                    }
                     auto valorChamada = executarNo(callee);
                     if (valorChamada.tipo == VAL_FUNCAO && valorChamada.funcao)
                         return executarCorpoFuncao(valorChamada.funcao, args, no->linha);
