@@ -912,7 +912,8 @@ Sem chaves `{}` ou ponto e vírgula `;`. A indentação define o escopo.
 - [x] **Fase 14 — interpolação dinâmica de strings** (`runtime/src/main.cpp`, `runtime/tests/fase14_interpolacao_dinamica.br`): expressões `${...}` são avaliadas no escopo atual, com equivalência entre interpretador e BRC1.
 - [x] **Fase 15 — geradores preguiçosos** (`runtime/src/main.cpp`, `runtime/tests/fase15_geradores_lazy.br`): corpo iniciado sob demanda, pausa em cada `yield`, retomada sob solicitação e `para cada` no interpretador/BRC1.
 - [x] **Fase 16 — closures léxicas** (`runtime/src/main.cpp`, `runtime/tests/fase16_closures_lexicas.br`): funções internas capturam ambientes, compartilham variáveis mutáveis e podem ser retornadas e chamadas como valores no interpretador/BRC1.
-- [ ] **Cobertura integral da linguagem no BRC1**: decorators, pattern matching, scheduler cooperativo, cancelamento de tarefas e outras construções restantes ainda não estão no subconjunto compilado.
+- [x] **Fase 17 — coleta de ciclos de closures** (`runtime/src/main.cpp`, `runtime/tests/fase17_coleta_ciclos.br`): preserva closures alcançáveis, coleta ambientes cíclicos sem raízes e adia a coleta durante trabalho concorrente.
+- [ ] **Cobertura integral da linguagem no BRC1**: decorators, pattern matching, scheduler cooperativo, cancelamento de tarefas e GC geral para ciclos arbitrários entre objetos ainda não estão no subconjunto compilado.
 - [x] **IA de execução nativa** (`runtime/include/servico_ia.h/cpp`)
 - [x] **Agentes autônomos persistentes** (integrado no serviço IA)
 - [x] **Geração de código por IA** (funções no serviço IA)
@@ -963,5 +964,5 @@ Criado com ❤️ para a comunidade brasileira de programação.
 ---
 
 **Última atualização**: 29/11/2026  
-**Runtime**: C++17 nativo, fases 1 a 16 (recursos com diferentes níveis de integração).  
-**Status**: BRC1 v1.8 é um subconjunto documentado da linguagem. As fases 1 a 16 são executadas no CI Linux e Windows/MinGW; a fase 12 integra GUI Win32, a fase 13 alinha operadores lógicos, a fase 14 adiciona interpolação dinâmica, a fase 15 implementa geradores preguiçosos e a fase 16 adiciona closures léxicas.
+**Runtime**: C++17 nativo, fases 1 a 17 (recursos com diferentes níveis de integração).  
+**Status**: BRC1 v1.8 é um subconjunto documentado da linguagem. As fases 1 a 17 são executadas no CI Linux e Windows/MinGW; a fase 12 integra GUI Win32, a fase 13 alinha operadores lógicos, a fase 14 adiciona interpolação dinâmica, a fase 15 implementa geradores preguiçosos, a fase 16 adiciona closures léxicas e a fase 17 coleta ciclos sem raízes entre closures.
