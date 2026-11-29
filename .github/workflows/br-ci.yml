@@ -134,6 +134,13 @@ jobs:
           grep -F "Fase 12: GUI nativa" source-fase12.out
           grep -F "Fase 12: GUI nativa" bytecode-fase12.out
 
+          ./bin/br --quiet runtime/tests/fase13_logica_curto_circuito.br > source-fase13.out
+          ./bin/br compilar runtime/tests/fase13_logica_curto_circuito.br -o build/fase13_logica_curto_circuito.brc
+          ./bin/br --quiet build/fase13_logica_curto_circuito.brc > bytecode-fase13.out
+          diff -u source-fase13.out bytecode-fase13.out
+          grep -F "Fase 13: operadores e curto-circuito" source-fase13.out
+          grep -F "Fase 13: operadores e curto-circuito" bytecode-fase13.out
+
   runtime-nativo-windows:
     runs-on: windows-latest
     steps:
@@ -317,3 +324,15 @@ jobs:
           if ($sourceFase12Texto -cne $bytecodeFase12Texto) { throw "A saída GUI da Fase 12 BR e BRC1 divergiu" }
           if ($sourceFase12Texto -notmatch "Fase 12: GUI nativa") { throw "O teste GUI interpretado não concluiu" }
           if ($bytecodeFase12Texto -notmatch "Fase 12: GUI nativa") { throw "O teste GUI BRC1 não concluiu" }
+
+          $sourceFase13 = & .\\bin\\br.exe --quiet runtime\\tests\\fase13_logica_curto_circuito.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 13 falhou" }
+          & .\\bin\\br.exe compilar runtime\\tests\\fase13_logica_curto_circuito.br -o build\\fase13_logica_curto_circuito.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 13 falhou" }
+          $bytecodeFase13 = & .\\bin\\br.exe --quiet build\\fase13_logica_curto_circuito.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 13 falhou" }
+          $sourceFase13Texto = [string]::Join("`n", @($sourceFase13 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase13Texto = [string]::Join("`n", @($bytecodeFase13 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase13Texto -cne $bytecodeFase13Texto) { throw "A saída lógica da Fase 13 BR e BRC1 divergiu" }
+          if ($sourceFase13Texto -notmatch "Fase 13: operadores e curto-circuito") { throw "O teste lógico interpretado não concluiu" }
+          if ($bytecodeFase13Texto -notmatch "Fase 13: operadores e curto-circuito") { throw "O teste lógico BRC1 não concluiu" }
