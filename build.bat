@@ -15,15 +15,20 @@ if errorlevel 1 (
 if not exist "build\runtime" mkdir "build\runtime"
 if not exist "bin" mkdir "bin"
 
-rem Descobre a raiz MINGW pela localização do g++ (DLLs não são localizadas por where/PATHEXT).
-set "MINGW_GXX="
-for /f "delims=" %%I in ('where g++ 2^>nul') do if not defined MINGW_GXX set "MINGW_GXX=%%I"
-if not defined MINGW_GXX (
-    echo ERRO: g++ nao encontrado no PATH.
-    goto :erro
+rem Usa o caminho informado pelo setup-msys2 quando disponível; fora da CI, deriva pelo g++.
+if defined MSYS2_LOCATION (
+    set "MINGW_ROOT=%MSYS2_LOCATION%\mingw64"
+    set "MINGW_BIN=%MSYS2_LOCATION%\mingw64\bin\"
+) else (
+    set "MINGW_GXX="
+    for /f "delims=" %%I in ('where g++ 2^>nul') do if not defined MINGW_GXX set "MINGW_GXX=%%I"
+    if not defined MINGW_GXX (
+        echo ERRO: g++ nao encontrado no PATH.
+        goto :erro
+    )
+    for %%I in ("%MINGW_GXX%") do set "MINGW_BIN=%%~dpI"
+    for %%I in ("%MINGW_BIN%..") do set "MINGW_ROOT=%%~fI"
 )
-for %%I in ("%MINGW_GXX%") do set "MINGW_BIN=%%~dpI"
-for %%I in ("%MINGW_BIN%..") do set "MINGW_ROOT=%%~fI"
 set "SQLITE_DLL=%MINGW_BIN%libsqlite3-0.dll"
 if not exist "%MINGW_ROOT%\include\sqlite3.h" (
     echo ERRO: sqlite3.h nao encontrado em "%MINGW_ROOT%\include".

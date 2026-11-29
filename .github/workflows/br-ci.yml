@@ -105,6 +105,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Preparar GCC MinGW
+        id: msys2
         uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
@@ -112,6 +113,8 @@ jobs:
           install: mingw-w64-x86_64-gcc mingw-w64-x86_64-sqlite3
       - name: Compilar runtime C++ nativo
         shell: pwsh
+        env:
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
         run: cmd /c build.bat
       - name: Executar suíte nativa da Fase 1
         shell: pwsh
