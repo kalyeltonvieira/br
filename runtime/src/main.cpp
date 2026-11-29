@@ -4045,7 +4045,7 @@ class VMBRC1 {
                 case BC_SET_INDEX_ROOT:{if(a()>=nc)throw std::runtime_error("BRC1: variável de lista inválida");break;}
                 case BC_CALL:case BC_METHOD:{uint32_t i=a();(void)a();if(i>=nc)throw std::runtime_error("BRC1: nome de função/método inválido");break;}
                 case BC_MAKE_CLOSURE:{if(a()>=nc)throw std::runtime_error("BRC1: nome de closure inválido");break;}
-                case BC_CALL_VALUE:(void)a();break;
+                case BC_CALL_VALUE:{uint32_t count=a();if(count>MAX_PILHA)throw std::runtime_error("BRC1: argumentos de closure excedem o limite");break;}
                 case BC_METHOD_ROOT:{uint32_t metodo=a();(void)a();uint32_t raiz=a();if(metodo>=nc||raiz>=nc)throw std::runtime_error("BRC1: metadados de método mutável inválidos");break;}
                 case BC_PARALLEL:{uint32_t total=a();if(total>1024)throw std::runtime_error("BRC1: instruções paralelas demais");for(uint32_t i=0;i<total;++i)if(a()>=nc)throw std::runtime_error("BRC1: função paralela inválida");break;}
                 case BC_JUMP:case BC_JUMP_FALSE:saltos.push_back(a());break;
@@ -4343,7 +4343,7 @@ class VMBRC1 {
 
         if(name=="para_inteiro"&&args.size()==1)return Valor::criarInteiro(static_cast<int64_t>(args[0].paraNumero()));
         if(name=="para_decimal"&&args.size()==1)return Valor::criarDecimal(args[0].paraNumero());
-        if(name=="tipo_de"&&args.size()==1){static const std::map<TipoValor,std::string>m={{VAL_INTEIRO,"inteiro"},{VAL_DECIMAL,"decimal"},{VAL_TEXTO,"texto"},{VAL_BOOLEANO,"booleano"},{VAL_NULO,"nulo"},{VAL_LISTA,"lista"},{VAL_REGISTRO,"registro"},{VAL_INSTANCIA,"instancia"},{VAL_GERADOR,"gerador"}};auto i=m.find(args[0].tipo);return Valor::criarTexto(i==m.end()?"desconhecido":i->second);}
+        if(name=="tipo_de"&&args.size()==1){static const std::map<TipoValor,std::string>m={{VAL_INTEIRO,"inteiro"},{VAL_DECIMAL,"decimal"},{VAL_TEXTO,"texto"},{VAL_BOOLEANO,"booleano"},{VAL_NULO,"nulo"},{VAL_LISTA,"lista"},{VAL_REGISTRO,"registro"},{VAL_INSTANCIA,"instancia"},{VAL_GERADOR,"gerador"},{VAL_CLOSURE_BC,"funcao"}};auto i=m.find(args[0].tipo);return Valor::criarTexto(i==m.end()?"desconhecido":i->second);}
         if(name=="texto_contem"&&args.size()==2)return Valor::criarBooleano(args[0].paraTexto().find(args[1].paraTexto())!=std::string::npos);
         if(name=="texto_substituir"&&args.size()==3){
             std::string texto=args[0].paraTexto(),antigo=args[1].paraTexto(),novo=args[2].paraTexto();
@@ -4421,6 +4421,37 @@ class VMBRC1 {
             case BC_JUMP:ip=read32(code,ip);break;
             case BC_JUMP_FALSE:{uint32_t d=read32(code,ip);if(!pop(s).paraBooleano())ip=d;break;}
             case BC_CALL:{const Valor&n=cst(read32(code,ip));uint32_t count=read32(code,ip);if(n.tipo!=VAL_TEXTO||count>s.size())throw ErroRuntime("Chamada inválida no BRC1",line);std::vector<Valor>a(count);for(size_t i=count;i>0;--i)a[i-1]=pop(s);push(chamar(n.texto,a,globals));break;}
+            case BC_MAKE_CLOSURE: {
+                const Valor& nome=cst(read32(code,ip));
+                if(nome.tipo!=VAL_TEXTO||!funcoes.count(nome.texto))throw ErroRuntime("Código de closure ausente no BRC1",line);
+                auto closure=std::make_shared<ClosureBRC1>();
+                closure->nomeCodigo=nome.texto;
+                closure->ambientes=scopes;
+                push(Valor::criarClosureBC(std::move(closure)));
+                break;
+            }
+            case BC_CALL_VALUE: {
+                const uint32_t count=read32(code,ip);
+                if(count+1>s.size())throw ErroRuntime("Chamada indireta inválida no BRC1",line);
+                std::vector<Valor> args(count);
+                for(size_t i=count;i>0;--i)args[i-1]=pop(s);
+                Valor destino=pop(s);
+                if(destino.tipo==VAL_CLOSURE_BC&&destino.closureBC) {
+                    auto f=funcoes.find(destino.closureBC->nomeCodigo);
+                    if(f==funcoes.end())throw ErroRuntime("Código de closure não encontrado",line);
+                    if(args.size()!=f->second.params.size())throw ErroRuntime("Quantidade incorreta de argumentos para "+destino.closureBC->nomeCodigo,line);
+                    if(++depth>MAX_CALL_DEPTH){--depth;throw ErroRuntime("Limite de recursão excedido",line);}
+                    struct GuardaDepthClosureBC { int& valor; ~GuardaDepthClosureBC(){--valor;} } guarda{depth};
+                    std::map<std::string,Valor> local;
+                    for(size_t i=0;i<args.size();++i)local[f->second.params[i]]=args[i];
+                    push(executarFuncaoBC(f->second,globals,std::move(local),destino.closureBC->ambientes));
+                } else if(destino.tipo==VAL_CLASSE&&destino.classe) {
+                    push(instanciar(destino.classe,args,globals));
+                } else {
+                    throw ErroRuntime("O valor informado não é uma closure ou classe chamável",line);
+                }
+                break;
+            }
             case BC_PARALLEL: {
                 uint32_t total=read32(code,ip);
                 if(total>1024)throw ErroRuntime("Muitas instruções em paralelo",line);
@@ -4682,7 +4713,7 @@ public:
         std::vector<uint8_t>b((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>());
         if(b.size()<16||b.size()>64u*1024u*1024u)throw std::runtime_error("BRC1: tamanho de arquivo inválido");
         if(b[0]!='B'||b[1]!='R'||b[2]!='C'||b[3]!='1')throw std::runtime_error("Assinatura BRC1 ausente");
-        std::vector<uint8_t>hb(b.begin()+4,b.begin()+16);BCReader h(hb);uint16_t major=h.u16(),minor=h.u16();if(major!=1||minor>7)throw std::runtime_error("Versão BRC1 não suportada");
+        std::vector<uint8_t>hb(b.begin()+4,b.begin()+16);BCReader h(hb);uint16_t major=h.u16(),minor=h.u16();if(major!=1||minor>8)throw std::runtime_error("Versão BRC1 não suportada");
         uint32_t size=h.u32(),hash=h.u32();if(size!=b.size()-16)throw std::runtime_error("Tamanho BRC1 inconsistente");
         std::vector<uint8_t>p(b.begin()+16,b.end());if(bcHash(p)!=hash)throw std::runtime_error("Checksum BRC1 inválido");
         BCReader r(p);uint32_t nc=r.u32();if(nc>1000000)throw std::runtime_error("Tabela de constantes BRC1 muito grande");
