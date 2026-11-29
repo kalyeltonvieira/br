@@ -2621,9 +2621,6 @@ private:
                 args[0].paraTexto(), static_cast<int>(args[1].paraNumero()),
                 static_cast<int>(args[2].paraNumero())));
         if (nome == "gui_adicionar_botao" && (args.size() == 4 || args.size() == 5)) {
-            std::cerr << "[GUI DEBUG source] args=" << args.size();
-            if (args.size() == 5) std::cerr << " callback_type=" << static_cast<int>(args[4].tipo) << " callback_name=" << args[4].paraTexto();
-            std::cerr << std::endl;
             std::function<void()> acao;
             if (args.size() == 5) {
                 if (args[4].tipo != VAL_TEXTO)
@@ -3945,9 +3942,6 @@ class VMBRC1 {
                 args[0].paraTexto(),static_cast<int>(args[1].paraNumero()),
                 static_cast<int>(args[2].paraNumero())));
         if(name=="gui_adicionar_botao" && (args.size()==4 || args.size()==5)) {
-            std::cerr << "[GUI DEBUG BRC1] args=" << args.size();
-            if(args.size()==5) std::cerr << " callback_type=" << static_cast<int>(args[4].tipo) << " callback_name=" << args[4].paraTexto();
-            std::cerr << std::endl;
             std::function<void()> acao;
             if(args.size()==5) {
                 if(args[4].tipo!=VAL_TEXTO)
