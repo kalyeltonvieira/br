@@ -4285,6 +4285,7 @@ class VMBRC1 {
             auto gerador=std::make_shared<GeradorBR>();
             gerador->produtor = [trabalhador=std::move(trabalhador),codigo,
                                  copiaGlobais=std::move(copiaGlobais),local=std::move(local),ambientesCapturados](GeradorBR* estado) mutable {
+                GuardaTrabalhadorBR guardaTrabalhador;
                 auto vm=trabalhador;
                 auto globaisGerador=copiaGlobais;
                 auto locaisGerador=local;
@@ -4300,6 +4301,7 @@ class VMBRC1 {
             tarefa->futuro=std::async(std::launch::async,
                 [trabalhador=std::move(trabalhador),codigo,copiaGlobais=std::move(copiaGlobais),
                  local=std::move(local),ambientesCapturados]() mutable {
+                    GuardaTrabalhadorBR guardaTrabalhador;
                     return trabalhador.executar(codigo,copiaGlobais,&local,true,nullptr,ambientesCapturados);
                 }).share();
             return Valor::criarTarefa(tarefa);
@@ -4377,6 +4379,8 @@ class VMBRC1 {
         return obj;
     }
     Valor chamar(const std::string&name,const std::vector<Valor>&args,std::map<std::string,Valor>&globals){
+        if(name=="coletar_lixo"&&args.empty())
+            return Valor::criarInteiro(static_cast<int64_t>(GerenciadorMemoriaBR::coletarClosuresBRC1()));
         auto f=funcoes.find(name);
         if(f!=funcoes.end()){
             if(args.size()!=f->second.params.size())throw ErroRuntime("Quantidade incorreta de argumentos para "+name);
@@ -4658,6 +4662,7 @@ class VMBRC1 {
                 auto closure=std::make_shared<ClosureBRC1>();
                 closure->nomeCodigo=nome.texto;
                 closure->ambientes=scopes;
+                GerenciadorMemoriaBR::registrar(closure);
                 push(Valor::criarClosureBC(std::move(closure)));
                 break;
             }
@@ -4692,6 +4697,7 @@ class VMBRC1 {
                     futuros.push_back(std::async(std::launch::async,
                         [trabalhador=std::move(trabalhador),codigoParalelo,
                          ambiente,copiaGlobais]() mutable {
+                            GuardaTrabalhadorBR guardaTrabalhador;
                             auto globaisThread=copiaGlobais;
                             auto locaisThread=ambiente;
                             return trabalhador.executar(codigoParalelo,globaisThread,
@@ -4974,7 +4980,7 @@ public:
         validar(principal,constantes.size(),modulos.size());
         estadoModulos.assign(modulos.size(),0);
     }
-    void executar(){std::map<std::string,Valor>g;estadoModulos.assign(modulos.size(),0);executar(principal,g,nullptr,false);}
+    void executar(){std::map<std::string,Valor>g;estadoModulos.assign(modulos.size(),0);executar(principal,g,nullptr,false);(void)GerenciadorMemoriaBR::coletarClosuresBRC1();}
 };
 
 // ===================== HTTP SERVER =====================
