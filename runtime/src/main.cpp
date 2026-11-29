@@ -86,6 +86,7 @@ struct NoAST;
 struct TarefaBR;
 struct GeradorBR;
 struct ModuloBR;
+struct Valor;
 
 struct FuncaoBR {
     std::string nome;
@@ -95,6 +96,7 @@ struct FuncaoBR {
     bool eGeradora;
     std::shared_ptr<NoAST> donoAST;
     std::weak_ptr<ModuloBR> modulo;
+    std::shared_ptr<std::vector<std::map<std::string, Valor>>> ambienteCapturado;
     FuncaoBR(const std::string& n)
         : nome(n), corpoAST(nullptr), eTarefa(false), eGeradora(false) {}
 };
@@ -2076,6 +2078,7 @@ std::unique_ptr<NoAST> ParserBR::parseAtribuicaoOuDeclaracao() {
 class VMBR {
 private:
     std::vector<std::map<std::string, Valor>> escopos;
+    std::shared_ptr<std::vector<std::map<std::string, Valor>>> ambienteLexicoAtivo;
     std::vector<Valor> bancoDados;
     std::map<std::string, std::shared_ptr<ModuloBR>> modulos;
     std::vector<Valor> pilhaReceptores;
@@ -2521,10 +2524,15 @@ private:
             case NO_FUNCAO: case NO_TAREFA: {
                 auto fn = std::make_shared<FuncaoBR>(no->nome);
                 fn->eTarefa = (no->tipo == NO_TAREFA);
+                if (ambienteLexicoAtivo) {
+                    *ambienteLexicoAtivo = escopos;
+                    fn->ambienteCapturado = ambienteLexicoAtivo;
+                }
                 fn->eGeradora = ASTContemYield(no);
                 for (auto& f : no->filhos) if (f->tipo == NO_IDENTIFICADOR) fn->parametros.push_back(f->nome);
                 fn->corpoAST = no;
                 definirVariavel(no->nome, Valor::criarFuncao(fn));
+                if (ambienteLexicoAtivo) *ambienteLexicoAtivo = escopos;
                 return Valor::criarNulo();
             }
             case NO_CLASSE: {
@@ -2665,15 +2673,17 @@ private:
 
         // Nenhuma instrução do corpo é executada até o primeiro pedido de item.
         if (fn->eGeradora && !geradorAtual) {
-            auto ambiente = escopos;
+            auto ambiente = fn->ambienteCapturado ? *fn->ambienteCapturado : escopos;
+            auto captura = fn->ambienteCapturado;
             auto cache = modulos;
             auto base = diretorioBase;
             std::optional<Valor> receptorCopia;
             if (receptor) receptorCopia = *receptor;
             auto gerador = std::make_shared<GeradorBR>();
-            gerador->produtor = [fn, argumentos, ambiente, cache, base, linha, receptorCopia](GeradorBR* estado) mutable {
+            gerador->produtor = [fn, argumentos, ambiente, captura, cache, base, linha, receptorCopia](GeradorBR* estado) mutable {
                 VMBR trabalhador(base);
-                trabalhador.escopos = ambiente;
+                trabalhador.escopos = captura ? *captura : ambiente;
+                trabalhador.ambienteLexicoAtivo = captura;
                 trabalhador.modulos = cache;
                 (void)trabalhador.executarCorpoFuncao(fn, argumentos, linha,
                     receptorCopia ? &(*receptorCopia) : nullptr, true, estado);
@@ -2683,15 +2693,17 @@ private:
 
         if (fn->eTarefa && !executarTarefaSincrona) {
             auto tarefa = std::make_shared<TarefaBR>();
-            auto ambiente = escopos;
+            auto ambiente = fn->ambienteCapturado ? *fn->ambienteCapturado : escopos;
+            auto captura = fn->ambienteCapturado;
             auto cache = modulos;
             auto base = diretorioBase;
             std::optional<Valor> receptorCopia;
             if (receptor) receptorCopia = *receptor;
             tarefa->futuro = std::async(std::launch::async,
-                [fn, argumentos, ambiente, cache, base, linha, receptorCopia]() mutable {
+                [fn, argumentos, ambiente, captura, cache, base, linha, receptorCopia]() mutable {
                     VMBR trabalhador(base);
-                    trabalhador.escopos = ambiente;
+                    trabalhador.escopos = captura ? *captura : ambiente;
+                    trabalhador.ambienteLexicoAtivo = captura;
                     trabalhador.modulos = cache;
                     return trabalhador.executarCorpoFuncao(fn, argumentos, linha,
                         receptorCopia ? &(*receptorCopia) : nullptr, true);
@@ -2702,6 +2714,12 @@ private:
         GuardaProfundidadeChamadaBR guardaChamada(callDepth);
         GuardaPilhaValoresBR guardaReceptores(pilhaReceptores);
         if (receptor) pilhaReceptores.push_back(*receptor);
+        auto ambienteAtivoAnterior = ambienteLexicoAtivo;
+        const bool jaNoAmbienteCapturado = fn->ambienteCapturado &&
+            fn->ambienteCapturado == ambienteLexicoAtivo;
+        if (fn->ambienteCapturado && !jaNoAmbienteCapturado)
+            escopos = *fn->ambienteCapturado;
+        const size_t quantidadeEscoposCapturados = fn->ambienteCapturado ? escopos.size() : 0;
         GuardaPilhaEscoposBR guardaEscopos(escopos);
         GuardaProfundidadeLacosBR guardaLacos(profundidadeLacos);
         if (auto modulo = fn->modulo.lock()) escopos.push_back(modulo->ambiente);
@@ -2709,6 +2727,13 @@ private:
         if (receptor) definirVariavel("isto", *receptor);
         for (size_t i = 0; i < fn->parametros.size(); ++i)
             definirVariavel(fn->parametros[i], argumentos[i]);
+        auto ambienteDaAtivacao = std::make_shared<std::vector<std::map<std::string, Valor>>>(escopos);
+        ambienteLexicoAtivo = ambienteDaAtivacao;
+        struct GuardaAmbienteAtivoBR {
+            std::shared_ptr<std::vector<std::map<std::string, Valor>>>& atual;
+            std::shared_ptr<std::vector<std::map<std::string, Valor>>> anterior;
+            ~GuardaAmbienteAtivoBR() { atual = std::move(anterior); }
+        } guardaAmbienteAtivo{ambienteLexicoAtivo, ambienteAtivoAnterior};
 
         if (geradorAtual) pilhasGeradores.push_back(geradorAtual);
         struct GuardaGeradorBR {
@@ -2730,6 +2755,13 @@ private:
             }
         } catch (const RetornoBR& retorno) {
             resultado = retorno.valor;
+        }
+        *ambienteDaAtivacao = escopos;
+        if (fn->ambienteCapturado) {
+            auto& ambientePai = *fn->ambienteCapturado;
+            const size_t quantidade = std::min(quantidadeEscoposCapturados,
+                std::min(ambientePai.size(), escopos.size()));
+            for (size_t i = 0; i < quantidade; ++i) ambientePai[i] = escopos[i];
         }
         return resultado;
     }
