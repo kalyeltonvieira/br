@@ -13,12 +13,7 @@ funcao responder_usuario recebendo requisicao
 fim
 
 funcao responder_json recebendo requisicao
-    devolva {
-        codigo: 201,
-        corpo: "{\"criado\":true}",
-        tipo_conteudo: "application/json",
-        cabecalhos: {"X-BR-Fase": "9"}
-    }
+    devolva {codigo: 201, corpo: "{\"criado\":true}", tipo_conteudo: "application/json", cabecalhos: {"X-BR-Fase": "9"}}
 fim
 
 servidor é http.criar(0)
