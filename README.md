@@ -909,6 +909,7 @@ Sem chaves `{}` ou ponto e vírgula `;`. A indentação define o escopo.
 - [x] **Compilador e VM BRC1 v1.6 no runtime oficial** (`CompiladorBRC1`/`VMBRC1` em `runtime/src/main.cpp`): subconjunto validado em Linux e Windows; veja os limites em `runtime/README.md`.
 - [x] **Compilador BRC1 CLI** (`br compilar arquivo.br -o arquivo.brc`): integrado ao lexer/parser C++ oficial; inclui módulos seletivos/aninhados, async/await, generators eager, comprehensions, exceções, contexto, listas mutáveis e execução paralela com snapshots.
 - [x] **Fase 13 — lógica booleana com curto-circuito** (`runtime/src/main.cpp`, `runtime/tests/fase13_logica_curto_circuito.br`): `não`, `e`, `ou`, precedência e avaliação preguiçosa idênticas no interpretador e no BRC1.
+- [x] **Fase 14 — interpolação dinâmica de strings** (`runtime/src/main.cpp`, `runtime/tests/fase14_interpolacao_dinamica.br`): expressões `${...}` são avaliadas no escopo atual, com equivalência entre interpretador e BRC1.
 - [ ] **Cobertura integral da linguagem no BRC1**: decorators, f-strings, generators lazy, scheduler cooperativo, cancelamento de tarefas, break/continue e outras construções restantes ainda não estão no subconjunto compilado.
 - [x] **IA de execução nativa** (`runtime/include/servico_ia.h/cpp`)
 - [x] **Agentes autônomos persistentes** (integrado no serviço IA)
@@ -960,5 +961,5 @@ Criado com ❤️ para a comunidade brasileira de programação.
 ---
 
 **Última atualização**: 29/11/2026  
-**Runtime**: C++17 nativo, fases 1 a 13 (recursos com diferentes níveis de integração).  
-**Status**: BRC1 v1.6 é um subconjunto documentado da linguagem. As fases 1 a 13 passaram no CI Linux e Windows/MinGW; a fase 12 integra GUI Win32 e a fase 13 alinha operadores lógicos e curto-circuito entre interpretador e BRC1 ([execução validada](https://github.com/kalyeltonvieira/br/actions/runs/46228543476)).
+**Runtime**: C++17 nativo, fases 1 a 14 (recursos com diferentes níveis de integração).  
+**Status**: BRC1 v1.6 é um subconjunto documentado da linguagem. As fases 1 a 13 passaram no CI Linux e Windows/MinGW; a fase 12 integra GUI Win32, a fase 13 alinha operadores lógicos e curto-circuito e a fase 14 adiciona interpolação dinâmica entre interpretador e BRC1 ([execução validada](https://github.com/kalyeltonvieira/br/actions/runs/46228543476)).
