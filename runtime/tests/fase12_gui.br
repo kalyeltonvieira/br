@@ -1,5 +1,5 @@
 # Fase 12: API de interface gráfica nativa, callbacks e controles.
-importar "../lib/gui" como gui
+importar "runtime/lib/gui" como gui
 
 funcao evento_salvar
     mostre "evento:salvar"
