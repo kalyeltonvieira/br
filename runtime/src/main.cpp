@@ -73,7 +73,7 @@ struct Token {
 enum TipoValor {
     VAL_INTEIRO, VAL_DECIMAL, VAL_TEXTO, VAL_BOOLEANO,
     VAL_NULO, VAL_LISTA, VAL_REGISTRO, VAL_FUNCAO, VAL_CLASSE, VAL_MODULO,
-    VAL_INSTANCIA, VAL_TAREFA, VAL_GERADOR
+    VAL_INSTANCIA, VAL_TAREFA, VAL_GERADOR, VAL_CLOSURE_BC
 };
 
 struct ErroRuntime {
@@ -87,6 +87,7 @@ struct TarefaBR;
 struct GeradorBR;
 struct ModuloBR;
 struct Valor;
+struct ClosureBRC1;
 
 struct FuncaoBR {
     std::string nome;
@@ -133,6 +134,7 @@ struct Valor {
     std::shared_ptr<std::map<std::string, Valor>> camposInstancia;
     std::shared_ptr<TarefaBR> tarefa;
     std::shared_ptr<GeradorBR> gerador;
+    std::shared_ptr<ClosureBRC1> closureBC;
     
     Valor() : tipo(VAL_NULO), inteiro(0), decimal(0.0), booleano(false) {}
     
@@ -154,6 +156,7 @@ struct Valor {
     }
     static Valor criarTarefa(std::shared_ptr<TarefaBR> t) { Valor val; val.tipo = VAL_TAREFA; val.tarefa = t; return val; }
     static Valor criarGerador(std::shared_ptr<GeradorBR> g) { Valor val; val.tipo = VAL_GERADOR; val.gerador = std::move(g); return val; }
+    static Valor criarClosureBC(std::shared_ptr<ClosureBRC1> fn) { Valor val; val.tipo = VAL_CLOSURE_BC; val.closureBC = std::move(fn); return val; }
     
     std::string paraTexto() const {
         switch (tipo) {
@@ -188,6 +191,7 @@ struct Valor {
             case VAL_INSTANCIA: return classe ? "<" + classe->nome + ">" : "<instancia>";
             case VAL_TAREFA: return "<tarefa>";
             case VAL_GERADOR: return "<gerador>";
+            case VAL_CLOSURE_BC: return "<função>";
             default: return "<objeto>";
         }
     }
@@ -212,9 +216,15 @@ struct Valor {
             case VAL_LISTA: return !lista.empty();
             case VAL_REGISTRO: return !registro.empty();
             case VAL_TAREFA: return static_cast<bool>(tarefa);
+            case VAL_CLOSURE_BC: return static_cast<bool>(closureBC);
             default: return true;
         }
     }
+};
+
+struct ClosureBRC1 {
+    std::string nomeCodigo;
+    std::vector<std::shared_ptr<std::map<std::string, Valor>>> ambientes;
 };
 
 static Valor mapaHTTPParaRegistro(const std::map<std::string, std::string>& mapa) {
@@ -3312,7 +3322,8 @@ enum OpBRC : uint8_t {
     BC_LIST, BC_RECORD, BC_PROPERTY, BC_INDEX, BC_SET_PROPERTY, BC_METHOD, BC_CLASS, BC_IMPORT,
     BC_LIST_NEW, BC_LIST_APPEND, BC_SET_PROPERTY_ROOT, BC_AWAIT, BC_YIELD,
     BC_TRY_BEGIN, BC_TRY_END, BC_RETHROW, BC_CONTEXT_ENTER, BC_CONTEXT_EXIT, BC_DEFINE,
-    BC_SET_INDEX_ROOT, BC_METHOD_ROOT, BC_THROW, BC_PARALLEL, BC_ITER_NEXT
+    BC_SET_INDEX_ROOT, BC_METHOD_ROOT, BC_THROW, BC_PARALLEL, BC_ITER_NEXT,
+    BC_MAKE_CLOSURE, BC_CALL_VALUE
 };
 static void bc8(std::vector<uint8_t>& b,uint8_t v){b.push_back(v);}
 static void bc16(std::vector<uint8_t>& b,uint16_t v){b.push_back(v>>8);b.push_back(v);}
@@ -3429,7 +3440,9 @@ class CompiladorBRC1 {
     }
     static void coletarLocaisRec(NoAST* no,std::set<std::string>& saida) {
         if(!no)return;
-        if(no->tipo==NO_DECLARACAO||no->tipo==NO_CONSTANTE)saida.insert(no->nome);
+        if(no->tipo==NO_DECLARACAO||no->tipo==NO_CONSTANTE||no->tipo==NO_FUNCAO||no->tipo==NO_TAREFA)
+            saida.insert(no->nome);
+        if(no->tipo==NO_FUNCAO||no->tipo==NO_TAREFA)return;
         for(const auto& f:no->filhos)if(f)coletarLocaisRec(f.get(),saida);
         for(const auto& kv:no->propriedades)if(kv.second)coletarLocaisRec(kv.second.get(),saida);
     }
