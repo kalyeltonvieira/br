@@ -232,13 +232,20 @@ struct ClosureBRC1 {
 };
 
 static std::atomic<size_t> brTrabalhadoresAtivos{0};
+static std::atomic<size_t> brExecucoesPrincipaisAtivas{0};
 static size_t coletarCiclosInterpretadorBR();
 static size_t coletarCiclosBRC1BR();
+struct GuardaExecucaoPrincipalBR {
+    GuardaExecucaoPrincipalBR() { brExecucoesPrincipaisAtivas.fetch_add(1, std::memory_order_acq_rel); }
+    ~GuardaExecucaoPrincipalBR() { brExecucoesPrincipaisAtivas.fetch_sub(1, std::memory_order_acq_rel); }
+    GuardaExecucaoPrincipalBR(const GuardaExecucaoPrincipalBR&) = delete;
+    GuardaExecucaoPrincipalBR& operator=(const GuardaExecucaoPrincipalBR&) = delete;
+};
 struct GuardaTrabalhadorBR {
     GuardaTrabalhadorBR() { brTrabalhadoresAtivos.fetch_add(1, std::memory_order_relaxed); }
     ~GuardaTrabalhadorBR() {
         const size_t anteriores=brTrabalhadoresAtivos.fetch_sub(1, std::memory_order_acq_rel);
-        if (anteriores==1) {
+        if (anteriores==1 && brExecucoesPrincipaisAtivas.load(std::memory_order_acquire)==0) {
             (void)coletarCiclosInterpretadorBR();
             (void)coletarCiclosBRC1BR();
         }
@@ -3526,11 +3533,13 @@ public:
         ambienteLexicoAtivo.reset();
         escopos.clear();
         modulos.clear();
-        if (brTrabalhadoresAtivos.load(std::memory_order_acquire)==0)
+        if (brTrabalhadoresAtivos.load(std::memory_order_acquire)==0 &&
+            brExecucoesPrincipaisAtivas.load(std::memory_order_acquire)==0)
             (void)GerenciadorMemoriaBR::coletarFuncoesInterpretadas();
     }
     
     Valor executar(NoAST* ast) {
+        GuardaExecucaoPrincipalBR execucaoPrincipal;
         try {
             Valor resultado = executarNo(ast);
             (void)GerenciadorMemoriaBR::coletarFuncoesInterpretadas();
@@ -5000,7 +5009,7 @@ public:
         validar(principal,constantes.size(),modulos.size());
         estadoModulos.assign(modulos.size(),0);
     }
-    void executar(){std::map<std::string,Valor>g;estadoModulos.assign(modulos.size(),0);executar(principal,g,nullptr,false);g.clear();(void)GerenciadorMemoriaBR::coletarClosuresBRC1();}
+    void executar(){GuardaExecucaoPrincipalBR execucaoPrincipal;std::map<std::string,Valor>g;estadoModulos.assign(modulos.size(),0);executar(principal,g,nullptr,false);g.clear();(void)GerenciadorMemoriaBR::coletarClosuresBRC1();}
 };
 
 // ===================== HTTP SERVER =====================
