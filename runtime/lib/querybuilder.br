@@ -40,11 +40,11 @@ funcao logica recebendo consulta e operador
     devolva consulta
 fim
 
-funcao ordenar recebendo consulta e campo e direcao
-    itens é consulta.ordenar
-    ordem é campo + "|" + direcao
-    itens.adicionar(ordem)
-    consulta.ordenar é itens
+funcao ordenar recebendo consulta e colunaNome e sentidoOrdenacao
+    listaOrdenacao é consulta.ordenar
+    criterioOrdenacao é colunaNome + "|" + sentidoOrdenacao
+    listaOrdenacao.adicionar(criterioOrdenacao)
+    consulta.ordenar é listaOrdenacao
     devolva consulta
 fim
 
