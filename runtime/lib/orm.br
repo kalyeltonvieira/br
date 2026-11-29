@@ -22,7 +22,7 @@ fim
 
 funcao primeiro recebendo tabela e filtros e banco
     linhas é sqlite_selecionar(tabela, filtros, banco)
-    se tamanho(linhas) > 0 entao
+    se linhas.tamanho > 0 entao
         devolva linhas[0]
     fim
     devolva nulo
