@@ -955,7 +955,7 @@ private:
         {"crie", "crie"}, {"especialidade", "especialidade"},
         {"importar", "importar"}, {"importe", "importe"},
         {"classe", "classe"}, {"contrato", "contrato"},
-        {"constante", "constante"}, {"é", "é"}, {"e", "e"},
+        {"constante", "constante"}, {"é", "é"}, {"e", "e"}, {"ou", "ou"},
         {"lista", "lista"}, {"registro", "registro"},
         {"texto", "texto"}, {"inteiro", "inteiro"},
         {"decimal", "decimal"}, {"booleano", "booleano"},
@@ -1181,6 +1181,7 @@ private:
     std::unique_ptr<NoAST> criarNo(TipoNo t) { return std::make_unique<NoAST>(t, atual().linha, atual().coluna); }
     
     std::unique_ptr<NoAST> expressao();
+    std::unique_ptr<NoAST> expressaoOu();
     std::unique_ptr<NoAST> expressaoLogica();
     std::unique_ptr<NoAST> expressaoComparacao();
     std::unique_ptr<NoAST> expressaoSoma();
@@ -1250,15 +1251,31 @@ public:
 };
 
 // Expressões
-std::unique_ptr<NoAST> ParserBR::expressao() { return expressaoLogica(); }
+std::unique_ptr<NoAST> ParserBR::expressao() { return expressaoOu(); }
+
+// "ou" tem precedência menor que "e"; "nao" é sempre unário e é tratado
+// em expressaoUnaria(). Esta hierarquia produz a precedência convencional.
+std::unique_ptr<NoAST> ParserBR::expressaoOu() {
+    auto esq = expressaoLogica();
+    while (verificarPalavra("ou")) {
+        avancarToken();
+        auto dir = expressaoLogica();
+        auto no = criarNo(NO_OPERACAO_BINARIA);
+        no->operador = "ou";
+        no->filhos.push_back(std::move(esq));
+        no->filhos.push_back(std::move(dir));
+        esq = std::move(no);
+    }
+    return esq;
+}
 
 std::unique_ptr<NoAST> ParserBR::expressaoLogica() {
     auto esq = expressaoComparacao();
-    while (verificar(PALAVRA_RESERVADA) && (atual().valor == "e" || atual().valor == "nao")) {
-        std::string op = avancarToken().valor;
+    while (verificarPalavra("e")) {
+        avancarToken();
         auto dir = expressaoComparacao();
         auto no = criarNo(NO_OPERACAO_BINARIA);
-        no->operador = op;
+        no->operador = "e";
         no->filhos.push_back(std::move(esq));
         no->filhos.push_back(std::move(dir));
         esq = std::move(no);
@@ -2002,9 +2019,22 @@ private:
                 throw ErroRuntime("Variável '" + no->nome + "' não declarada", no->linha, no->coluna);
             }
             case NO_OPERACAO_BINARIA: {
+                if (no->filhos.size() != 2)
+                    throw ErroRuntime("Operação binária incompleta", no->linha, no->coluna);
+                const std::string op = no->operador;
                 auto esq = executarNo(no->filhos[0].get());
+
+                // Avaliação curta: o segundo operando só é executado quando necessário.
+                if (op == "e") {
+                    if (!esq.paraBooleano()) return Valor::criarBooleano(false);
+                    return Valor::criarBooleano(executarNo(no->filhos[1].get()).paraBooleano());
+                }
+                if (op == "ou") {
+                    if (esq.paraBooleano()) return Valor::criarBooleano(true);
+                    return Valor::criarBooleano(executarNo(no->filhos[1].get()).paraBooleano());
+                }
+
                 auto dir = executarNo(no->filhos[1].get());
-                std::string op = no->operador;
                 if (op == "+") {
                     if (esq.tipo == VAL_TEXTO || dir.tipo == VAL_TEXTO) return Valor::criarTexto(esq.paraTexto() + dir.paraTexto());
                     if (esq.tipo == VAL_INTEIRO && dir.tipo == VAL_INTEIRO) return Valor::criarInteiro(esq.inteiro + dir.inteiro);
@@ -3469,7 +3499,28 @@ void CompiladorBRC1::expr(const NoAST*n){
         case NO_NULO:opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));return;
         case NO_IDENTIFICADOR:opArg(BC_LOAD,static_cast<uint32_t>(texto(nomeGlobal(n->nome))));return;
         case NO_OPERACAO_BINARIA:{
-            if(n->filhos.size()!=2)falha(n,"operação binária incompleta");expr(n->filhos[0].get());expr(n->filhos[1].get());
+            if(n->filhos.size()!=2)falha(n,"operação binária incompleta");
+            if(n->operador=="e") {
+                expr(n->filhos[0].get());
+                const size_t falso=salto(BC_JUMP_FALSE);
+                expr(n->filhos[1].get());op(BC_NOT);op(BC_NOT);
+                const size_t fim=salto(BC_JUMP);
+                corrigir(falso);
+                opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarBooleano(false))));
+                corrigir(fim);
+                return;
+            }
+            if(n->operador=="ou") {
+                expr(n->filhos[0].get());
+                const size_t avaliarDireita=salto(BC_JUMP_FALSE);
+                opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarBooleano(true))));
+                const size_t fim=salto(BC_JUMP);
+                corrigir(avaliarDireita);
+                expr(n->filhos[1].get());op(BC_NOT);op(BC_NOT);
+                corrigir(fim);
+                return;
+            }
+            expr(n->filhos[0].get());expr(n->filhos[1].get());
             static const std::map<std::string,uint8_t> m={{"+",BC_ADD},{"-",BC_SUB},{"*",BC_MUL},{"/",BC_DIV},{"==",BC_EQ},{"!=",BC_NE},{">",BC_GT},{"<",BC_LT},{">=",BC_GE},{"<=",BC_LE}};
             auto i=m.find(n->operador);if(i==m.end())falha(n,"operador não suportado: "+n->operador);op(i->second);return;}
         case NO_OPERACAO_UNARIA:if(n->filhos.empty())falha(n,"operação unária incompleta");expr(n->filhos[0].get());if(n->operador=="-")op(BC_NEG);else if(n->operador=="nao")op(BC_NOT);else falha(n,"operador unário não suportado");return;
