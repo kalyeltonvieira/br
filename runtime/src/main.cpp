@@ -2109,7 +2109,7 @@ std::unique_ptr<NoAST> ParserBR::chamada() {
                 if (verificar(PALAVRA_RESERVADA)) {
                     std::string v = atual().valor;
                     if (v == "e" || v == "fim" || v == "entao" || v == "senao" || v == "como" ||
-                        v == "igual" || v == "maior" || v == "menor" || v == "nao") break;
+                        v == "igual" || v == "maior" || v == "menor" || v == "nao" || v == "contém") break;
                     if (v == "ate" || v == "de" || v == "em" || v == "que") break;
                     if (v == "vezes") break;
                 }
