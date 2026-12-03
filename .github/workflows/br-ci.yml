@@ -184,6 +184,20 @@ jobs:
           grep -F "Fase 17: coleta de ciclos aprovada" source-fase17.out
           grep -F "Fase 17: coleta de ciclos aprovada" bytecode-fase17.out
 
+          for fase in 18 19 20; do
+            case "$fase" in
+              18) arquivo="fase18_semantica_valor.br"; marcador="Fase 18: semantica de valor preservada" ;;
+              19) arquivo="fase19_cow_closure_roots.br"; marcador="Fase 19: raiz externa de buffer COW preservada" ;;
+              20) arquivo="fase20_tarefas_geradores_cow.br"; marcador="Fase 20: tarefas e geradores rastreados" ;;
+            esac
+            ./bin/br --quiet "runtime/tests/$arquivo" > "source-fase$fase.out"
+            ./bin/br "compilar" "runtime/tests/$arquivo" -o "build/fase$fase.brc"
+            ./bin/br --quiet "build/fase$fase.brc" > "bytecode-fase$fase.out"
+            diff -u "source-fase$fase.out" "bytecode-fase$fase.out"
+            grep -F "$marcador" "source-fase$fase.out"
+            grep -F "$marcador" "bytecode-fase$fase.out"
+          done
+
   runtime-nativo-windows:
     runs-on: windows-latest
     steps:
@@ -443,3 +457,23 @@ jobs:
           if ($sourceFase17Texto -cne $bytecodeFase17Texto) { throw "A saída da coleta de ciclos da Fase 17 BR e BRC1 divergiu" }
           if ($sourceFase17Texto -notmatch "Fase 17: coleta de ciclos aprovada") { throw "O teste de coleta interpretado não concluiu" }
           if ($bytecodeFase17Texto -notmatch "Fase 17: coleta de ciclos aprovada") { throw "O teste de coleta BRC1 não concluiu" }
+
+          $fasesCOW = @(
+            @{ Numero = 18; Arquivo = "fase18_semantica_valor.br"; Marcador = "Fase 18: semantica de valor preservada" },
+            @{ Numero = 19; Arquivo = "fase19_cow_closure_roots.br"; Marcador = "Fase 19: raiz externa de buffer COW preservada" },
+            @{ Numero = 20; Arquivo = "fase20_tarefas_geradores_cow.br"; Marcador = "Fase 20: tarefas e geradores rastreados" }
+          )
+          foreach ($fase in $fasesCOW) {
+            $numero = $fase.Numero
+            $sourceCOW = & .\bin\br.exe --quiet "runtime\tests\$($fase.Arquivo)"
+            if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase $numero falhou" }
+            & .\bin\br.exe compilar "runtime\tests\$($fase.Arquivo)" -o "build\fase$numero.brc"
+            if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase $numero falhou" }
+            $bytecodeCOW = & .\bin\br.exe --quiet "build\fase$numero.brc"
+            if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase $numero falhou" }
+            $sourceCOWTexto = [string]::Join([Environment]::NewLine, @($sourceCOW | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+            $bytecodeCOWTexto = [string]::Join([Environment]::NewLine, @($bytecodeCOW | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+            if ($sourceCOWTexto -cne $bytecodeCOWTexto) { throw "A saída da Fase $numero BR e BRC1 divergiu" }
+            if ($sourceCOWTexto -notmatch [regex]::Escape($fase.Marcador)) { throw "O teste interpretado da Fase $numero não concluiu" }
+            if ($bytecodeCOWTexto -notmatch [regex]::Escape($fase.Marcador)) { throw "O teste BRC1 da Fase $numero não concluiu" }
+          }
