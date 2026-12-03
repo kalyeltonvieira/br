@@ -262,26 +262,108 @@ static bool valorContemBR(const Valor& colecao, const Valor& procurado) {
     throw ErroRuntime("'contém' exige texto, lista ou registro à esquerda");
 }
 
-static Valor fatiarListaBR(const Valor& objeto, const Valor& inicio, const Valor& fim, int linha) {
+struct FaixaFatiaBR {
+    int64_t inicio;
+    int64_t fim;
+    int64_t passo;
+    std::vector<int64_t> indices;
+};
+
+static int64_t converterLimiteFatiaBR(const Valor& valor, int64_t tamanho,
+                                      int64_t padrao, int64_t minimo,
+                                      int64_t maximo, int linha) {
+    if (valor.tipo == VAL_NULO) return padrao;
+    const double numero = valor.paraNumero();
+    if (!std::isfinite(numero))
+        throw ErroRuntime("Limite de fatia precisa ser um número finito", linha);
+    const long double truncado = std::trunc(static_cast<long double>(numero));
+    int64_t indice;
+    if (truncado >= static_cast<long double>(std::numeric_limits<int64_t>::max()))
+        indice = std::numeric_limits<int64_t>::max();
+    else if (truncado <= static_cast<long double>(std::numeric_limits<int64_t>::min()))
+        indice = std::numeric_limits<int64_t>::min();
+    else
+        indice = static_cast<int64_t>(truncado);
+    if (indice < 0 && indice >= -tamanho) indice += tamanho;
+    else if (indice < -tamanho) indice = minimo;
+    return std::max<int64_t>(minimo, std::min<int64_t>(maximo, indice));
+}
+
+static FaixaFatiaBR resolverFatiaBR(const Valor& objeto, const Valor& inicio,
+                                    const Valor& fim, const Valor& passo,
+                                    int linha) {
     if (objeto.tipo != VAL_LISTA)
         throw ErroRuntime("Fatia exige uma lista", linha);
     const int64_t tamanho = static_cast<int64_t>(objeto.lista.size());
-    auto normalizar = [tamanho](const Valor& limite, int64_t padrao) {
-        if (limite.tipo == VAL_NULO) return padrao;
-        const double numero = limite.paraNumero();
-        if (!std::isfinite(numero)) return numero < 0 ? int64_t{0} : tamanho;
-        int64_t indice;
-        if (numero > static_cast<double>(tamanho) * 2.0) indice = tamanho;
-        else if (numero < -static_cast<double>(tamanho) * 2.0) indice = 0;
-        else indice = static_cast<int64_t>(numero);
-        if (indice < 0) indice += tamanho;
-        return std::max<int64_t>(0, std::min<int64_t>(tamanho, indice));
-    };
-    const int64_t primeiro = normalizar(inicio, 0);
-    const int64_t ultimo = normalizar(fim, tamanho);
+    int64_t incremento = 1;
+    if (passo.tipo != VAL_NULO) {
+        const double numero = passo.paraNumero();
+        if (!std::isfinite(numero))
+            throw ErroRuntime("Passo de fatia precisa ser um número finito", linha);
+        const long double truncado = std::trunc(static_cast<long double>(numero));
+        if (truncado >= static_cast<long double>(std::numeric_limits<int64_t>::max()))
+            incremento = std::numeric_limits<int64_t>::max();
+        else if (truncado <= static_cast<long double>(std::numeric_limits<int64_t>::min()))
+            incremento = std::numeric_limits<int64_t>::min();
+        else
+            incremento = static_cast<int64_t>(truncado);
+        if (incremento == 0)
+            throw ErroRuntime("O passo de uma fatia não pode ser zero", linha);
+    }
+
+    FaixaFatiaBR faixa{};
+    faixa.passo = incremento;
+    if (incremento > 0) {
+        faixa.inicio = converterLimiteFatiaBR(inicio, tamanho, 0, 0, tamanho, linha);
+        faixa.fim = converterLimiteFatiaBR(fim, tamanho, tamanho, 0, tamanho, linha);
+        for (int64_t i = faixa.inicio; i < faixa.fim;) {
+            faixa.indices.push_back(i);
+            if (incremento >= faixa.fim - i) break;
+            i += incremento;
+        }
+    } else {
+        faixa.inicio = converterLimiteFatiaBR(inicio, tamanho, tamanho - 1, -1, tamanho - 1, linha);
+        faixa.fim = converterLimiteFatiaBR(fim, tamanho, -1, -1, tamanho - 1, linha);
+        for (int64_t i = faixa.inicio; i > faixa.fim;) {
+            faixa.indices.push_back(i);
+            if (incremento <= faixa.fim - i) break;
+            i += incremento;
+        }
+    }
+    return faixa;
+}
+
+static Valor fatiarListaBR(const Valor& objeto, const Valor& inicio,
+                           const Valor& fim, const Valor& passo, int linha) {
+    const FaixaFatiaBR faixa = resolverFatiaBR(objeto, inicio, fim, passo, linha);
     Valor resultado = Valor::criarLista();
-    for (int64_t i = primeiro; i < ultimo; ++i)
-        resultado.lista.push_back(objeto.lista[static_cast<size_t>(i)]);
+    for (int64_t indice : faixa.indices)
+        resultado.lista.push_back(objeto.lista[static_cast<size_t>(indice)]);
+    return resultado;
+}
+
+static Valor atribuirFatiaListaBR(const Valor& objeto, const Valor& inicio,
+                                  const Valor& fim, const Valor& passo,
+                                  const Valor& substitutos, int linha) {
+    if (objeto.tipo != VAL_LISTA)
+        throw ErroRuntime("Atribuição por fatia exige uma lista", linha);
+    if (substitutos.tipo != VAL_LISTA)
+        throw ErroRuntime("O valor atribuído a uma fatia precisa ser uma lista", linha);
+    const FaixaFatiaBR faixa = resolverFatiaBR(objeto, inicio, fim, passo, linha);
+    Valor resultado = Valor::criarLista();
+    if (faixa.passo == 1) {
+        for (int64_t i = 0; i < faixa.inicio; ++i)
+            resultado.lista.push_back(objeto.lista[static_cast<size_t>(i)]);
+        for (const auto& item : substitutos.lista) resultado.lista.push_back(item);
+        for (int64_t i = faixa.fim; i < static_cast<int64_t>(objeto.lista.size()); ++i)
+            resultado.lista.push_back(objeto.lista[static_cast<size_t>(i)]);
+        return resultado;
+    }
+    if (substitutos.lista.size() != faixa.indices.size())
+        throw ErroRuntime("Atribuição com passo exige a mesma quantidade de elementos selecionados", linha);
+    for (const auto& item : objeto.lista) resultado.lista.push_back(item);
+    for (size_t i = 0; i < faixa.indices.size(); ++i)
+        resultado.lista.definir(static_cast<size_t>(faixa.indices[i]), substitutos.lista[i]);
     return resultado;
 }
 
@@ -2062,13 +2144,20 @@ std::unique_ptr<NoAST> ParserBR::chamada() {
 
             if (verificar(DOIS_PONTOS)) {
                 avancarToken();
-                std::unique_ptr<NoAST> fim = verificar(COLCHETE_DIR)
-                    ? criarNo(NO_NULO) : expressao();
+                std::unique_ptr<NoAST> fim =
+                    (verificar(DOIS_PONTOS) || verificar(COLCHETE_DIR))
+                        ? criarNo(NO_NULO) : expressao();
+                std::unique_ptr<NoAST> passo = criarNo(NO_NULO);
+                if (verificar(DOIS_PONTOS)) {
+                    avancarToken();
+                    if (!verificar(COLCHETE_DIR)) passo = expressao();
+                }
                 consumir(COLCHETE_DIR, "Esperava ']' após fatia");
                 auto no = criarNo(NO_ACESSO_FATIA);
                 no->filhos.push_back(std::move(expr));
                 no->filhos.push_back(std::move(inicio));
                 no->filhos.push_back(std::move(fim));
+                no->filhos.push_back(std::move(passo));
                 expr = std::move(no);
             } else {
                 if (!inicio || inicio->tipo == NO_NULO)
@@ -2700,7 +2789,8 @@ std::unique_ptr<NoAST> ParserBR::parseAtribuicaoOuDeclaracao() {
             auto expr = chamada();
             if (verificarPalavra("é") || (verificar(OPERADOR) && atual().valor == "=")) {
                 avancarToken(); auto no = criarNo(NO_ATRIBUICAO);
-                no->nome = expr && expr->tipo==NO_ACESSO_INDICE ? "__indice__" : "__propriedade__";
+                no->nome = expr && expr->tipo==NO_ACESSO_INDICE ? "__indice__"
+                    : (expr && expr->tipo==NO_ACESSO_FATIA ? "__fatia__" : "__propriedade__");
                 no->filhos.push_back(std::move(expr)); no->filhos.push_back(expressao());
                 return no;
             }
@@ -2791,9 +2881,21 @@ private:
                 throw ErroRuntime("Operador unário desconhecido: " + no->operador, no->linha, no->coluna);
             }
             case NO_ATRIBUICAO: {
-                if (no->nome == "__propriedade__" || no->nome == "__indice__") {
+                if (no->nome == "__propriedade__" || no->nome == "__indice__" || no->nome == "__fatia__") {
                     NoAST* acesso = no->filhos[0].get();
                     auto valor = executarNo(no->filhos[1].get());
+                    if (no->nome == "__fatia__") {
+                        if (acesso->tipo != NO_ACESSO_FATIA || acesso->filhos.size() != 4 ||
+                            acesso->filhos[0]->tipo != NO_IDENTIFICADOR)
+                            throw ErroRuntime("Atribuição por fatia exige uma variável de lista", no->linha, no->coluna);
+                        Valor alvo = executarNo(acesso->filhos[0].get());
+                        Valor inicio = executarNo(acesso->filhos[1].get());
+                        Valor fim = executarNo(acesso->filhos[2].get());
+                        Valor passo = executarNo(acesso->filhos[3].get());
+                        Valor atualizado = atribuirFatiaListaBR(alvo, inicio, fim, passo, valor, no->linha);
+                        atribuirVariavel(acesso->filhos[0]->nome, atualizado);
+                        return valor;
+                    }
                     if (no->nome=="__indice__" && acesso->tipo==NO_ACESSO_INDICE &&
                         acesso->filhos.size()==2) {
                         Valor alvo=executarNo(acesso->filhos[0].get());
@@ -2909,12 +3011,13 @@ private:
                 return Valor::criarNulo();
             }
             case NO_ACESSO_FATIA: {
-                if (no->filhos.size() != 3)
+                if (no->filhos.size() != 4)
                     throw ErroRuntime("Fatia incompleta", no->linha, no->coluna);
                 Valor objeto = executarNo(no->filhos[0].get());
                 Valor inicio = executarNo(no->filhos[1].get());
                 Valor fim = executarNo(no->filhos[2].get());
-                return fatiarListaBR(objeto, inicio, fim, no->linha);
+                Valor passo = executarNo(no->filhos[3].get());
+                return fatiarListaBR(objeto, inicio, fim, passo, no->linha);
             }
             case NO_CHAMADA_FUNCAO: {
                 if (no->nome == "__parenteses__") {
@@ -4037,7 +4140,8 @@ enum OpBRC : uint8_t {
     BC_LIST_NEW, BC_LIST_APPEND, BC_SET_PROPERTY_ROOT, BC_AWAIT, BC_YIELD,
     BC_TRY_BEGIN, BC_TRY_END, BC_RETHROW, BC_CONTEXT_ENTER, BC_CONTEXT_EXIT, BC_DEFINE,
     BC_SET_INDEX_ROOT, BC_METHOD_ROOT, BC_THROW, BC_PARALLEL, BC_ITER_NEXT,
-    BC_MAKE_CLOSURE, BC_CALL_VALUE, BC_CONTAINS, BC_SLICE
+    BC_MAKE_CLOSURE, BC_CALL_VALUE, BC_CONTAINS, BC_SLICE,
+    BC_SLICE_STEP, BC_SET_SLICE_ROOT
 };
 static void bc8(std::vector<uint8_t>& b,uint8_t v){b.push_back(v);}
 static void bc16(std::vector<uint8_t>& b,uint16_t v){b.push_back(v>>8);b.push_back(v);}
@@ -4483,8 +4587,9 @@ void CompiladorBRC1::expr(const NoAST*n){
             if(n->filhos.size()!=2)falha(n,"acesso por índice incompleto");
             expr(n->filhos[0].get());expr(n->filhos[1].get());op(BC_INDEX);return;
         case NO_ACESSO_FATIA:
-            if(n->filhos.size()!=3)falha(n,"fatia incompleta");
-            expr(n->filhos[0].get());expr(n->filhos[1].get());expr(n->filhos[2].get());op(BC_SLICE);return;
+            if(n->filhos.size()!=4)falha(n,"fatia incompleta");
+            expr(n->filhos[0].get());expr(n->filhos[1].get());
+            expr(n->filhos[2].get());expr(n->filhos[3].get());op(BC_SLICE_STEP);return;
         case NO_AGUARDE:
             if(n->filhos.empty())falha(n,"aguarde sem tarefa");
             expr(n->filhos[0].get());op(BC_AWAIT);return;
@@ -4568,14 +4673,26 @@ void CompiladorBRC1::stmt(const NoAST*n){
             if(n->filhos.empty())falha(n,"declaração sem valor");
             expr(n->filhos[0].get());opArg(BC_DEFINE,static_cast<uint32_t>(texto(nomeGlobal(n->nome))));return;
         case NO_ATRIBUICAO:
-            if(n->nome=="__propriedade__"||n->nome=="__indice__") {
+            if(n->nome=="__propriedade__"||n->nome=="__indice__"||n->nome=="__fatia__") {
                 if(n->filhos.size()!=2||!n->filhos[0]||n->filhos[0]->filhos.empty())
                     falha(n,"atribuição inválida");
                 if(n->nome=="__indice__"&&n->filhos[0]->tipo!=NO_ACESSO_INDICE)
                     falha(n,"alvo de índice inválido");
                 if(n->nome=="__propriedade__"&&n->filhos[0]->tipo!=NO_ACESSO_PROPRIEDADE)
                     falha(n,"alvo de propriedade inválido");
+                if(n->nome=="__fatia__"&&n->filhos[0]->tipo!=NO_ACESSO_FATIA)
+                    falha(n,"alvo de fatia inválido");
                 const NoAST* receptor=n->filhos[0]->filhos[0].get();
+                if(n->nome=="__fatia__") {
+                    const NoAST* fatia=n->filhos[0].get();
+                    if(fatia->filhos.size()!=4||receptor->tipo!=NO_IDENTIFICADOR)
+                        falha(n,"atribuição por fatia exige variável de lista");
+                    expr(receptor);
+                    expr(fatia->filhos[1].get());expr(fatia->filhos[2].get());
+                    expr(fatia->filhos[3].get());expr(n->filhos[1].get());
+                    op(BC_SET_SLICE_ROOT);
+                    arg(static_cast<uint32_t>(texto(nomeGlobal(receptor->nome))));return;
+                }
                 if(n->nome=="__indice__") {
                     if(n->filhos[0]->tipo!=NO_ACESSO_INDICE||n->filhos[0]->filhos.size()!=2)
                         falha(n,"atribuição por índice inválida");
@@ -4770,7 +4887,7 @@ class VMBRC1 {
                 case BC_CONTEXT_ENTER:{uint32_t recurso=a(),variavel=a();if(recurso>=nc||variavel>=nc)throw std::runtime_error("BRC1: metadado de contexto inválido");break;}
                 case BC_CONTEXT_EXIT:{if(a()>=nc)throw std::runtime_error("BRC1: receptor de contexto inválido");break;}
                 case BC_DEFINE:{if(a()>=nc)throw std::runtime_error("BRC1: variável declarada inválida");break;}
-                case BC_SET_INDEX_ROOT:{if(a()>=nc)throw std::runtime_error("BRC1: variável de lista inválida");break;}
+                case BC_SET_INDEX_ROOT:case BC_SET_SLICE_ROOT:{if(a()>=nc)throw std::runtime_error("BRC1: variável de lista inválida");break;}
                 case BC_CALL:case BC_METHOD:{uint32_t i=a();(void)a();if(i>=nc)throw std::runtime_error("BRC1: nome de função/método inválido");break;}
                 case BC_MAKE_CLOSURE:{if(a()>=nc)throw std::runtime_error("BRC1: nome de closure inválido");break;}
                 case BC_CALL_VALUE:{uint32_t count=a();if(count>MAX_PILHA)throw std::runtime_error("BRC1: argumentos de closure excedem o limite");break;}
@@ -4781,7 +4898,7 @@ class VMBRC1 {
                 case BC_IMPORT:{uint32_t id=a();if(nmods!=static_cast<size_t>(-1)&&id>=nmods)throw std::runtime_error("BRC1: índice de módulo inválido");break;}
                 case BC_LIST:case BC_RECORD:{uint32_t total=a();if(total>100000)throw std::runtime_error("BRC1: coleção grande demais");if(o==BC_RECORD)for(uint32_t i=0;i<total;++i)if(a()>=nc)throw std::runtime_error("BRC1: chave de registro inválida");break;}
                 case BC_INDEX:case BC_POP:case BC_ADD:case BC_SUB:case BC_MUL:case BC_DIV:case BC_EQ:case BC_NE:case BC_GT:case BC_LT:case BC_GE:case BC_LE:case BC_NEG:case BC_NOT:case BC_PRINT:case BC_RETURN:case BC_ASSERT:case BC_HALT:case BC_SCOPE_IN:case BC_SCOPE_OUT:
-                case BC_LIST_NEW:case BC_LIST_APPEND:case BC_AWAIT:case BC_YIELD:case BC_TRY_END:case BC_RETHROW:case BC_THROW:case BC_ITER_NEXT:case BC_CONTAINS:case BC_SLICE:break;
+                case BC_LIST_NEW:case BC_LIST_APPEND:case BC_AWAIT:case BC_YIELD:case BC_TRY_END:case BC_RETHROW:case BC_THROW:case BC_ITER_NEXT:case BC_CONTAINS:case BC_SLICE:case BC_SLICE_STEP:break;
                 default:throw std::runtime_error("BRC1: opcode inválido "+std::to_string(o));
             }}
         limites.insert(c.size());for(uint32_t d:saltos)if(d>c.size()||!limites.count(d))throw std::runtime_error("BRC1: destino de salto inválido");
@@ -5399,7 +5516,29 @@ class VMBRC1 {
             }
             case BC_SLICE: {
                 Valor fim=pop(s),inicio=pop(s),obj=pop(s);
-                push(fatiarListaBR(obj,inicio,fim,line));break;
+                push(fatiarListaBR(obj,inicio,fim,Valor::criarNulo(),line));break;
+            }
+            case BC_SLICE_STEP: {
+                Valor passo=pop(s),fim=pop(s),inicio=pop(s),obj=pop(s);
+                push(fatiarListaBR(obj,inicio,fim,passo,line));break;
+            }
+            case BC_SET_SLICE_ROOT: {
+                const Valor& root=cst(read32(code,ip));
+                if(root.tipo!=VAL_TEXTO)throw ErroRuntime("Variável de lista inválida",line);
+                Valor value=pop(s),passo=pop(s),fim=pop(s),inicio=pop(s),obj=pop(s);
+                Valor atualizado=atribuirFatiaListaBR(obj,inicio,fim,passo,value,line);
+                bool salvo=false;
+                for(auto it=scopes.rbegin();it!=scopes.rend();++it) {
+                    auto local=(*it)->find(root.texto);
+                    if(local!=(*it)->end()){local->second=std::move(atualizado);salvo=true;break;}
+                }
+                if(!salvo) {
+                    auto global=globals.find(root.texto);
+                    if(global!=globals.end())global->second=std::move(atualizado);
+                    else if(scopes.empty())globals[root.texto]=std::move(atualizado);
+                    else (*scopes.back())[root.texto]=std::move(atualizado);
+                }
+                break;
             }
             case BC_METHOD: {
                 const Valor&name=cst(read32(code,ip));uint32_t n=read32(code,ip);
