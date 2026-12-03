@@ -1504,7 +1504,7 @@ private:
         {"importar", "importar"}, {"importe", "importe"},
         {"classe", "classe"}, {"contrato", "contrato"},
         {"constante", "constante"}, {"é", "é"}, {"e", "e"}, {"ou", "ou"},
-        {"contém", "contém"}, {"contem", "contém"},
+        {"contém", "contém"},
         {"lista", "lista"}, {"registro", "registro"},
 
 
@@ -1964,7 +1964,7 @@ std::unique_ptr<NoAST> ParserBR::expressaoComparacao() {
             avancarToken();
             if (verificarPalavra("a")) avancarToken();
             op = "==";
-        } else if (verificarPalavra("contém")) {
+        } else if (verificarPalavra("contém") || (verificar(IDENTIFICADOR) && atual().valor == "contem")) {
             avancarToken();
             op = "contém";
         } else if (verificar(OPERADOR) &&
@@ -2106,10 +2106,10 @@ std::unique_ptr<NoAST> ParserBR::chamada() {
             !verificar(COLCHETE_DIR) && !verificar(PONTO)) {
             std::vector<std::unique_ptr<NoAST>> args;
             while (!fimInstrucao() && !verificar(PAREN_DIR) && !verificar(VIRGULA)) {
-                if (verificar(PALAVRA_RESERVADA)) {
+                if (verificar(PALAVRA_RESERVADA) || (verificar(IDENTIFICADOR) && atual().valor == "contem")) {
                     std::string v = atual().valor;
                     if (v == "e" || v == "fim" || v == "entao" || v == "senao" || v == "como" ||
-                        v == "igual" || v == "maior" || v == "menor" || v == "nao" || v == "contém") break;
+                        v == "igual" || v == "maior" || v == "menor" || v == "nao" || v == "contém" || v == "contem") break;
                     if (v == "ate" || v == "de" || v == "em" || v == "que") break;
                     if (v == "vezes") break;
                 }
