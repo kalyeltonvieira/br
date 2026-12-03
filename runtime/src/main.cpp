@@ -37,6 +37,7 @@
 #include "../include/colecao_cow.hpp"
 #include "sqlite_servico.cpp"
 #include "../include/unicode_18.hpp"
+#include "../include/linebreak_18.hpp"
 
 // Instância única compartilhada pelo interpretador e pela VM BRC1.
 static ServicoGUI& obterServicoGUIBR() {
@@ -4035,6 +4036,14 @@ private:
             }
         }
         if (obj.tipo == VAL_TEXTO) {
+            if ((metodo == "pontos_quebra_linha" || metodo == "pontos_quebra_obrigatorios") && args.empty()) {
+                Valor resultado = Valor::criarLista();
+                const auto oportunidades = unicode18::lineBreakOpportunities(obj.texto);
+                for (const auto& oportunidade : oportunidades)
+                    if (metodo == "pontos_quebra_linha" || oportunidade.mandatory)
+                        resultado.lista.push_back(Valor::criarInteiro(static_cast<int64_t>(oportunidade.byteOffset)));
+                return resultado;
+            }
             if (metodo == "frases" && args.empty()) {
                 Valor resultado = Valor::criarLista();
                 for (const auto& frase : unicode18::sentences(obj.texto))
@@ -5209,6 +5218,14 @@ class VMBRC1 {
             if(nome=="obter"&&args.size()==1){auto i=obj.registro.find(args[0].paraTexto());return i==obj.registro.end()?Valor::criarNulo():i->second;}
         }
         if(obj.tipo==VAL_TEXTO) {
+            if((nome=="pontos_quebra_linha"||nome=="pontos_quebra_obrigatorios")&&args.empty()) {
+                Valor resultado=Valor::criarLista();
+                const auto oportunidades=unicode18::lineBreakOpportunities(obj.texto);
+                for(const auto& oportunidade:oportunidades)
+                    if(nome=="pontos_quebra_linha"||oportunidade.mandatory)
+                        resultado.lista.push_back(Valor::criarInteiro(static_cast<int64_t>(oportunidade.byteOffset)));
+                return resultado;
+            }
             if(nome=="frases"&&args.empty()) {
                 Valor resultado=Valor::criarLista();
                 for(const auto& frase:unicode18::sentences(obj.texto))

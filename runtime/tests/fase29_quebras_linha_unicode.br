@@ -1,0 +1,16 @@
+# Fase 29: oportunidades de quebra de linha Unicode 18 (UAX #14).
+texto é "hello world"
+espere texto.pontos_quebra_linha() igual a [6, 11]
+espere texto.pontos_quebra_obrigatorios() igual a [11]
+hifen é "abc-def"
+espere hifen.pontos_quebra_linha() igual a [4, 7]
+cjk é "漢字"
+espere cjk.pontos_quebra_linha() igual a [3, 6]
+linhas é "ab\ncd"
+espere linhas.pontos_quebra_linha() igual a [3, 5]
+espere linhas.pontos_quebra_obrigatorios() igual a [3, 5]
+espere "a b".pontos_quebra_linha() igual a [4]
+espere "👨‍👩‍👧‍👦".pontos_quebra_linha() igual a [25]
+espere "".pontos_quebra_linha() igual a [0]
+espere "".pontos_quebra_obrigatorios() igual a [0]
+mostre "Fase 29: oportunidades de quebra de linha Unicode 18 aprovadas"
