@@ -5,8 +5,8 @@ partes é frase.frases()
 espere partes igual a ["Olá. ", "Tudo bem? ", "Sim!"]
 
 # SB7 impede a quebra após ponto entre letra e maiúscula.
-abreviacao é "Dr. Silva chegou. Próxima."
-espere abreviacao.frases() igual a ["Dr. Silva chegou. ", "Próxima."]
+abreviacao é "U.S. soldiers chegaram. Próxima."
+espere abreviacao.frases() igual a ["U.S. soldiers chegaram. ", "Próxima."]
 
 # SB6 evita separar a parte decimal de um número.
 decimal é "O valor é 3.14. Próximo item."
