@@ -1,0 +1,34 @@
+# Fase 22: operador contém e fatias de listas no runtime nativo.
+
+texto é "linguagem brasileira"
+espere texto contém "brasileira" igual a verdadeiro
+espere texto contém "inexistente" igual a falso
+espere "BR nativo" contem "nativo" igual a verdadeiro
+
+valores é [10, 20, 30, 40, 50]
+espere valores contém 30 igual a verdadeiro
+espere valores contém 99 igual a falso
+
+registro é {nome: "Ada", linguagem: "BR"}
+espere registro contém "nome" igual a verdadeiro
+espere registro contém "ausente" igual a falso
+
+meio é valores[1:4]
+espere meio igual a [20, 30, 40]
+
+inicioOmitido é valores[:2]
+espere inicioOmitido igual a [10, 20]
+
+fimOmitido é valores[2:]
+espere fimOmitido igual a [30, 40, 50]
+
+limitesNegativos é valores[-3:-1]
+espere limitesNegativos igual a [30, 40]
+
+copiaCompleta é valores[:]
+espere copiaCompleta igual a [10, 20, 30, 40, 50]
+
+fatiaVazia é valores[4:2]
+espere fatiaVazia igual a []
+
+mostre "Fase 22: contém e fatias aprovados"
