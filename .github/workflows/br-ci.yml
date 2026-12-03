@@ -189,6 +189,7 @@ jobs:
               18) arquivo="fase18_semantica_valor.br"; marcador="Fase 18: semantica de valor preservada" ;;
               19) arquivo="fase19_cow_closure_roots.br"; marcador="Fase 19: raiz externa de buffer COW preservada" ;;
               20) arquivo="fase20_tarefas_geradores_cow.br"; marcador="Fase 20: tarefas e geradores rastreados" ;;
+              21) arquivo="fase21_fstrings_modernas.br"; marcador="Fase 21: f-strings modernas aprovadas" ;;
             esac
             ./bin/br --quiet "runtime/tests/$arquivo" > "source-fase$fase.out"
             ./bin/br "compilar" "runtime/tests/$arquivo" -o "build/fase$fase.brc"
@@ -461,7 +462,8 @@ jobs:
           $fasesCOW = @(
             @{ Numero = 18; Arquivo = "fase18_semantica_valor.br"; Marcador = "Fase 18: semantica de valor preservada" },
             @{ Numero = 19; Arquivo = "fase19_cow_closure_roots.br"; Marcador = "Fase 19: raiz externa de buffer COW preservada" },
-            @{ Numero = 20; Arquivo = "fase20_tarefas_geradores_cow.br"; Marcador = "Fase 20: tarefas e geradores rastreados" }
+            @{ Numero = 20; Arquivo = "fase20_tarefas_geradores_cow.br"; Marcador = "Fase 20: tarefas e geradores rastreados" },
+            @{ Numero = 21; Arquivo = "fase21_fstrings_modernas.br"; Marcador = "Fase 21: f-strings modernas aprovadas" }
           )
           foreach ($fase in $fasesCOW) {
             $numero = $fase.Numero
