@@ -1,0 +1,49 @@
+# Fase 18: semantica de valor para listas e registros.
+# Uma copia deve permanecer independente apos mutacoes no lado copiado.
+
+listaOriginal é [10, 20, 30]
+listaCopia é listaOriginal
+listaCopia.adicionar(40)
+
+espere listaOriginal.tamanho igual a 3
+espere listaCopia.tamanho igual a 4
+espere listaOriginal[0] igual a 10
+
+listaIndexada é listaOriginal
+listaIndexada[0] é 99
+
+espere listaOriginal[0] igual a 10
+espere listaIndexada[0] igual a 99
+
+registroOriginal é {nome: "Original", versao: 1}
+registroCopia é registroOriginal
+registroCopia.nome é "Copia"
+registroCopia.versao é 2
+
+espere registroOriginal.nome igual a "Original"
+espere registroOriginal.versao igual a 1
+espere registroCopia.nome igual a "Copia"
+espere registroCopia.versao igual a 2
+
+listaInterna é [1, 2]
+listaExterior é [listaInterna]
+listaExteriorCopia é listaExterior
+listaInternaCopia é listaExteriorCopia[0]
+listaInternaCopia.adicionar(3)
+
+espere listaInterna.tamanho igual a 2
+espere listaInternaCopia.tamanho igual a 3
+espere listaExterior[0].tamanho igual a 2
+
+registroInterno é {contador: 4}
+registroExterior é {}
+registroExterior.dados é registroInterno
+registroExteriorCopia é registroExterior
+dadosCopiados é registroExteriorCopia.dados
+dadosCopiados.contador é 9
+
+espere registroInterno.contador igual a 4
+espere dadosCopiados.contador igual a 9
+espere registroExterior.dados.contador igual a 4
+
+mostre "Fase 18: semantica de valor preservada"

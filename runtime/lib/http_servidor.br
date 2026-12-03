@@ -25,8 +25,8 @@ funcao criar_em recebendo numeroPorta e endereco
     devolva servico_http(numeroPorta, endereco)
 fim
 
-funcao registrar recebendo servidor e metodo e caminho e manipulador
-    devolva servidor_rota(servidor, metodo, caminho, manipulador)
+funcao registrar recebendo servidor e verbo_http e caminho e manipulador
+    devolva servidor_rota(servidor, verbo_http, caminho, manipulador)
 fim
 
 funcao obter recebendo servidor e caminho e manipulador

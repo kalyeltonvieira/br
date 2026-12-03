@@ -33,6 +33,7 @@
 #include "servico_arquivo.h"
 #include "servico_rede.h"
 #include "servico_gui.h"
+#include "../include/colecao_cow.hpp"
 #include "sqlite_servico.cpp"
 
 // Instância única compartilhada pelo interpretador e pela VM BRC1.
@@ -43,7 +44,7 @@ static ServicoGUI& obterServicoGUIBR() {
 
 #define VERSAO_BR "3.0.0"
 #define MAX_PILHA 10000
-#define MAX_CALL_DEPTH 1000
+#define MAX_CALL_DEPTH 128
 
 // HTTP sockets usados pelo servidor nativo embutido.
 #ifdef _WIN32
@@ -62,7 +63,7 @@ enum TipoToken {
     PALAVRA_RESERVADA, IDENTIFICADOR, TEXTO, FSTRING, INTEIRO, NUMERO, OPERADOR,
     PAREN_ESQ, PAREN_DIR, COLCHETE_ESQ, COLCHETE_DIR, CHAVE_ESQ, CHAVE_DIR,
     PONTO, VIRGULA, DOIS_PONTOS, ARROBA,
-    FIM_DE_ARQUIVO, NOVA_LINHA, INDENTAR, DESINDENTAR
+    FIM_DE_ARQUIVO, NOVA_LINHA, INDENTAR, DESINDENTAR, PONTO_E_VIRGULA
 };
 
 struct Token {
@@ -91,6 +92,11 @@ struct GeradorBR;
 struct ModuloBR;
 struct Valor;
 struct ClosureBRC1;
+using CallbackValorRastreadoBR = std::function<void(const Valor&)>;
+static bool tarefaBRCompartilhavel(const std::shared_ptr<TarefaBR>& tarefa) noexcept;
+static bool geradorBRCompartilhavel(const std::shared_ptr<GeradorBR>& gerador) noexcept;
+static void percorrerCapturasTarefaBR(const std::shared_ptr<TarefaBR>& tarefa, const CallbackValorRastreadoBR& callback);
+static void percorrerCapturasGeradorBR(const std::shared_ptr<GeradorBR>& gerador, const CallbackValorRastreadoBR& callback);
 
 struct FuncaoBR {
     std::string nome;
@@ -129,8 +135,8 @@ struct Valor {
     double decimal;
     std::string texto;
     bool booleano;
-    std::vector<Valor> lista;
-    std::map<std::string, Valor> registro;
+    br::CowVector<Valor> lista;
+    br::CowMap<std::string, Valor> registro;
     std::shared_ptr<FuncaoBR> funcao;
     std::shared_ptr<ClasseBR> classe;
     std::shared_ptr<ModuloBR> modulo;
@@ -140,6 +146,23 @@ struct Valor {
     std::shared_ptr<ClosureBRC1> closureBC;
     
     Valor() : tipo(VAL_NULO), inteiro(0), decimal(0.0), booleano(false) {}
+
+    // Tipos gerenciados só compartilham buffers quando publicam um rastreador
+    // completo das capturas e dos valores que mantêm vivos.
+    bool cowCompartilhavel() const noexcept {
+        switch (tipo) {
+            case VAL_INTEIRO: case VAL_DECIMAL: case VAL_TEXTO:
+            case VAL_BOOLEANO: case VAL_NULO:
+            case VAL_FUNCAO: case VAL_CLASSE: case VAL_MODULO:
+            case VAL_INSTANCIA: case VAL_CLOSURE_BC:
+                return true;
+            case VAL_LISTA: return lista.podeCompartilhar();
+            case VAL_REGISTRO: return registro.podeCompartilhar();
+            case VAL_TAREFA: return tarefaBRCompartilhavel(tarefa);
+            case VAL_GERADOR: return geradorBRCompartilhavel(gerador);
+            default: return false;
+        }
+    }
     
     static Valor criarInteiro(int64_t v) { Valor val; val.tipo = VAL_INTEIRO; val.inteiro = v; return val; }
     static Valor criarDecimal(double v) { Valor val; val.tipo = VAL_DECIMAL; val.decimal = v; return val; }
@@ -254,9 +277,9 @@ struct GuardaTrabalhadorBR {
     GuardaTrabalhadorBR& operator=(const GuardaTrabalhadorBR&) = delete;
 };
 
-// Coleta ciclos formados exclusivamente por closures e seus ambientes lexicais.
-// Referências fora desses ambientes (globais, pilhas, listas retornadas etc.)
-// são tratadas como raízes e preservam toda a cadeia alcançável.
+// Coleta ciclos de closures e rastreia as referências que passam por
+// ambientes lexicais, buffers COW, tarefas e geradores assíncronos.
+// Valores mantidos fora desses nós são tratados como raízes externas.
 class GerenciadorMemoriaBR {
     static std::mutex& mutexRegistro() { static std::mutex m; return m; }
     static std::vector<std::weak_ptr<FuncaoBR>>& funcoesRegistradas() {
@@ -266,22 +289,76 @@ class GerenciadorMemoriaBR {
         static std::vector<std::weak_ptr<ClosureBRC1>> v; return v;
     }
 
+    struct ReferenciasArmazenamentoBR {
+        long proprietarios = 0;
+        size_t referenciasInternas = 0;
+        const Valor* representante = nullptr;
+    };
+    using MapaArmazenamentosBR = std::unordered_map<const void*, ReferenciasArmazenamentoBR>;
+
     template<typename Callback>
     static void percorrerValorFuncao(const Valor& valor, Callback&& callback,
-                                     std::unordered_set<const void*>& visitados) {
+                                     std::unordered_set<const void*>& visitados,
+                                     MapaArmazenamentosBR* armazenamentos = nullptr) {
         switch (valor.tipo) {
             case VAL_FUNCAO:
                 if (valor.funcao) callback(valor.funcao);
                 break;
-            case VAL_LISTA:
-                for (const auto& item : valor.lista) percorrerValorFuncao(item, callback, visitados);
+            case VAL_LISTA: {
+                const void* id = valor.lista.identidadeArmazenamento();
+                if (id && armazenamentos) {
+                    auto& info = (*armazenamentos)[id];
+                    info.proprietarios = valor.lista.proprietariosArmazenamento();
+                    ++info.referenciasInternas;
+                    if (!info.representante) info.representante = &valor;
+                }
+                if (!id || visitados.insert(id).second)
+                    for (const auto& item : valor.lista) percorrerValorFuncao(item, callback, visitados, armazenamentos);
                 break;
-            case VAL_REGISTRO:
-                for (const auto& item : valor.registro) percorrerValorFuncao(item.second, callback, visitados);
+            }
+            case VAL_REGISTRO: {
+                const void* id = valor.registro.identidadeArmazenamento();
+                if (id && armazenamentos) {
+                    auto& info = (*armazenamentos)[id];
+                    info.proprietarios = valor.registro.proprietariosArmazenamento();
+                    ++info.referenciasInternas;
+                    if (!info.representante) info.representante = &valor;
+                }
+                if (!id || visitados.insert(id).second)
+                    for (const auto& item : valor.registro) percorrerValorFuncao(item.second, callback, visitados, armazenamentos);
                 break;
+            }
+            case VAL_TAREFA: {
+                const void* id = valor.tarefa.get();
+                if (id && armazenamentos) {
+                    auto& info = (*armazenamentos)[id];
+                    info.proprietarios = valor.tarefa.use_count();
+                    ++info.referenciasInternas;
+                    if (!info.representante) info.representante = &valor;
+                }
+                if (id && visitados.insert(id).second)
+                    percorrerCapturasTarefaBR(valor.tarefa, [&](const Valor& capturada) {
+                        percorrerValorFuncao(capturada, callback, visitados, armazenamentos);
+                    });
+                break;
+            }
+            case VAL_GERADOR: {
+                const void* id = valor.gerador.get();
+                if (id && armazenamentos) {
+                    auto& info = (*armazenamentos)[id];
+                    info.proprietarios = valor.gerador.use_count();
+                    ++info.referenciasInternas;
+                    if (!info.representante) info.representante = &valor;
+                }
+                if (id && visitados.insert(id).second)
+                    percorrerCapturasGeradorBR(valor.gerador, [&](const Valor& capturada) {
+                        percorrerValorFuncao(capturada, callback, visitados, armazenamentos);
+                    });
+                break;
+            }
             case VAL_INSTANCIA:
                 if (valor.camposInstancia && visitados.insert(valor.camposInstancia.get()).second)
-                    for (const auto& item : *valor.camposInstancia) percorrerValorFuncao(item.second, callback, visitados);
+                    for (const auto& item : *valor.camposInstancia) percorrerValorFuncao(item.second, callback, visitados, armazenamentos);
                 break;
             case VAL_CLASSE:
                 if (valor.classe && visitados.insert(valor.classe.get()).second)
@@ -289,8 +366,8 @@ class GerenciadorMemoriaBR {
                 break;
             case VAL_MODULO:
                 if (valor.modulo && visitados.insert(valor.modulo.get()).second) {
-                    for (const auto& item : valor.modulo->ambiente) percorrerValorFuncao(item.second, callback, visitados);
-                    for (const auto& item : valor.modulo->exportacoes) percorrerValorFuncao(item.second, callback, visitados);
+                    for (const auto& item : valor.modulo->ambiente) percorrerValorFuncao(item.second, callback, visitados, armazenamentos);
+                    for (const auto& item : valor.modulo->exportacoes) percorrerValorFuncao(item.second, callback, visitados, armazenamentos);
                 }
                 break;
             default: break;
@@ -299,25 +376,72 @@ class GerenciadorMemoriaBR {
 
     template<typename Callback>
     static void percorrerValorClosureBC(const Valor& valor, Callback&& callback,
-                                        std::unordered_set<const void*>& visitados) {
+                                        std::unordered_set<const void*>& visitados,
+                                        MapaArmazenamentosBR* armazenamentos = nullptr) {
         switch (valor.tipo) {
             case VAL_CLOSURE_BC:
                 if (valor.closureBC) callback(valor.closureBC);
                 break;
-            case VAL_LISTA:
-                for (const auto& item : valor.lista) percorrerValorClosureBC(item, callback, visitados);
+            case VAL_LISTA: {
+                const void* id = valor.lista.identidadeArmazenamento();
+                if (id && armazenamentos) {
+                    auto& info = (*armazenamentos)[id];
+                    info.proprietarios = valor.lista.proprietariosArmazenamento();
+                    ++info.referenciasInternas;
+                    if (!info.representante) info.representante = &valor;
+                }
+                if (!id || visitados.insert(id).second)
+                    for (const auto& item : valor.lista) percorrerValorClosureBC(item, callback, visitados, armazenamentos);
                 break;
-            case VAL_REGISTRO:
-                for (const auto& item : valor.registro) percorrerValorClosureBC(item.second, callback, visitados);
+            }
+            case VAL_REGISTRO: {
+                const void* id = valor.registro.identidadeArmazenamento();
+                if (id && armazenamentos) {
+                    auto& info = (*armazenamentos)[id];
+                    info.proprietarios = valor.registro.proprietariosArmazenamento();
+                    ++info.referenciasInternas;
+                    if (!info.representante) info.representante = &valor;
+                }
+                if (!id || visitados.insert(id).second)
+                    for (const auto& item : valor.registro) percorrerValorClosureBC(item.second, callback, visitados, armazenamentos);
                 break;
+            }
+            case VAL_TAREFA: {
+                const void* id = valor.tarefa.get();
+                if (id && armazenamentos) {
+                    auto& info = (*armazenamentos)[id];
+                    info.proprietarios = valor.tarefa.use_count();
+                    ++info.referenciasInternas;
+                    if (!info.representante) info.representante = &valor;
+                }
+                if (id && visitados.insert(id).second)
+                    percorrerCapturasTarefaBR(valor.tarefa, [&](const Valor& capturada) {
+                        percorrerValorClosureBC(capturada, callback, visitados, armazenamentos);
+                    });
+                break;
+            }
+            case VAL_GERADOR: {
+                const void* id = valor.gerador.get();
+                if (id && armazenamentos) {
+                    auto& info = (*armazenamentos)[id];
+                    info.proprietarios = valor.gerador.use_count();
+                    ++info.referenciasInternas;
+                    if (!info.representante) info.representante = &valor;
+                }
+                if (id && visitados.insert(id).second)
+                    percorrerCapturasGeradorBR(valor.gerador, [&](const Valor& capturada) {
+                        percorrerValorClosureBC(capturada, callback, visitados, armazenamentos);
+                    });
+                break;
+            }
             case VAL_INSTANCIA:
                 if (valor.camposInstancia && visitados.insert(valor.camposInstancia.get()).second)
-                    for (const auto& item : *valor.camposInstancia) percorrerValorClosureBC(item.second, callback, visitados);
+                    for (const auto& item : *valor.camposInstancia) percorrerValorClosureBC(item.second, callback, visitados, armazenamentos);
                 break;
             case VAL_MODULO:
                 if (valor.modulo && visitados.insert(valor.modulo.get()).second) {
-                    for (const auto& item : valor.modulo->ambiente) percorrerValorClosureBC(item.second, callback, visitados);
-                    for (const auto& item : valor.modulo->exportacoes) percorrerValorClosureBC(item.second, callback, visitados);
+                    for (const auto& item : valor.modulo->ambiente) percorrerValorClosureBC(item.second, callback, visitados, armazenamentos);
+                    for (const auto& item : valor.modulo->exportacoes) percorrerValorClosureBC(item.second, callback, visitados, armazenamentos);
                 }
                 break;
             default: break;
@@ -349,6 +473,7 @@ public:
         registro.swap(restantes);
 
         std::unordered_map<FuncaoBR*, size_t> referenciasInternas;
+        MapaArmazenamentosBR armazenamentosContados;
         std::unordered_set<const void*> ambientesContados, containersContados;
         for (const auto& funcao : vivos) {
             if (!funcao->ambienteCapturado || !ambientesContados.insert(funcao->ambienteCapturado.get()).second) continue;
@@ -356,7 +481,7 @@ public:
                 for (const auto& item : escopo)
                     percorrerValorFuncao(item.second, [&](const std::shared_ptr<FuncaoBR>& alvo) {
                         ++referenciasInternas[alvo.get()];
-                    }, containersContados);
+                    }, containersContados, &armazenamentosContados);
         }
 
         std::unordered_map<FuncaoBR*, size_t> indices;
@@ -381,6 +506,18 @@ public:
                 marcar(funcao.get());
         }
 
+        // Um buffer compartilhado fora dos ambientes capturados é uma raiz.
+        // A marcação usa seu próprio conjunto de visitados: o buffer pode já
+        // ter sido percorrido na fase de contagem, mas precisa propagar alcance.
+        std::unordered_set<const void*> containersRaizesVisitados;
+        for (const auto& item : armazenamentosContados) {
+            const auto& info = item.second;
+            if (info.representante && info.proprietarios > static_cast<long>(info.referenciasInternas))
+                percorrerValorFuncao(*info.representante, [&](const std::shared_ptr<FuncaoBR>& filho) {
+                    marcar(filho.get());
+                }, containersRaizesVisitados);
+        }
+
         size_t coletadas=0;
         for (const auto& funcao : vivos) if (funcao->ambienteCapturado && !alcancaveis.count(funcao.get())) {
             funcao->ambienteCapturado.reset();
@@ -402,6 +539,7 @@ public:
         registro.swap(restantes);
 
         std::unordered_map<ClosureBRC1*, size_t> referenciasInternas;
+        MapaArmazenamentosBR armazenamentosContados;
         std::unordered_set<std::map<std::string,Valor>*> ambientesContados;
         std::unordered_set<const void*> containersContados;
         for (const auto& closure : vivos) for (const auto& ambiente : closure->ambientes) {
@@ -409,7 +547,7 @@ public:
             for (const auto& item : *ambiente)
                 percorrerValorClosureBC(item.second, [&](const std::shared_ptr<ClosureBRC1>& alvo) {
                     ++referenciasInternas[alvo.get()];
-                }, containersContados);
+                }, containersContados, &armazenamentosContados);
         }
 
         std::unordered_map<ClosureBRC1*, size_t> indices;
@@ -434,6 +572,19 @@ public:
                 marcar(closure.get());
         }
 
+        // Buffers mantidos por raízes externas também preservam as closures
+        // que estão armazenadas neles, mesmo quando o buffer é compartilhado.
+        // Não reutilizar containersVisitados da contagem, pois uma raiz pode
+        // ter sido percorrida antes e ainda precisa propagar marcação.
+        std::unordered_set<const void*> containersRaizesVisitados;
+        for (const auto& item : armazenamentosContados) {
+            const auto& info = item.second;
+            if (info.representante && info.proprietarios > static_cast<long>(info.referenciasInternas))
+                percorrerValorClosureBC(*info.representante, [&](const std::shared_ptr<ClosureBRC1>& filho) {
+                    marcar(filho.get());
+                }, containersRaizesVisitados);
+        }
+
         size_t coletadas=0;
         for (const auto& closure : vivos) if (!closure->ambientes.empty() && !alcancaveis.count(closure.get())) {
             closure->ambientes.clear();
@@ -449,19 +600,19 @@ static size_t coletarCiclosBRC1BR() { return GerenciadorMemoriaBR::coletarClosur
 static Valor mapaHTTPParaRegistro(const std::map<std::string, std::string>& mapa) {
     Valor registro = Valor::criarRegistro();
     for (const auto& item : mapa)
-        registro.registro[item.first] = Valor::criarTexto(item.second);
+        registro.registro.definir(item.first, Valor::criarTexto(item.second));
     return registro;
 }
 
 static Valor requisicaoHTTPParaValor(const RequisicaoHTTP& requisicao) {
     Valor valor = Valor::criarRegistro();
-    valor.registro["metodo"] = Valor::criarTexto(requisicao.metodo);
-    valor.registro["caminho"] = Valor::criarTexto(requisicao.caminho);
-    valor.registro["protocolo"] = Valor::criarTexto(requisicao.protocolo);
-    valor.registro["corpo"] = Valor::criarTexto(requisicao.corpo);
-    valor.registro["cabecalhos"] = mapaHTTPParaRegistro(requisicao.cabecalhos);
-    valor.registro["parametros"] = mapaHTTPParaRegistro(requisicao.parametros);
-    valor.registro["query"] = mapaHTTPParaRegistro(requisicao.query);
+    valor.registro.definir("metodo", Valor::criarTexto(requisicao.metodo));
+    valor.registro.definir("caminho", Valor::criarTexto(requisicao.caminho));
+    valor.registro.definir("protocolo", Valor::criarTexto(requisicao.protocolo));
+    valor.registro.definir("corpo", Valor::criarTexto(requisicao.corpo));
+    valor.registro.definir("cabecalhos", mapaHTTPParaRegistro(requisicao.cabecalhos));
+    valor.registro.definir("parametros", mapaHTTPParaRegistro(requisicao.parametros));
+    valor.registro.definir("query", mapaHTTPParaRegistro(requisicao.query));
     return valor;
 }
 
@@ -575,7 +726,7 @@ static Valor linhaSQLiteParaRegistro(const ResultadoSQLite& resultado,const std:
             do { nome=base+"_"+std::to_string(sufixo++); }
             while(registro.registro.find(nome)!=registro.registro.end());
         }
-        registro.registro[nome]=valorCelulaSQLiteParaBR(linha[i]);
+        registro.registro.definir(nome, valorCelulaSQLiteParaBR(linha[i]));
     }
     return registro;
 }
@@ -586,15 +737,15 @@ static Valor linhasSQLiteParaLista(const ResultadoSQLite& resultado) {
 }
 static Valor resultadoSQLiteParaRegistro(const ResultadoSQLite& resultado) {
     Valor registro=Valor::criarRegistro();
-    registro.registro["sucesso"]=Valor::criarBooleano(resultado.sucesso);
-    registro.registro["erro"]=resultado.erro.empty()?Valor::criarNulo():Valor::criarTexto(resultado.erro);
-    registro.registro["linhas_afetadas"]=Valor::criarInteiro(resultado.linhas_afetadas);
-    registro.registro["ultimo_id"]=Valor::criarInteiro(resultado.ultimo_id);
-    registro.registro["quantidade"]=Valor::criarInteiro(static_cast<int64_t>(resultado.linhas.size()));
+    registro.registro.definir("sucesso", Valor::criarBooleano(resultado.sucesso));
+    registro.registro.definir("erro", resultado.erro.empty()?Valor::criarNulo():Valor::criarTexto(resultado.erro));
+    registro.registro.definir("linhas_afetadas", Valor::criarInteiro(resultado.linhas_afetadas));
+    registro.registro.definir("ultimo_id", Valor::criarInteiro(resultado.ultimo_id));
+    registro.registro.definir("quantidade", Valor::criarInteiro(static_cast<int64_t>(resultado.linhas.size())));
     Valor colunas=Valor::criarLista();
     for(const auto& nome:resultado.colunas) colunas.lista.push_back(Valor::criarTexto(nome));
-    registro.registro["colunas"]=std::move(colunas);
-    registro.registro["linhas"]=linhasSQLiteParaLista(resultado);
+    registro.registro.definir("colunas", std::move(colunas));
+    registro.registro.definir("linhas", linhasSQLiteParaLista(resultado));
     return registro;
 }
 static std::string whereFiltrosSQLite(const Valor& filtros,std::vector<ParametroSQLite>& parametros) {
@@ -1066,6 +1217,9 @@ static bool chamarBuiltinSQLite(const std::string& nome,const std::vector<Valor>
 
 struct TarefaBR {
     std::shared_future<Valor> futuro;
+    // O produtor assíncrono e o rastreador compartilham o mesmo contexto
+    // para que cada referência capturada seja enumerada exatamente uma vez.
+    std::function<void(const CallbackValorRastreadoBR&)> rastrearCapturas;
 };
 
 // O produtor só inicia no primeiro next() e cada yield suspende até o item
@@ -1076,6 +1230,7 @@ struct GeradorBR {
     std::condition_variable condicao;
     std::thread trabalhador;
     std::function<void(GeradorBR*)> produtor;
+    std::function<void(const CallbackValorRastreadoBR&)> rastrearCapturas;
     Valor atual;
     std::exception_ptr erro;
     bool iniciado=false, concluido=false, cancelado=false, disponivel=false;
@@ -1129,6 +1284,61 @@ struct GeradorBR {
         const auto falha=erro; guarda.unlock();
         if(falha) std::rethrow_exception(falha);
         return false;
+    }
+};
+
+static bool tarefaBRCompartilhavel(const std::shared_ptr<TarefaBR>& tarefa) noexcept {
+    return tarefa && static_cast<bool>(tarefa->rastrearCapturas);
+}
+
+static bool geradorBRCompartilhavel(const std::shared_ptr<GeradorBR>& gerador) noexcept {
+    return gerador && static_cast<bool>(gerador->rastrearCapturas);
+}
+
+static void percorrerCapturasTarefaBR(const std::shared_ptr<TarefaBR>& tarefa,
+                                      const CallbackValorRastreadoBR& callback) {
+    if (!tarefa) return;
+    if (tarefa->rastrearCapturas) tarefa->rastrearCapturas(callback);
+    if (tarefa->futuro.valid() &&
+        tarefa->futuro.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        callback(tarefa->futuro.get());
+    }
+}
+
+static void percorrerCapturasGeradorBR(const std::shared_ptr<GeradorBR>& gerador,
+                                       const CallbackValorRastreadoBR& callback) {
+    if (!gerador) return;
+    if (gerador->rastrearCapturas) gerador->rastrearCapturas(callback);
+    Valor atual;
+    bool possuiAtual = false;
+    {
+        std::lock_guard<std::mutex> guarda(gerador->mutex);
+        possuiAtual = gerador->iniciado;
+        if (possuiAtual) atual = gerador->atual;
+    }
+    if (possuiAtual) callback(atual);
+}
+
+struct ContextoExecucaoAssincronaBR {
+    Valor funcao;
+    std::vector<Valor> argumentos;
+    std::vector<std::map<std::string, Valor>> ambiente;
+    std::shared_ptr<std::vector<std::map<std::string, Valor>>> captura;
+    std::map<std::string, std::shared_ptr<ModuloBR>> modulos;
+    std::string diretorioBase;
+    int linha = 0;
+    std::optional<Valor> receptor;
+
+    void percorrer(const CallbackValorRastreadoBR& callback) const {
+        callback(funcao);
+        for (const auto& argumento : argumentos) callback(argumento);
+        for (const auto& escopo : ambiente)
+            for (const auto& item : escopo) callback(item.second);
+        for (const auto& item : modulos) {
+            Valor modulo = Valor::criarModulo(item.second);
+            callback(modulo);
+        }
+        if (receptor) callback(*receptor);
     }
 };
 
@@ -1252,14 +1462,14 @@ private:
         {"tente", "tente"}, {"capture", "capture"}, {"lance", "lance"},
         {"execute", "execute"}, {"paralelo", "paralelo"},
         {"tarefa", "tarefa"}, {"aguarde", "aguarde"},
-        {"objetivo", "objetivo"}, {"ia", "ia"}, {"agente", "agente"},
+        {"objetivo", "objetivo"}, {"ia", "ia"},
         {"crie", "crie"}, {"especialidade", "especialidade"},
         {"importar", "importar"}, {"importe", "importe"},
         {"classe", "classe"}, {"contrato", "contrato"},
         {"constante", "constante"}, {"é", "é"}, {"e", "e"}, {"ou", "ou"},
         {"lista", "lista"}, {"registro", "registro"},
-        {"texto", "texto"}, {"inteiro", "inteiro"},
-        {"decimal", "decimal"}, {"booleano", "booleano"},
+
+
         {"verdadeiro", "verdadeiro"}, {"falso", "falso"}, {"nulo", "nulo"},
         {"explicacao", "explicacao"}, {"explicação", "explicacao"},
         {"teste", "teste"}, {"espere", "espere"}, {"igual", "igual"},
@@ -1299,10 +1509,41 @@ private:
     
     std::string lerNumero() {
         std::string r;
-        bool temPonto = false;
-        while (pos < codigo.size() && (std::isdigit(codigo[pos]) || (!temPonto && codigo[pos] == '.'))) {
-            if (codigo[pos] == '.') temPonto = true;
+        if (pos + 1 < codigo.size() && codigo[pos] == '0' &&
+            (codigo[pos + 1] == 'x' || codigo[pos + 1] == 'X' ||
+             codigo[pos + 1] == 'b' || codigo[pos + 1] == 'B')) {
+            const char base = codigo[pos + 1];
+            r += avancar(); r += avancar();
+            const size_t inicioDigitos = pos;
+            while (pos < codigo.size()) {
+                const unsigned char ch = static_cast<unsigned char>(codigo[pos]);
+                const bool valido = (base == 'x' || base == 'X')
+                    ? std::isxdigit(ch) != 0 : (ch == '0' || ch == '1');
+                if (!valido) break;
+                r += avancar();
+            }
+            if (pos == inicioDigitos)
+                throw std::runtime_error("Erro léxico [Linha " + std::to_string(linha) +
+                    ", Coluna " + std::to_string(coluna) + "]: literal hexadecimal/binário sem dígitos");
+            return r;
+        }
+        while (pos < codigo.size() && std::isdigit(static_cast<unsigned char>(codigo[pos])))
             r += avancar();
+        if (pos < codigo.size() && codigo[pos] == '.' && pos + 1 < codigo.size() &&
+            std::isdigit(static_cast<unsigned char>(codigo[pos + 1]))) {
+            r += avancar();
+            while (pos < codigo.size() && std::isdigit(static_cast<unsigned char>(codigo[pos])))
+                r += avancar();
+        }
+        if (pos < codigo.size() && (codigo[pos] == 'e' || codigo[pos] == 'E')) {
+            r += avancar();
+            if (pos < codigo.size() && (codigo[pos] == '+' || codigo[pos] == '-')) r += avancar();
+            const size_t inicioExpoente = pos;
+            while (pos < codigo.size() && std::isdigit(static_cast<unsigned char>(codigo[pos])))
+                r += avancar();
+            if (pos == inicioExpoente)
+                throw std::runtime_error("Erro léxico [Linha " + std::to_string(linha) +
+                    ", Coluna " + std::to_string(coluna) + "]: expoente numérico incompleto");
         }
         return r;
     }
@@ -1320,7 +1561,10 @@ private:
                 }
             } else r += avancar();
         }
-        if (pos < codigo.size() && codigo[pos] == delim) avancar();
+        if (pos >= codigo.size() || codigo[pos] != delim)
+            throw std::runtime_error("Erro léxico [Linha " + std::to_string(linha) +
+                ", Coluna " + std::to_string(coluna) + "]: string sem fechamento");
+        avancar();
         return r;
     }
     
@@ -1348,7 +1592,10 @@ private:
                 }
             } else r += avancar();
         }
-        if (pos < codigo.size() && codigo[pos] == delim) avancar();
+        if (pos >= codigo.size() || codigo[pos] != delim)
+            throw std::runtime_error("Erro léxico [Linha " + std::to_string(linha) +
+                ", Coluna " + std::to_string(coluna) + "]: string sem fechamento");
+        avancar();
         return r;
     }
 
@@ -1370,15 +1617,35 @@ public:
             }
             if (inicioLinha) {
                 int esp = 0;
-                while (pos < codigo.size() && codigo[pos] == ' ') { esp++; avancar(); }
-                char c = codigo[pos];
-                // Linhas vazias CRLF também devem ser ignoradas: o '\r'
-                // anterior ao '\n' não pode reduzir o nível de indentação.
+                bool viuEspaco = false, viuTab = false;
+                while (pos < codigo.size() && (codigo[pos] == ' ' || codigo[pos] == '\t')) {
+                    if (codigo[pos] == ' ') {
+                        if (viuTab)
+                            throw std::runtime_error("Erro de indentação [Linha " + std::to_string(linha) +
+                                ", Coluna " + std::to_string(coluna) + "]: não misture tabs e espaços");
+                        viuEspaco = true; ++esp;
+                    } else {
+                        if (viuEspaco)
+                            throw std::runtime_error("Erro de indentação [Linha " + std::to_string(linha) +
+                                ", Coluna " + std::to_string(coluna) + "]: não misture tabs e espaços");
+                        viuTab = true; esp += 4;
+                    }
+                    avancar();
+                }
+                char c = charAtual();
                 if (c != '\n' && c != '\r' && c != '\0' && c != '#') {
                     int nivel = niveis.back();
-                    if (esp > nivel) { niveis.push_back(esp); tokens.push_back(Token(INDENTAR, "INDENTAR", linha, coluna)); }
-                    else if (esp < nivel) {
-                        while (!niveis.empty() && niveis.back() > esp) { niveis.pop_back(); tokens.push_back(Token(DESINDENTAR, "DESINDENTAR", linha, coluna)); }
+                    if (esp > nivel) {
+                        niveis.push_back(esp);
+                        tokens.push_back(Token(INDENTAR, "INDENTAR", linha, coluna));
+                    } else if (esp < nivel) {
+                        while (niveis.size() > 1 && niveis.back() > esp) {
+                            niveis.pop_back();
+                            tokens.push_back(Token(DESINDENTAR, "DESINDENTAR", linha, coluna));
+                        }
+                        if (niveis.back() != esp)
+                            throw std::runtime_error("Erro de indentação [Linha " + std::to_string(linha) +
+                                ", Coluna " + std::to_string(coluna) + "]: nível de indentação inconsistente");
                     }
                 }
                 inicioLinha = false;
@@ -1388,6 +1655,27 @@ public:
             char c = codigo[pos];
             int l = linha, col = coluna;
             if (c == '#') { while (pos < codigo.size() && codigo[pos] != '\n') avancar(); continue; }
+            if (c == '/' && pos + 1 < codigo.size() && codigo[pos + 1] == '/') {
+                while (pos < codigo.size() && codigo[pos] != '\n') avancar();
+                continue;
+            }
+            if (c == '/' && pos + 1 < codigo.size() && codigo[pos + 1] == '*') {
+                avancar(); avancar();
+                bool fechado = false;
+                while (pos < codigo.size()) {
+                    if (codigo[pos] == '*' && pos + 1 < codigo.size() && codigo[pos + 1] == '/') {
+                        avancar(); avancar(); fechado = true; break;
+                    }
+                    if (codigo[pos] == '\n') {
+                        tokens.push_back(Token(NOVA_LINHA, "\n", linha, coluna));
+                        avancar(); inicioLinha = true;
+                    } else avancar();
+                }
+                if (!fechado)
+                    throw std::runtime_error("Erro léxico [Linha " + std::to_string(linha) +
+                        ", Coluna " + std::to_string(coluna) + "]: comentário de bloco sem fechamento");
+                continue;
+            }
             if (c == '"' || c == '\'') {
                 std::string texto = lerTexto(c);
                 if (texto.find("${") != std::string::npos)
@@ -1409,6 +1697,7 @@ public:
                 else tokens.push_back(Token(IDENTIFICADOR, id, l, col));
                 continue;
             }
+            if (c == ';') { avancar(); tokens.push_back(Token(PONTO_E_VIRGULA, ";", l, col)); continue; }
             if (c == '@') { avancar(); tokens.push_back(Token(ARROBA, "@", l, col)); continue; }
             if (c == ':') { avancar(); tokens.push_back(Token(DOIS_PONTOS, ":", l, col)); continue; }
             if (c == '.') { avancar(); tokens.push_back(Token(PONTO, ".", l, col)); continue; }
@@ -1431,7 +1720,9 @@ public:
                 std::string op; op += c; avancar();
                 tokens.push_back(Token(OPERADOR, op, l, col)); continue;
             }
-            avancar();
+            throw std::runtime_error("Erro léxico [Linha " + std::to_string(l) +
+                ", Coluna " + std::to_string(col) + "]: caractere inválido U+" +
+                std::to_string(static_cast<unsigned int>(static_cast<unsigned char>(c))));
         }
         while (niveis.size() > 1) { niveis.pop_back(); tokens.push_back(Token(DESINDENTAR, "DESINDENTAR", linha, coluna)); }
         tokens.push_back(Token(FIM_DE_ARQUIVO, "EOF", linha, coluna));
@@ -1450,6 +1741,24 @@ private:
     Token& avancarToken() { if (pos < tokens.size()) return tokens[pos++]; return tokens.back(); }
     bool verificar(TipoToken t) { return atual().tipo == t; }
     bool verificarPalavra(const std::string& p) { return verificar(PALAVRA_RESERVADA) && atual().valor == p; }
+
+    bool ehNomeFlexivel() const {
+        if (pos >= tokens.size()) return false;
+        const Token& token = tokens[pos];
+        if (token.tipo == IDENTIFICADOR) return true;
+        if (token.tipo != PALAVRA_RESERVADA) return false;
+        static const std::set<std::string> nomesPermitidos = {
+            "a", "tarefa", "funcao", "classe", "metodo", "campo", "porta",
+            "onde", "texto", "inteiro", "decimal", "booleano", "variavel"
+        };
+        return nomesPermitidos.count(token.valor) != 0;
+    }
+
+    Token consumirNomeFlexivel(const std::string& mensagem) {
+        if (ehNomeFlexivel()) return avancarToken();
+        ErroSintaxe(mensagem);
+        return tokens.back();
+    }
     
     Token consumir(TipoToken t, const std::string& msg) {
         if (verificar(t)) return avancarToken();
@@ -1539,7 +1848,9 @@ public:
                 auto decl = declaracao();
                 if (decl) programa->filhos.push_back(std::move(decl));
             } catch (const std::exception& e) {
-                std::cerr << e.what() << std::endl;
+                const std::string mensagem = e.what();
+                if (std::find(erros.begin(), erros.end(), mensagem) == erros.end())
+                    erros.push_back(mensagem);
                 while (!verificar(NOVA_LINHA) && !verificar(FIM_DE_ARQUIVO)) avancarToken();
                 if (verificar(NOVA_LINHA)) avancarToken();
             }
@@ -1793,8 +2104,21 @@ std::unique_ptr<NoAST> ParserBR::primario() {
         }
         return no;
     }
-    if (verificar(INTEIRO)) { auto no = criarNo(NO_NUMERO_INT); no->valInteiro = std::stoll(avancarToken().valor); return no; }
-    if (verificar(NUMERO)) { auto no = criarNo(NO_NUMERO_DEC); no->valDecimal = std::stod(avancarToken().valor); return no; }
+    if (verificar(INTEIRO)) {
+        const std::string literal = avancarToken().valor;
+        auto no = criarNo(NO_NUMERO_INT);
+        if (literal.size() > 2 && literal[0] == '0' && (literal[1] == 'b' || literal[1] == 'B'))
+            no->valInteiro = std::stoll(literal.substr(2), nullptr, 2);
+        else if (literal.size() > 2 && literal[0] == '0' && (literal[1] == 'x' || literal[1] == 'X'))
+            no->valInteiro = std::stoll(literal.substr(2), nullptr, 16);
+        else no->valInteiro = std::stoll(literal);
+        return no;
+    }
+    if (verificar(NUMERO)) {
+        auto no = criarNo(NO_NUMERO_DEC);
+        no->valDecimal = std::stod(avancarToken().valor);
+        return no;
+    }
     if (verificar(PAREN_ESQ)) { avancarToken(); auto e = expressao(); consumir(PAREN_DIR, "Esperava ')'"); return e; }
         if (verificar(COLCHETE_ESQ)) return parseListaInline();
         if (verificar(CHAVE_ESQ)) return parseRegistroInline();
@@ -1804,7 +2128,7 @@ std::unique_ptr<NoAST> ParserBR::primario() {
                 auto no = criarNo(NO_LISTA_COMPREHENSION);
                 no->filhos.push_back(expressao());
                 consumirPalavra("para", "Esperava 'para'");
-                no->nome = consumir(IDENTIFICADOR, "Esperava variável").valor;
+                no->nome = consumirNomeFlexivel("Esperava variável").valor;
                 consumirPalavra("em", "Esperava 'em'");
                 no->filhos.push_back(expressao());
                 if (verificarPalavra("se")) {
@@ -1819,9 +2143,9 @@ std::unique_ptr<NoAST> ParserBR::primario() {
             return parseListaLiteral();
         }
     if (verificarPalavra("registro")) return parseRegistroLiteral();
-    if (verificar(IDENTIFICADOR)) { auto no = criarNo(NO_IDENTIFICADOR); no->nome = avancarToken().valor; return no; }
+    if (ehNomeFlexivel()) { auto no = criarNo(NO_IDENTIFICADOR); no->nome = avancarToken().valor; return no; }
     if (verificar(PALAVRA_RESERVADA) && atual().valor == "isto") { avancarToken(); auto no = criarNo(NO_IDENTIFICADOR); no->nome = "isto"; return no; }
-    throw std::runtime_error("Expressão inesperada");
+    throw std::runtime_error("Expressão inesperada [linha " + std::to_string(atual().linha) + ", coluna " + std::to_string(atual().coluna) + ", token '" + atual().valor + "', tipo " + std::to_string(static_cast<int>(atual().tipo)) + "]");
 }
 
 std::unique_ptr<NoAST> ParserBR::parseListaInline() {
@@ -1923,13 +2247,24 @@ std::unique_ptr<NoAST> ParserBR::parseBloco() {
 
 std::unique_ptr<NoAST> ParserBR::declaracao() {
     pularNovasLinhas();
+    if (atual().valor == "variavel") {
+        avancarToken();
+        const std::string nome = consumirNomeFlexivel("Esperava nome após 'variavel'").valor;
+        if (verificar(OPERADOR) && atual().valor == "=") avancarToken();
+        else if (verificarPalavra("é")) avancarToken();
+        else ErroSintaxe("Esperava '=' ou 'é' após o nome da variável");
+        auto no = criarNo(NO_DECLARACAO);
+        no->nome = nome;
+        no->filhos.push_back(expressao());
+        return no;
+    }
     if (verificar(FIM_DE_ARQUIVO)) return nullptr;
     
     // Verificar decorators
     std::vector<std::string> decorators;
     while (verificar(ARROBA)) {
         avancarToken();
-        if (verificar(IDENTIFICADOR)) {
+        +[Environment]::NewLine+        no->nome = avancarToken().valor;
             decorators.push_back(avancarToken().valor);
         } else {
             ErroSintaxe("Esperava nome do decorator após @");
@@ -1976,7 +2311,7 @@ std::unique_ptr<NoAST> ParserBR::declaracao() {
     if (verificarPalavra("pergunte")) return parseIAPergunte();
     if (verificarPalavra("crie")) {
         avancarToken();
-        if (verificarPalavra("agente")) return parseIAAgente();
+        if (atual().valor == "agente") return parseIAAgente();
         if (verificarPalavra("site") || verificarPalavra("janela")) { /* skip */ return criarNo(NO_EXPRESSAO_STMT); }
         auto no = criarNo(NO_EXPRESSAO_STMT);
         auto id = criarNo(NO_IDENTIFICADOR); id->nome = "crie";
@@ -1988,12 +2323,12 @@ std::unique_ptr<NoAST> ParserBR::declaracao() {
 
 std::unique_ptr<NoAST> ParserBR::parseFuncao() {
     avancarToken(); auto no = criarNo(NO_FUNCAO);
-    no->nome = consumir(IDENTIFICADOR, "Esperava nome da função").valor;
+    no->nome = consumirNomeFlexivel("Esperava nome da função").valor;
     if (verificarPalavra("recebendo")) {
         avancarToken();
-        if (verificar(IDENTIFICADOR)) {
+        if (ehNomeFlexivel()) {
             no->filhos.push_back(primario());
-            while (verificarPalavra("e")) { avancarToken(); no->filhos.push_back(primario()); }
+            while (verificar(VIRGULA) || verificarPalavra("e")) { avancarToken(); no->filhos.push_back(primario()); }
         }
     }
     auto bloco = parseBloco();
@@ -2065,8 +2400,15 @@ std::unique_ptr<NoAST> ParserBR::parseSe() {
     no->filhos.push_back(expressao());
     if (verificarPalavra("entao")) avancarToken();
     no->filhos.push_back(parseBloco());
-    if (verificarPalavra("senao")) { avancarToken(); no->filhos.push_back(parseBloco()); }
-    else { no->filhos.push_back(nullptr); }
+    if (verificarPalavra("senao")) {
+        avancarToken();
+        if (verificarPalavra("se"))
+            no->filhos.push_back(parseSe());
+        else
+            no->filhos.push_back(parseBloco());
+    } else {
+        no->filhos.push_back(nullptr);
+    }
     return no;
 }
 
@@ -2078,7 +2420,7 @@ std::unique_ptr<NoAST> ParserBR::parseEnquanto() {
 
 std::unique_ptr<NoAST> ParserBR::parseParaCada() {
     avancarToken(); auto no = criarNo(NO_PARA_CADA);
-    consumirPalavra("cada", "Esperava 'cada'"); no->nome = consumir(IDENTIFICADOR, "Esperava variável").valor;
+    consumirPalavra("cada", "Esperava 'cada'"); no->nome = consumirNomeFlexivel("Esperava variável").valor;
     consumirPalavra("em", "Esperava 'em'"); no->filhos.push_back(expressao()); no->filhos.push_back(parseBloco());
     return no;
 }
@@ -2094,7 +2436,7 @@ std::unique_ptr<NoAST> ParserBR::parseRepita() {
 std::unique_ptr<NoAST> ParserBR::parseContextManager() {
     avancarToken(); auto no = criarNo(NO_CONTEXT_MANAGER);
     // Formato: contexto variavel é expressao como
-    if (verificar(IDENTIFICADOR)) {
+    +[Environment]::NewLine+        no->nome = avancarToken().valor;
         no->nome = avancarToken().valor;
         if (verificarPalavra("é")) avancarToken();
         else if (verificar(OPERADOR) && atual().valor == "=") avancarToken();
@@ -2114,7 +2456,7 @@ std::unique_ptr<NoAST> ParserBR::parseConte() {
     consumirPalavra("de", "Esperava 'de'"); no->filhos.push_back(expressao());
     consumirPalavra("ate", "Esperava 'até'"); no->filhos.push_back(expressao());
     if (verificarPalavra("como")) avancarToken();
-    no->nome = consumir(IDENTIFICADOR, "Esperava variável do contador").valor;
+    no->nome = consumirNomeFlexivel("Esperava variável do contador").valor;
     no->filhos.push_back(parseBloco());
     return no;
 }
@@ -2180,12 +2522,12 @@ std::unique_ptr<NoAST> ParserBR::parseExecuteParalelo() {
 
 std::unique_ptr<NoAST> ParserBR::parseTarefa() {
     avancarToken(); auto no = criarNo(NO_TAREFA);
-    no->nome = consumir(IDENTIFICADOR, "Esperava nome da tarefa").valor;
+    no->nome = consumirNomeFlexivel("Esperava nome da tarefa").valor;
     if (verificarPalavra("recebendo")) {
         avancarToken();
-        if (verificar(IDENTIFICADOR)) {
+        if (ehNomeFlexivel()) {
             no->filhos.push_back(primario());
-            while (verificarPalavra("e")) { avancarToken(); no->filhos.push_back(primario()); }
+            while (verificar(VIRGULA) || verificarPalavra("e")) { avancarToken(); no->filhos.push_back(primario()); }
         }
     }
     auto bloco = parseBloco();
@@ -2268,7 +2610,7 @@ std::unique_ptr<NoAST> ParserBR::parseIAAgente() {
 }
 
 std::unique_ptr<NoAST> ParserBR::parseAtribuicaoOuDeclaracao() {
-    if ((verificar(IDENTIFICADOR) && pos + 2 < tokens.size() && 
+    if ((ehNomeFlexivel() && pos + 2 < tokens.size() &&
          tokens[pos + 1].tipo == DOIS_PONTOS && 
          (tokens[pos + 2].tipo == PALAVRA_RESERVADA || tokens[pos + 2].tipo == IDENTIFICADOR))) {
         auto nome = avancarToken().valor; avancarToken(); avancarToken();
@@ -2276,7 +2618,7 @@ std::unique_ptr<NoAST> ParserBR::parseAtribuicaoOuDeclaracao() {
         if (verificarPalavra("é")) avancarToken(); else if (verificar(OPERADOR) && atual().valor == "=") avancarToken();
         no->filhos.push_back(expressao()); return no;
     }
-    if (verificar(IDENTIFICADOR) && pos + 1 < tokens.size()) {
+    if (ehNomeFlexivel() && pos + 1 < tokens.size()) {
         Token prox = tokens[pos + 1];
         if ((prox.tipo == PALAVRA_RESERVADA && prox.valor == "é") ||
             (prox.tipo == OPERADOR && prox.valor == "=")) {
@@ -2285,7 +2627,7 @@ std::unique_ptr<NoAST> ParserBR::parseAtribuicaoOuDeclaracao() {
             no->filhos.push_back(expressao()); return no;
         }
     }
-    if ((verificar(IDENTIFICADOR) || (verificar(PALAVRA_RESERVADA) && atual().valor == "isto"))) {
+    if ((ehNomeFlexivel() || (verificar(PALAVRA_RESERVADA) && atual().valor == "isto"))) {
         size_t posSalva = pos;
         try {
             auto expr = chamada();
@@ -2390,7 +2732,7 @@ private:
                         if(alvo.tipo!=VAL_LISTA)throw ErroRuntime("Atribuição por índice exige lista",no->linha,no->coluna);
                         if(indice<0||indice>=static_cast<int>(alvo.lista.size()))
                             throw ErroRuntime("Índice fora da lista",no->linha,no->coluna);
-                        alvo.lista[static_cast<size_t>(indice)]=valor;
+                        alvo.lista.definir(static_cast<size_t>(indice), valor);
                         if(acesso->filhos[0]->tipo==NO_IDENTIFICADOR)
                             atribuirVariavel(acesso->filhos[0]->nome,alvo);
                         else throw ErroRuntime("Atribuição por índice exige variável de lista",no->linha,no->coluna);
@@ -2398,7 +2740,7 @@ private:
                         auto alvo = executarNo(acesso->filhos[0].get());
                         const std::string& prop = acesso->valTexto;
                         if (alvo.tipo == VAL_REGISTRO) {
-                            alvo.registro[prop] = valor;
+                            alvo.registro.definir(prop, valor);
                             if(acesso->filhos[0]->tipo==NO_IDENTIFICADOR) {
                                 const std::string& raiz=acesso->filhos[0]->nome;
                                 bool atualizado=false;
@@ -2458,8 +2800,8 @@ private:
             case NO_REGISTRO_LITERAL: {
                 auto reg = Valor::criarRegistro();
                 for (auto& f : no->filhos) {
-                    if (f->filhos.empty()) reg.registro[f->nome] = Valor::criarNulo();
-                    else reg.registro[f->nome] = executarNo(f->filhos[0].get());
+                    if (f->filhos.empty()) reg.registro.definir(f->nome, Valor::criarNulo());
+                    else reg.registro.definir(f->nome, executarNo(f->filhos[0].get()));
                 }
                 return reg;
             }
@@ -2588,8 +2930,11 @@ private:
                 return Valor::criarNulo();
             }
             case NO_SE: {
-                return executarNo(no->filhos[0].get()).paraBooleano() ? executarBloco(no->filhos[1].get()) : 
-                       (no->filhos[2] ? executarBloco(no->filhos[2].get()) : Valor::criarNulo());
+                if (executarNo(no->filhos[0].get()).paraBooleano())
+                    return executarNo(no->filhos[1].get());
+                return no->filhos.size() > 2 && no->filhos[2]
+                    ? executarNo(no->filhos[2].get())
+                    : Valor::criarNulo();
             }
             case NO_ENQUANTO: {
                 Valor resultado;
@@ -2909,44 +3254,62 @@ private:
         }
 
         // Nenhuma instrução do corpo é executada até o primeiro pedido de item.
+        // O contexto é compartilhado entre produtor e rastreador: as capturas
+        // existem uma única vez e podem ser enumeradas sem contagem duplicada.
         if (fn->eGeradora && !geradorAtual) {
-            auto ambiente = fn->ambienteCapturado ? *fn->ambienteCapturado : escopos;
-            auto captura = fn->ambienteCapturado;
-            auto cache = modulos;
-            auto base = diretorioBase;
-            std::optional<Valor> receptorCopia;
-            if (receptor) receptorCopia = *receptor;
+            auto contexto = std::make_shared<ContextoExecucaoAssincronaBR>();
+            contexto->funcao = Valor::criarFuncao(fn);
+            contexto->argumentos = argumentos;
+            contexto->captura = fn->ambienteCapturado;
+            if (!contexto->captura) contexto->ambiente = escopos;
+            contexto->modulos = modulos;
+            contexto->diretorioBase = diretorioBase;
+            contexto->linha = linha;
+            if (receptor) contexto->receptor = *receptor;
+
             auto gerador = std::make_shared<GeradorBR>();
-            gerador->produtor = [fn, argumentos, ambiente, captura, cache, base, linha, receptorCopia](GeradorBR* estado) mutable {
+            gerador->rastrearCapturas = [contexto](const CallbackValorRastreadoBR& callback) {
+                contexto->percorrer(callback);
+            };
+            gerador->produtor = [contexto](GeradorBR* estado) mutable {
                 GuardaTrabalhadorBR guardaTrabalhador;
-                VMBR trabalhador(base);
-                trabalhador.escopos = captura ? *captura : ambiente;
-                trabalhador.ambienteLexicoAtivo = captura;
-                trabalhador.modulos = cache;
-                (void)trabalhador.executarCorpoFuncao(fn, argumentos, linha,
-                    receptorCopia ? &(*receptorCopia) : nullptr, true, estado);
+                auto fnCapturada = contexto->funcao.funcao;
+                VMBR trabalhador(contexto->diretorioBase);
+                trabalhador.escopos = contexto->captura ? *contexto->captura : contexto->ambiente;
+                trabalhador.ambienteLexicoAtivo = contexto->captura;
+                trabalhador.modulos = contexto->modulos;
+                (void)trabalhador.executarCorpoFuncao(fnCapturada, contexto->argumentos,
+                    contexto->linha, contexto->receptor ? &(*contexto->receptor) : nullptr,
+                    true, estado);
             };
             return Valor::criarGerador(std::move(gerador));
         }
 
         if (fn->eTarefa && !executarTarefaSincrona) {
+            auto contexto = std::make_shared<ContextoExecucaoAssincronaBR>();
+            contexto->funcao = Valor::criarFuncao(fn);
+            contexto->argumentos = argumentos;
+            contexto->captura = fn->ambienteCapturado;
+            if (!contexto->captura) contexto->ambiente = escopos;
+            contexto->modulos = modulos;
+            contexto->diretorioBase = diretorioBase;
+            contexto->linha = linha;
+            if (receptor) contexto->receptor = *receptor;
+
             auto tarefa = std::make_shared<TarefaBR>();
-            auto ambiente = fn->ambienteCapturado ? *fn->ambienteCapturado : escopos;
-            auto captura = fn->ambienteCapturado;
-            auto cache = modulos;
-            auto base = diretorioBase;
-            std::optional<Valor> receptorCopia;
-            if (receptor) receptorCopia = *receptor;
-            tarefa->futuro = std::async(std::launch::async,
-                [fn, argumentos, ambiente, captura, cache, base, linha, receptorCopia]() mutable {
-                    GuardaTrabalhadorBR guardaTrabalhador;
-                    VMBR trabalhador(base);
-                    trabalhador.escopos = captura ? *captura : ambiente;
-                    trabalhador.ambienteLexicoAtivo = captura;
-                    trabalhador.modulos = cache;
-                    return trabalhador.executarCorpoFuncao(fn, argumentos, linha,
-                        receptorCopia ? &(*receptorCopia) : nullptr, true);
-                }).share();
+            tarefa->rastrearCapturas = [contexto](const CallbackValorRastreadoBR& callback) {
+                contexto->percorrer(callback);
+            };
+            tarefa->futuro = std::async(std::launch::async, [contexto]() mutable {
+                GuardaTrabalhadorBR guardaTrabalhador;
+                auto fnCapturada = contexto->funcao.funcao;
+                VMBR trabalhador(contexto->diretorioBase);
+                trabalhador.escopos = contexto->captura ? *contexto->captura : contexto->ambiente;
+                trabalhador.ambienteLexicoAtivo = contexto->captura;
+                trabalhador.modulos = contexto->modulos;
+                return trabalhador.executarCorpoFuncao(fnCapturada, contexto->argumentos,
+                    contexto->linha, contexto->receptor ? &(*contexto->receptor) : nullptr, true);
+            }).share();
             return Valor::criarTarefa(tarefa);
         }
 
@@ -3331,7 +3694,7 @@ private:
             if (metodo == "definir" && args.size()>=2) {
                 int idx=static_cast<int>(args[0].paraNumero());
                 if(idx<0||idx>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista",0);
-                obj.lista[static_cast<size_t>(idx)]=args[1];return args[1];
+                obj.lista.definir(static_cast<size_t>(idx), args[1]);return args[1];
             }
             if (metodo == "inserir" && args.size()>=2) {
                 int idx=static_cast<int>(args[0].paraNumero());
@@ -3388,17 +3751,46 @@ private:
         if (nomeReal.size() >= 2 && nomeReal.front() == '"' && nomeReal.back() == '"')
             nomeReal = nomeReal.substr(1, nomeReal.size() - 2);
 
-        std::vector<std::string> caminhos = {
-            nomeReal + ".br", "lib/" + nomeReal + ".br", "../lib/" + nomeReal + ".br",
-            diretorioBase + "/" + nomeReal + ".br", diretorioBase + "/lib/" + nomeReal + ".br"
+        std::filesystem::path pedido(nomeReal);
+        if (pedido.extension() != ".br") pedido += ".br";
+        std::vector<std::filesystem::path> candidatos;
+        auto adicionar = [&](const std::filesystem::path& p) {
+            candidatos.push_back(p.lexically_normal());
         };
+        std::filesystem::path base = diretorioBase.empty()
+            ? std::filesystem::current_path()
+            : std::filesystem::path(diretorioBase);
+        const std::string nomePacote = pedido.stem().string();
+        if (pedido.is_absolute()) adicionar(pedido);
+        else {
+            for (auto atual = base; !atual.empty();) {
+                adicionar(atual / pedido);
+                adicionar(atual / "lib" / pedido);
+                if (!pedido.has_parent_path() && !nomePacote.empty()) {
+                    adicionar(atual / nomePacote / (nomePacote + ".br"));
+                    adicionar(atual / "lib" / nomePacote / (nomePacote + ".br"));
+                }
+                const auto pai = atual.parent_path();
+                if (pai == atual) break;
+                atual = pai;
+            }
+            const auto cwd = std::filesystem::current_path();
+            adicionar(cwd / pedido);
+            adicionar(cwd / "lib" / pedido);
+            if (!pedido.has_parent_path() && !nomePacote.empty())
+                adicionar(cwd / "lib" / nomePacote / (nomePacote + ".br"));
+        }
 
         std::string caminhoEncontrado;
-        for (const auto& caminho : caminhos) {
-            if (ServicoArquivo::existe(caminho)) { caminhoEncontrado = caminho; break; }
+        for (const auto& candidato : candidatos) {
+            std::error_code ec;
+            if (std::filesystem::is_regular_file(candidato, ec)) {
+                caminhoEncontrado = candidato.string();
+                break;
+            }
         }
         if (caminhoEncontrado.empty())
-            throw ErroRuntime("Módulo '" + nomeReal + "' não encontrado");
+            throw ErroRuntime("Módulo '" + nomeReal + "' não encontrado a partir de '" + base.string() + "'");
 
         std::error_code erroCaminho;
         std::filesystem::path caminhoCanonico = std::filesystem::weakly_canonical(caminhoEncontrado, erroCaminho);
@@ -3704,14 +4096,24 @@ class CompiladorBRC1 {
         if(pedido.extension()!=".br")pedido += ".br";
         std::filesystem::path base=diretorioImportador.empty()?std::filesystem::path("."):std::filesystem::path(diretorioImportador);
         std::vector<std::filesystem::path> candidatos;
-        if(pedido.is_absolute())candidatos.push_back(pedido);
+        auto adicionar=[&](const std::filesystem::path& p){candidatos.push_back(p.lexically_normal());};
+        const std::string nomePacote=pedido.stem().string();
+        if(pedido.is_absolute())adicionar(pedido);
         else {
-            candidatos.push_back(base/pedido);candidatos.push_back(base/"lib"/pedido);
-            candidatos.push_back(std::filesystem::path(diretorioRaiz)/pedido);
-            candidatos.push_back(std::filesystem::path(diretorioRaiz)/"lib"/pedido);
-            candidatos.push_back(pedido);candidatos.push_back(std::filesystem::path("lib")/pedido);
-        }
-        for(const auto& c:candidatos) {
+            for(auto atual=base;!atual.empty();) {
+                adicionar(atual/pedido);adicionar(atual/"lib"/pedido);
+                if(!pedido.has_parent_path()&&!nomePacote.empty()) {
+                    adicionar(atual/nomePacote/(nomePacote+".br"));
+                    adicionar(atual/"lib"/nomePacote/(nomePacote+".br"));
+                }
+                auto pai=atual.parent_path();if(pai==atual)break;atual=pai;
+            }
+            auto raiz=std::filesystem::path(diretorioRaiz);
+            adicionar(raiz/pedido);adicionar(raiz/"lib"/pedido);
+            adicionar(pedido);adicionar(std::filesystem::path("lib")/pedido);
+            if(!pedido.has_parent_path()&&!nomePacote.empty())
+                adicionar(raiz/"lib"/nomePacote/(nomePacote+".br"));
+        }        for(const auto& c:candidatos) {
             std::error_code ec;
             if(std::filesystem::is_regular_file(c,ec)) {
                 auto absoluto=std::filesystem::weakly_canonical(c,ec);
@@ -4276,7 +4678,7 @@ class VMBRC1 {
     std::vector<uint8_t> principal;int depth=0;
     static uint32_t read32(const std::vector<uint8_t>&c,size_t&ip){if(ip+4>c.size())throw std::runtime_error("Bytecode truncado");uint32_t v=(uint32_t(c[ip])<<24)|(uint32_t(c[ip+1])<<16)|(uint32_t(c[ip+2])<<8)|c[ip+3];ip+=4;return v;}
     const Valor& cst(uint32_t i)const{if(i>=constantes.size())throw std::runtime_error("Índice de constante inválido");return constantes[i];}
-    static Valor pop(std::vector<Valor>&s){if(s.empty())throw std::runtime_error("Pilha BRC1 vazia");Valor v=s.back();s.pop_back();return v;}
+    static Valor pop(std::vector<Valor>&s){if(s.empty())throw std::runtime_error("Pilha BRC1 vazia");Valor v=std::move(s.back());s.pop_back();return v;}
     static void validar(const std::vector<uint8_t>&c,size_t nc,size_t nmods=static_cast<size_t>(-1)){
         std::set<size_t> limites;std::vector<uint32_t> saltos;size_t ip=0;
         while(ip<c.size()){limites.insert(ip);uint8_t o=c[ip++];auto a=[&](){return read32(c,ip);};
@@ -4306,32 +4708,59 @@ class VMBRC1 {
     Valor executarFuncaoBC(const FuncaoBC& funcao,std::map<std::string,Valor>& globals,
                            std::map<std::string,Valor> local,
                            const EscoposCompartilhadosBRC1& ambientesCapturados = {}) {
+        struct ContextoExecucaoBC {
+            VMBRC1 trabalhador;
+            std::vector<uint8_t> codigo;
+            std::map<std::string,Valor> globais;
+            std::map<std::string,Valor> locais;
+            EscoposCompartilhadosBRC1 ambientes;
+        };
+
         if(funcao.geradora) {
-            VMBRC1 trabalhador=*this;
-            const auto codigo=funcao.codigo;
-            auto copiaGlobais=globals;
-            auto gerador=std::make_shared<GeradorBR>();
-            gerador->produtor = [trabalhador=std::move(trabalhador),codigo,
-                                 copiaGlobais=std::move(copiaGlobais),local=std::move(local),ambientesCapturados](GeradorBR* estado) mutable {
+            auto contexto = std::make_shared<ContextoExecucaoBC>();
+            contexto->trabalhador = *this;
+            contexto->codigo = funcao.codigo;
+            contexto->globais = globals;
+            contexto->locais = std::move(local);
+            contexto->ambientes = ambientesCapturados;
+
+            auto gerador = std::make_shared<GeradorBR>();
+            gerador->rastrearCapturas = [contexto](const CallbackValorRastreadoBR& callback) {
+                for (const auto& item : contexto->globais) callback(item.second);
+                for (const auto& item : contexto->locais) callback(item.second);
+                for (const auto& ambiente : contexto->ambientes)
+                    if (ambiente) for (const auto& item : *ambiente) callback(item.second);
+            };
+            gerador->produtor = [contexto](GeradorBR* estado) mutable {
                 GuardaTrabalhadorBR guardaTrabalhador;
-                auto vm=trabalhador;
-                auto globaisGerador=copiaGlobais;
-                auto locaisGerador=local;
-                (void)vm.executar(codigo,globaisGerador,&locaisGerador,true,estado,ambientesCapturados);
+                auto vm = contexto->trabalhador;
+                auto globaisGerador = contexto->globais;
+                auto locaisGerador = contexto->locais;
+                (void)vm.executar(contexto->codigo, globaisGerador, &locaisGerador,
+                    true, estado, contexto->ambientes);
             };
             return Valor::criarGerador(std::move(gerador));
         }
         if(funcao.tarefa) {
-            auto tarefa=std::make_shared<TarefaBR>();
-            VMBRC1 trabalhador=*this;
-            const auto codigo=funcao.codigo;
-            auto copiaGlobais=globals;
-            tarefa->futuro=std::async(std::launch::async,
-                [trabalhador=std::move(trabalhador),codigo,copiaGlobais=std::move(copiaGlobais),
-                 local=std::move(local),ambientesCapturados]() mutable {
-                    GuardaTrabalhadorBR guardaTrabalhador;
-                    return trabalhador.executar(codigo,copiaGlobais,&local,true,nullptr,ambientesCapturados);
-                }).share();
+            auto contexto = std::make_shared<ContextoExecucaoBC>();
+            contexto->trabalhador = *this;
+            contexto->codigo = funcao.codigo;
+            contexto->globais = globals;
+            contexto->locais = std::move(local);
+            contexto->ambientes = ambientesCapturados;
+
+            auto tarefa = std::make_shared<TarefaBR>();
+            tarefa->rastrearCapturas = [contexto](const CallbackValorRastreadoBR& callback) {
+                for (const auto& item : contexto->globais) callback(item.second);
+                for (const auto& item : contexto->locais) callback(item.second);
+                for (const auto& ambiente : contexto->ambientes)
+                    if (ambiente) for (const auto& item : *ambiente) callback(item.second);
+            };
+            tarefa->futuro = std::async(std::launch::async, [contexto]() mutable {
+                GuardaTrabalhadorBR guardaTrabalhador;
+                return contexto->trabalhador.executar(contexto->codigo, contexto->globais,
+                    &contexto->locais, true, nullptr, contexto->ambientes);
+            }).share();
             return Valor::criarTarefa(tarefa);
         }
         return executar(funcao.codigo,globals,&local,true,nullptr,ambientesCapturados);
@@ -4377,7 +4806,7 @@ class VMBRC1 {
         if(obj.tipo==VAL_LISTA) {
             if((nome=="tamanho"||nome=="comprimento")&&args.empty())return Valor::criarInteiro(static_cast<int64_t>(obj.lista.size()));
             if((nome=="adicionar"||nome=="adicione")&&args.size()==1){obj.lista.push_back(args[0]);return obj;}
-            if(nome=="definir"&&args.size()==2){int i=static_cast<int>(args[0].paraNumero());if(i<0||i>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista");obj.lista[static_cast<size_t>(i)]=args[1];return args[1];}
+            if(nome=="definir"&&args.size()==2){int i=static_cast<int>(args[0].paraNumero());if(i<0||i>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista");obj.lista.definir(static_cast<size_t>(i), args[1]);return args[1];}
             if(nome=="inserir"&&args.size()==2){int i=static_cast<int>(args[0].paraNumero());if(i<0||i>static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista");obj.lista.insert(obj.lista.begin()+i,args[1]);return obj;}
             if(nome=="remover"&&args.size()==1){int i=static_cast<int>(args[0].paraNumero());if(i<0||i>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista");Valor removido=obj.lista[static_cast<size_t>(i)];obj.lista.erase(obj.lista.begin()+i);return removido;}
             if(nome=="limpar"&&args.empty()){obj.lista.clear();return Valor::criarNulo();}
@@ -4611,7 +5040,7 @@ class VMBRC1 {
         std::vector<Valor>s;EscoposCompartilhadosBRC1 scopes=ambientesCapturados;
         if(locals)scopes.push_back(std::make_shared<std::map<std::string,Valor>>(*locals));
         size_t ip=0;int line=0;
-        auto push=[&](const Valor&v){if(s.size()>=MAX_PILHA)throw ErroRuntime("Pilha BRC1 excedida",line);s.push_back(v);};
+        auto push=[&](Valor v){if(s.size()>=MAX_PILHA)throw ErroRuntime("Pilha BRC1 excedida",line);s.push_back(std::move(v));};
         auto get=[&](const std::string&n)->Valor{for(auto i=scopes.rbegin();i!=scopes.rend();++i){auto x=(*i)->find(n);if(x!=(*i)->end())return x->second;}auto g=globals.find(n);if(g!=globals.end())return g->second;throw ErroRuntime("Variável '"+n+"' não definida no BRC1",line);};
         auto chamarValor=[&](const Valor& destino,const std::vector<Valor>& args)->Valor {
             if(destino.tipo==VAL_CLOSURE_BC&&destino.closureBC) {
@@ -4822,7 +5251,7 @@ class VMBRC1 {
             case BC_ASSERT:if(!pop(s).paraBooleano())throw ErroRuntime("A condição de 'espere' falhou",line);break;
             case BC_LIST: {
                 uint32_t n=read32(code,ip);if(n>s.size())throw ErroRuntime("Lista inválida no bytecode",line);
-                Valor v=Valor::criarLista();v.lista.resize(n);for(size_t i=n;i>0;--i)v.lista[i-1]=pop(s);push(v);break;
+                Valor v=Valor::criarLista();v.lista.resize(n);for(size_t i=n;i>0;--i)v.lista.definir(i-1, pop(s));push(v);break;
             }
             case BC_RECORD: {
                 uint32_t n=read32(code,ip);if(n>s.size()||n>100000)throw ErroRuntime("Registro inválido no bytecode",line);
@@ -4849,14 +5278,14 @@ class VMBRC1 {
                 Valor value=pop(s),obj=pop(s);
                 if(name.tipo!=VAL_TEXTO||root.tipo!=VAL_TEXTO)throw ErroRuntime("Atribuição de propriedade inválida",line);
                 if(obj.tipo==VAL_INSTANCIA&&obj.camposInstancia)(*obj.camposInstancia)[name.texto]=value;
-                else if(obj.tipo==VAL_REGISTRO)obj.registro[name.texto]=value;
+                else if(obj.tipo==VAL_REGISTRO)obj.registro.definir(name.texto, value);
                 else throw ErroRuntime("Atribuição de propriedade exige registro ou instância",line);
                 bool atualizado=false;
                 for(auto it=scopes.rbegin();it!=scopes.rend();++it) {
                     auto local=(*it)->find(root.texto);
-                    if(local!=(*it)->end()){local->second=obj;atualizado=true;break;}
+                    if(local!=(*it)->end()){local->second=std::move(obj);atualizado=true;break;}
                 }
-                if(!atualizado)globals[root.texto]=obj;
+                if(!atualizado)globals[root.texto]=std::move(obj);
                 break;
             }
             case BC_SET_INDEX_ROOT: {
@@ -4866,17 +5295,17 @@ class VMBRC1 {
                 if(obj.tipo!=VAL_LISTA)throw ErroRuntime("Atribuição por índice exige lista",line);
                 int i=static_cast<int>(index.paraNumero());
                 if(i<0||i>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista",line);
-                obj.lista[static_cast<size_t>(i)]=value;
+                obj.lista.definir(static_cast<size_t>(i), value);
                 bool atualizado=false;
                 for(auto it=scopes.rbegin();it!=scopes.rend();++it) {
                     auto local=(*it)->find(root.texto);
-                    if(local!=(*it)->end()){local->second=obj;atualizado=true;break;}
+                    if(local!=(*it)->end()){local->second=std::move(obj);atualizado=true;break;}
                 }
                 if(!atualizado) {
                     auto global=globals.find(root.texto);
-                    if(global!=globals.end())global->second=obj;
-                    else if(scopes.empty())globals[root.texto]=obj;
-                    else (*scopes.back())[root.texto]=obj;
+                    if(global!=globals.end())global->second=std::move(obj);
+                    else if(scopes.empty())globals[root.texto]=std::move(obj);
+                    else (*scopes.back())[root.texto]=std::move(obj);
                 }
                 break;
             }
@@ -4904,15 +5333,15 @@ class VMBRC1 {
                 bool atualizado=false;
                 for(auto it=scopes.rbegin();it!=scopes.rend();++it) {
                     auto local=(*it)->find(root.texto);
-                    if(local!=(*it)->end()){local->second=obj;atualizado=true;break;}
+                    if(local!=(*it)->end()){local->second=std::move(obj);atualizado=true;break;}
                 }
                 if(!atualizado) {
                     auto global=globals.find(root.texto);
-                    if(global!=globals.end())global->second=obj;
-                    else if(scopes.empty())globals[root.texto]=obj;
-                    else (*scopes.back())[root.texto]=obj;
+                    if(global!=globals.end())global->second=std::move(obj);
+                    else if(scopes.empty())globals[root.texto]=std::move(obj);
+                    else (*scopes.back())[root.texto]=std::move(obj);
                 }
-                push(resultado);break;
+                push(std::move(resultado));break;
             }
             case BC_CLASS: {
                 const Valor&name=cst(read32(code,ip));if(name.tipo!=VAL_TEXTO)throw ErroRuntime("Nome de classe inválido",line);
@@ -4933,7 +5362,7 @@ class VMBRC1 {
             }
             case BC_SCOPE_IN:scopes.push_back(std::make_shared<std::map<std::string,Valor>>());break;
             case BC_SCOPE_OUT:if(scopes.empty())throw ErroRuntime("Escopo BRC1 inválido",line);scopes.pop_back();break;
-            case BC_HALT:return s.empty()?Valor::criarNulo():s.back();
+            case BC_HALT:return s.empty()?Valor::criarNulo():std::move(s.back());
             default:throw ErroRuntime("Opcode não implementado",line);
             }
           } catch(const ErroRuntime& erro) {
@@ -5199,7 +5628,7 @@ int main(int argc, char* argv[]) {
         }
         if (comando == "--stats") {
             std::cout << "Runtime BR: execução C++ nativa ativa." << std::endl;
-            std::cout << "JIT, GC e especialização permanecem desativados até integração e testes próprios." << std::endl;
+            std::cout << "Coleta de ciclos: ativa em pontos seguros. JIT e especialização: desativados." << std::endl;
             return 0;
         }
         if (comando == "compilar") {

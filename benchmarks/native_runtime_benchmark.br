@@ -1,0 +1,24 @@
+# Benchmark reproduzivel do runtime nativo BR.
+# A medicao de tempo e memoria e feita pelo harness PowerShell no Windows.
+
+funcao incrementar recebendo valor
+    devolva valor + 1
+fim
+
+soma é 0
+repita 300000 vezes
+    soma é soma + 1
+fim
+mostre "arithmetic_checksum=" + soma
+
+resultado é 0
+repita 50000 vezes
+    resultado é incrementar(resultado)
+fim
+mostre "function_checksum=" + resultado
+
+itens é []
+repita 250 vezes
+    itens.adicionar({valor: 42, etiqueta: "br"})
+fim
+mostre "allocation_checksum=" + itens.tamanho()

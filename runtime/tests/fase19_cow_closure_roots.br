@@ -1,0 +1,31 @@
+# Fase 19: buffers COW com closures precisam preservar raízes externas.
+# O mesmo buffer é referenciado pelo ambiente lexical e por um valor global.
+
+função criar_raiz_compartilhada
+    função elo
+        devolva elo
+    fim
+
+    referencias é [elo]
+    copia é referencias
+    dados é {}
+    dados.referencia é elo
+    dadosCopia é dados
+    devolva [referencias, copia, dados, dadosCopia]
+fim
+
+raiz é criar_raiz_compartilhada()
+antes é coletar_lixo()
+espere antes igual a 0
+
+# A raiz global mantém o buffer e a closure alcançáveis.
+raiz[0] é nulo
+raiz[1] é nulo
+raiz[2] é nulo
+raiz[3] é nulo
+
+# Sem as referências externas, o ciclo deve voltar a ser coletável.
+depois é coletar_lixo()
+espere depois maior que 0
+
+mostre "Fase 19: raiz externa de buffer COW preservada"

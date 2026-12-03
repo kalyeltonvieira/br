@@ -1,0 +1,71 @@
+# Fase 20: tarefas e geradores com capturas rastreadas podem participar do COW.
+
+tarefa dobrarEmSegundoPlano recebendo valor
+    devolva valor * 2
+fim
+
+tarefasOriginais é [dobrarEmSegundoPlano(3)]
+tarefasCopia é tarefasOriginais
+tarefasCopia.adicionar(dobrarEmSegundoPlano(4))
+
+espere tarefasOriginais.tamanho igual a 1
+espere tarefasCopia.tamanho igual a 2
+resultadoTarefa é aguarde tarefasOriginais[0]
+resultadoTarefaCopia é aguarde tarefasCopia[1]
+espere resultadoTarefa igual a 6
+espere resultadoTarefaCopia igual a 8
+
+função criarTarefaComCaptura recebendo multiplicador
+    tarefa multiplicarEmSegundoPlano recebendo valor
+        devolva multiplicador * valor
+    fim
+    devolva multiplicarEmSegundoPlano(6)
+fim
+
+tarefasComCaptura é [criarTarefaComCaptura(7)]
+tarefasComCapturaCopia é tarefasComCaptura
+tarefasComCapturaCopia.adicionar(criarTarefaComCaptura(8))
+lixoAntesDeAguardar é coletar_lixo()
+resultadoCapturado é aguarde tarefasComCaptura[0]
+resultadoCapturadoCopia é aguarde tarefasComCapturaCopia[1]
+espere resultadoCapturado igual a 42
+espere resultadoCapturadoCopia igual a 48
+
+tarefasComCaptura é nulo
+tarefasComCapturaCopia é nulo
+ciclosAposTarefas é coletar_lixo()
+mostre "Coleta apos liberar tarefas executada"
+
+função criarGeradorComCaptura recebendo inicio
+    função sequencia
+        devolva yield inicio
+        devolva yield inicio + 1
+    fim
+    devolva sequencia()
+fim
+
+geradoresOriginais é [criarGeradorComCaptura(10)]
+geradoresCopia é geradoresOriginais
+geradoresCopia.adicionar(criarGeradorComCaptura(20))
+
+lixoAntesDeConsumir é coletar_lixo()
+somaOriginal é 0
+para cada item em geradoresOriginais[0]
+    somaOriginal é somaOriginal + item
+fim
+somaCopia é 0
+para cada item em geradoresCopia[1]
+    somaCopia é somaCopia + item
+fim
+
+espere somaOriginal igual a 21
+espere somaCopia igual a 41
+espere geradoresOriginais.tamanho igual a 1
+espere geradoresCopia.tamanho igual a 2
+
+geradoresOriginais é nulo
+geradoresCopia é nulo
+ciclosAposGeradores é coletar_lixo()
+mostre "Coleta apos liberar geradores executada"
+
+mostre "Fase 20: tarefas e geradores rastreados"
