@@ -1,0 +1,41 @@
+# Fase 25: grafemas Unicode, propriedades e iteração de texto.
+
+# Sequência de letra base + marca combinante: dois pontos de código, um grafema.
+combinado é "éx"
+espere combinado.comprimento igual a 2
+espere combinado.tamanho igual a 2
+espere combinado.pontos_codigo igual a 3
+espere combinado.bytes igual a 4
+espere combinado[0] igual a "é"
+espere combinado[1] igual a "x"
+espere combinado.vazio igual a falso
+
+# Emoji com modificador de pele e seletor de apresentação.
+emojiPele é "👍🏽!"
+espere emojiPele.comprimento igual a 2
+espere emojiPele[0] igual a "👍🏽"
+
+# Família unida por ZWJ deve ser um único grafema.
+familia é "👨‍👩‍👧‍👦"
+espere familia.comprimento igual a 1
+espere familia[0] igual a familia
+espere familia[::-1] igual a familia
+
+# Indicadores regionais formam pares de bandeiras.
+bandeiras é "🇧🇷🇺🇸A"
+espere bandeiras.comprimento igual a 3
+espere bandeiras[0] igual a "🇧🇷"
+espere bandeiras[1] igual a "🇺🇸"
+
+# A sequência Hangul Jamo é agrupada como uma sílaba.
+hangul é "각X"
+espere hangul.comprimento igual a 2
+espere hangul[0] igual a "각"
+
+# Iteração deve produzir cada grafema, e o interpretador e BRC1 devem concordar.
+reconstruido é ""
+para cada grafema em familia + combinado
+    reconstruido é reconstruido + grafema
+espere reconstruido igual a familia + combinado
+
+mostre "Fase 25: grafemas e iteração Unicode aprovados"
