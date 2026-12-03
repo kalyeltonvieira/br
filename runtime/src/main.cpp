@@ -352,10 +352,11 @@ static Valor atribuirFatiaListaBR(const Valor& objeto, const Valor& inicio,
     const FaixaFatiaBR faixa = resolverFatiaBR(objeto, inicio, fim, passo, linha);
     Valor resultado = Valor::criarLista();
     if (faixa.passo == 1) {
+        const int64_t fimSubstituicao = std::max(faixa.inicio, faixa.fim);
         for (int64_t i = 0; i < faixa.inicio; ++i)
             resultado.lista.push_back(objeto.lista[static_cast<size_t>(i)]);
         for (const auto& item : substitutos.lista) resultado.lista.push_back(item);
-        for (int64_t i = faixa.fim; i < static_cast<int64_t>(objeto.lista.size()); ++i)
+        for (int64_t i = fimSubstituicao; i < static_cast<int64_t>(objeto.lista.size()); ++i)
             resultado.lista.push_back(objeto.lista[static_cast<size_t>(i)]);
         return resultado;
     }
