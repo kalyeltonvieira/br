@@ -10650,7 +10650,7 @@ inline std::vector<size_t> graphemeBoundaries(const std::string& text) {
 }
 
 inline uint8_t wordBreak(uint32_t cp) { return propertyValue(kWordBreakRanges, cp); }
-inline bool isAlphabetic(uint32_t cp) { return inRanges(kAlphabeticRanges, cp); }
+inline bool isAlphabetic(uint32_t cp) { return propertyValue(kAlphabeticRanges, cp) != 0; }
 inline bool isWordIgnored(uint8_t p) { return p==WB_Extend||p==WB_Format||p==WB_ZWJ; }
 inline bool isWordNewline(uint8_t p) { return p==WB_CR||p==WB_LF||p==WB_Newline; }
 inline bool isAHLetter(uint8_t p) { return p==WB_ALetter||p==WB_HebrewLetter; }
