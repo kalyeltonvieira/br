@@ -9,9 +9,9 @@ valores é [10, 20, 30, 40, 50]
 espere valores contém 30 igual a verdadeiro
 espere valores contém 99 igual a falso
 
-registro é {nome: "Ada", linguagem: "BR"}
-espere registro contém "nome" igual a verdadeiro
-espere registro contém "ausente" igual a falso
+dadosRegistro é {nome: "Ada", linguagem: "BR"}
+espere dadosRegistro contém "nome" igual a verdadeiro
+espere dadosRegistro contém "ausente" igual a falso
 
 meio é valores[1:4]
 espere meio igual a [20, 30, 40]
