@@ -1,0 +1,39 @@
+# Fase 23: fatias com passo e atribuição em listas.
+
+valores é [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+
+pares é valores[::2]
+espere pares igual a [0, 2, 4, 6, 8]
+
+intervalo é valores[1:8:3]
+espere intervalo igual a [1, 4, 7]
+
+reverso é valores[::-1]
+espere reverso igual a [9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
+
+negativos é valores[-2::-2]
+espere negativos igual a [8, 6, 4, 2, 0]
+
+passoNegativo é valores[8:1:-3]
+espere passoNegativo igual a [8, 5, 2]
+
+fatiaVazia é valores[2:8:-1]
+espere fatiaVazia igual a []
+
+editavel é [0, 1, 2, 3, 4, 5, 6, 7]
+editavel[2:5] é [20, 30]
+espere editavel igual a [0, 1, 20, 30, 5, 6, 7]
+
+editavel[1:6:2] é [11, 33, 55]
+espere editavel igual a [0, 11, 20, 33, 5, 55, 7]
+
+editavel[6:0:-2] é [70, 50, 30]
+espere editavel igual a [0, 11, 30, 33, 50, 55, 70]
+
+editavel[3:3] é [99, 100]
+espere editavel igual a [0, 11, 30, 99, 100, 33, 50, 55, 70]
+
+editavel[1:3] é []
+espere editavel igual a [0, 99, 100, 33, 50, 55, 70]
+
+mostre "Fase 23: fatias com passo e atribuição aprovadas"
