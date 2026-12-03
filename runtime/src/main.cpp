@@ -23,6 +23,7 @@
 #include <chrono>
 #include <iomanip>
 #include <cstdint>
+#include <limits>
 #include <cstring>
 #include <variant>
 #include <mutex>
