@@ -1,0 +1,37 @@
+# Fase 28: segmentação de frases Unicode 18 pelo UAX #29.
+
+frase é "Olá. Tudo bem? Sim!"
+partes é frase.frases()
+espere partes igual a ["Olá. ", "Tudo bem? ", "Sim!"]
+
+# SB7 impede a quebra após ponto entre letra e maiúscula.
+abreviacao é "Dr. Silva chegou. Próxima."
+espere abreviacao.frases() igual a ["Dr. Silva chegou. ", "Próxima."]
+
+# SB6 evita separar a parte decimal de um número.
+decimal é "O valor é 3.14. Próximo item."
+espere decimal.frases() igual a ["O valor é 3.14. ", "Próximo item."]
+
+# Aspas de fechamento e espaços continuam no segmento anterior.
+citacao é "Ela disse: “Vá!” Depois."
+espere citacao.frases() igual a ["Ela disse: “Vá!” ", "Depois."]
+
+# CRLF não se divide no meio e o LF encerra o parágrafo.
+paragrafos é "Primeira.\r\nSegunda."
+espere paragrafos.frases() igual a ["Primeira.\r\n", "Segunda."]
+
+# Terminadores CJK são reconhecidos, sem exigir espaço.
+japones é "こんにちは。さようなら！"
+espere japones.frases() igual a ["こんにちは。", "さようなら！"]
+
+# Sem terminador: o texto inteiro é um segmento; texto vazio não gera segmentos.
+espere "Texto sem pontuação".frases() igual a ["Texto sem pontuação"]
+espere "".frases() igual a []
+
+# A concatenação dos segmentos preserva integralmente o original.
+reconstruido é ""
+para cada parte em partes
+    reconstruido é reconstruido + parte
+espere reconstruido igual a frase
+
+mostre "Fase 28: frases Unicode 18 aprovadas"

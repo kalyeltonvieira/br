@@ -184,7 +184,7 @@ jobs:
           grep -F "Fase 17: coleta de ciclos aprovada" source-fase17.out
           grep -F "Fase 17: coleta de ciclos aprovada" bytecode-fase17.out
 
-          for fase in 18 19 20 21 22 23 24 25 26 27; do
+          for fase in 18 19 20 21 22 23 24 25 26 27 28; do
             case "$fase" in
               18) arquivo="fase18_semantica_valor.br"; marcador="Fase 18: semantica de valor preservada" ;;
               19) arquivo="fase19_cow_closure_roots.br"; marcador="Fase 19: raiz externa de buffer COW preservada" ;;
@@ -196,6 +196,7 @@ jobs:
               25) arquivo="fase25_grafemas_unicode_iteracao.br"; marcador="Fase 25: grafemas e iteração Unicode aprovados" ;;
               26) arquivo="fase26_unicode18_normalizacao.br"; marcador="Fase 26: UAX #29 e NFC/NFD Unicode 18 aprovados" ;;
               27) arquivo="fase27_palavras_unicode.br"; marcador="Fase 27: palavras Unicode 18 aprovadas" ;;
+              28) arquivo="fase28_frases_unicode.br"; marcador="Fase 28: frases Unicode 18 aprovadas" ;;
             esac
             ./bin/br --quiet "runtime/tests/$arquivo" > "source-fase$fase.out"
             ./bin/br "compilar" "runtime/tests/$arquivo" -o "build/fase$fase.brc"
@@ -211,6 +212,8 @@ jobs:
           ./build/unicode18_conformance runtime/tests/unicode18/GraphemeBreakTest.txt runtime/tests/unicode18/NormalizationTest.txt
           g++ -std=c++17 -O2 -Wall -Wextra runtime/tests/wordbreak_conformance.cpp -o build/wordbreak_conformance
           ./build/wordbreak_conformance runtime/tests/unicode18/WordBreakTest.txt
+          g++ -std=c++17 -O2 -Wall -Wextra runtime/tests/sentencebreak_conformance.cpp -o build/sentencebreak_conformance
+          ./build/sentencebreak_conformance runtime/tests/unicode18/SentenceBreakTest.txt
 
   runtime-nativo-windows:
     runs-on: windows-latest
@@ -482,7 +485,8 @@ jobs:
             @{ Numero = 24; Arquivo = "fase24_texto_utf8_fatias.br"; Marcador = "Fase 24: texto UTF-8 e fatias aprovados" },
             @{ Numero = 25; Arquivo = "fase25_grafemas_unicode_iteracao.br"; Marcador = "Fase 25: grafemas e iteração Unicode aprovados" },
             @{ Numero = 26; Arquivo = "fase26_unicode18_normalizacao.br"; Marcador = "Fase 26: UAX #29 e NFC/NFD Unicode 18 aprovados" },
-            @{ Numero = 27; Arquivo = "fase27_palavras_unicode.br"; Marcador = "Fase 27: palavras Unicode 18 aprovadas" }
+            @{ Numero = 27; Arquivo = "fase27_palavras_unicode.br"; Marcador = "Fase 27: palavras Unicode 18 aprovadas" },
+            @{ Numero = 28; Arquivo = "fase28_frases_unicode.br"; Marcador = "Fase 28: frases Unicode 18 aprovadas" }
           )
           foreach ($fase in $fasesCOW) {
             $numero = $fase.Numero
@@ -509,3 +513,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar o harness Word Break Unicode 18" }
           & .\build\wordbreak_conformance.exe runtime\tests\unicode18\WordBreakTest.txt
           if ($LASTEXITCODE -ne 0) { throw "O corpus oficial Word Break Unicode 18 falhou" }
+          & g++ -std=c++17 -O2 -Wall -Wextra runtime\tests\sentencebreak_conformance.cpp -o build\sentencebreak_conformance.exe
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar o harness Sentence Break Unicode 18" }
+          & .\build\sentencebreak_conformance.exe runtime\tests\unicode18\SentenceBreakTest.txt
+          if ($LASTEXITCODE -ne 0) { throw "O corpus oficial Sentence Break Unicode 18 falhou" }

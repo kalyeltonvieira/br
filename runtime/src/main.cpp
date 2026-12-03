@@ -4035,6 +4035,12 @@ private:
             }
         }
         if (obj.tipo == VAL_TEXTO) {
+            if (metodo == "frases" && args.empty()) {
+                Valor resultado = Valor::criarLista();
+                for (const auto& frase : unicode18::sentences(obj.texto))
+                    resultado.lista.push_back(Valor::criarTexto(frase));
+                return resultado;
+            }
             if (metodo == "palavras" && args.empty()) {
                 Valor resultado = Valor::criarLista();
                 for (const auto& palavra : unicode18::words(obj.texto))
@@ -5203,6 +5209,12 @@ class VMBRC1 {
             if(nome=="obter"&&args.size()==1){auto i=obj.registro.find(args[0].paraTexto());return i==obj.registro.end()?Valor::criarNulo():i->second;}
         }
         if(obj.tipo==VAL_TEXTO) {
+            if(nome=="frases"&&args.empty()) {
+                Valor resultado=Valor::criarLista();
+                for(const auto& frase:unicode18::sentences(obj.texto))
+                    resultado.lista.push_back(Valor::criarTexto(frase));
+                return resultado;
+            }
             if(nome=="palavras"&&args.empty()) {
                 Valor resultado=Valor::criarLista();
                 for(const auto& palavra:unicode18::words(obj.texto))
