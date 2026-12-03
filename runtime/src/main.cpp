@@ -2264,7 +2264,7 @@ std::unique_ptr<NoAST> ParserBR::declaracao() {
     std::vector<std::string> decorators;
     while (verificar(ARROBA)) {
         avancarToken();
-        +[Environment]::NewLine+        no->nome = avancarToken().valor;
+        if (ehNomeFlexivel()) {
             decorators.push_back(avancarToken().valor);
         } else {
             ErroSintaxe("Esperava nome do decorator após @");
@@ -2436,12 +2436,11 @@ std::unique_ptr<NoAST> ParserBR::parseRepita() {
 std::unique_ptr<NoAST> ParserBR::parseContextManager() {
     avancarToken(); auto no = criarNo(NO_CONTEXT_MANAGER);
     // Formato: contexto variavel é expressao como
-    +[Environment]::NewLine+        no->nome = avancarToken().valor;
-        no->nome = avancarToken().valor;
+    if (ehNomeFlexivel()) {
+        no->nome = consumirNomeFlexivel("Esperava nome do contexto").valor;
         if (verificarPalavra("é")) avancarToken();
         else if (verificar(OPERADOR) && atual().valor == "=") avancarToken();
         else ErroSintaxe("Esperava 'é' ou '=' após nome do contexto");
-        
         no->filhos.push_back(expressao());
         if (verificarPalavra("como")) avancarToken();
         no->filhos.push_back(parseBloco());
@@ -2450,7 +2449,6 @@ std::unique_ptr<NoAST> ParserBR::parseContextManager() {
     }
     return no;
 }
-
 std::unique_ptr<NoAST> ParserBR::parseConte() {
     avancarToken(); auto no = criarNo(NO_CONTE);
     consumirPalavra("de", "Esperava 'de'"); no->filhos.push_back(expressao());
