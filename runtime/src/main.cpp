@@ -5177,7 +5177,7 @@ class VMBRC1 {
                 if(lista.tipo!=VAL_LISTA)throw ErroRuntime("A operação adicionar exige uma lista",line);
                 lista.lista.push_back(item);push(lista);break;
             }
-            case BC_ADD:case BC_SUB:case BC_MUL:case BC_DIV:case BC_EQ:case BC_NE:case BC_GT:case BC_LT:case BC_GE:case BC_LE:{
+            case BC_ADD:case BC_SUB:case BC_MUL:case BC_DIV:case BC_EQ:case BC_NE:case BC_GT:case BC_LT:case BC_GE:case BC_LE:case BC_CONTAINS:{
                 Valor b=pop(s),a=pop(s);
                 if(o==BC_ADD){if(a.tipo==VAL_TEXTO||b.tipo==VAL_TEXTO)push(Valor::criarTexto(a.paraTexto()+b.paraTexto()));else if(a.tipo==VAL_INTEIRO&&b.tipo==VAL_INTEIRO)push(Valor::criarInteiro(a.inteiro+b.inteiro));else push(Valor::criarDecimal(a.paraNumero()+b.paraNumero()));}
                 else if(o==BC_SUB){if(a.tipo==VAL_INTEIRO&&b.tipo==VAL_INTEIRO)push(Valor::criarInteiro(a.inteiro-b.inteiro));else push(Valor::criarDecimal(a.paraNumero()-b.paraNumero()));}
