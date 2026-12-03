@@ -1,0 +1,8 @@
+classe ProdutoLocal
+    funcao construtor recebendo nome e preco
+        isto.nome é nome
+        isto.preco é preco
+    fim
+fim
+
+produto é ProdutoLocal("Livro")

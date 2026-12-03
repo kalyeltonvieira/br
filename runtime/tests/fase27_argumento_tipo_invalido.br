@@ -1,0 +1,5 @@
+funcao calcular recebendo valor: inteiro retorna inteiro
+    devolva valor
+fim
+
+resultado é calcular("nao e inteiro")

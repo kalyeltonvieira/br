@@ -1,0 +1,7 @@
+classe Caixa
+    funcao construtor recebendo valor: inteiro
+        isto.valor é valor
+    fim
+fim
+
+caixa é Caixa("texto")

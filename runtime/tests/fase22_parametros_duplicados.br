@@ -1,0 +1,5 @@
+# Deve falhar na analise semantica.
+
+funcao duplicada recebendo valor e valor
+    devolva valor
+fim

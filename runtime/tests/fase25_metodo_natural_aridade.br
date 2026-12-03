@@ -1,0 +1,8 @@
+classe CalculadoraNatural
+    funcao somar recebendo primeiro e segundo
+        devolva primeiro + segundo
+    fim
+fim
+
+calculadora é CalculadoraNatural()
+mostre calculadora.somar 1

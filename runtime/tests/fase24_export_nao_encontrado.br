@@ -1,0 +1,2 @@
+de "modulos/fase24_api" importe funcaoPrivadaInexistente
+mostre "nao deveria validar"

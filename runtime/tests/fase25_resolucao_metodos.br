@@ -1,0 +1,34 @@
+importar "modulos/fase25_api" como api
+de "modulos/fase25_api" importe Ferramenta como FerramentaSeletiva
+
+classe BaseOperacao
+    funcao multiplicar recebendo fator
+        devolva fator * 3
+    fim
+fim
+
+classe OperacaoAvancada herda BaseOperacao
+    funcao somar recebendo valor
+        devolva isto.multiplicar(valor) + valor
+    fim
+fim
+
+funcao criarFerramenta recebendo inicial
+    local é api.Ferramenta(inicial)
+    devolva local.adicionar(3)
+fim
+
+resultado é api.combinar(2, 3)
+ferramenta é api.Ferramenta(7)
+ferramentaSeletiva é FerramentaSeletiva(4)
+operacao é OperacaoAvancada()
+
+espere resultado igual a 5
+espere ferramenta.adicionar(5) igual a 12
+espere ferramenta.somenteLeitura() igual a 7
+espere ferramentaSeletiva.adicionar 2 igual a 6
+espere operacao.multiplicar(4) igual a 12
+espere operacao.somar(2) igual a 8
+espere criarFerramenta(4) igual a 7
+
+mostre "Fase 25: resolucao de modulos e metodos aprovada"

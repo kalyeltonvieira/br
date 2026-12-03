@@ -1,0 +1,13 @@
+classe Cartao
+    funcao construtor recebendo numero
+        isto.numero é numero
+    fim
+
+    funcao validar recebendo sufixo
+        devolva isto.numero + sufixo
+    fim
+fim
+
+funcao criarCartao recebendo numero
+    devolva Cartao(numero)
+fim

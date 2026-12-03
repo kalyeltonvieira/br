@@ -1,0 +1,2 @@
+importar "modulos/fase25_api" como api
+ferramenta é api.Ferramenta()

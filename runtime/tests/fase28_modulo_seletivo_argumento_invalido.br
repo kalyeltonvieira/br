@@ -1,0 +1,2 @@
+de "modulos/fase28_api.br" importe validarCodigo
+resultado é validarCodigo("texto")

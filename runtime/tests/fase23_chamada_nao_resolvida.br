@@ -1,0 +1,5 @@
+# Deve ser rejeitado antes de executar, inclusive dentro de um ramo falso.
+
+se falso entao
+    funcao_que_nao_existe(123)
+fim

@@ -1,0 +1,10 @@
+classe CaixaLocal
+    funcao somar recebendo a e b
+        devolva a + b
+    fim
+fim
+
+funcao verificarLocal
+    caixa é CaixaLocal()
+    caixa.somar(1)
+fim

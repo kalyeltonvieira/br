@@ -1,0 +1,28 @@
+funcao atualizarDinamicamente recebendo objeto
+    devolva objeto.atualizar("dinamico")
+fim
+
+classe Caixa
+    funcao atualizar recebendo valor
+        devolva valor
+    fim
+fim
+
+classe CaixaFlexivel
+    funcao construtor recebendo condicao: booleano
+        se condicao entao
+            isto.valor é 1
+        senao
+            isto.valor é "inicial"
+        fim
+    fim
+fim
+
+caixa é Caixa()
+resultado é atualizarDinamicamente(caixa)
+flexivel é CaixaFlexivel(verdadeiro)
+flexivel.valor é "alterado"
+
+espere resultado igual a "dinamico"
+espere flexivel.valor igual a "alterado"
+mostre "Fase 28: chamadas e propriedades dinâmicas preservadas"

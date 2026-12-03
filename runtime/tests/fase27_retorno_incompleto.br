@@ -1,0 +1,5 @@
+funcao escolher recebendo condicao: booleano retorna inteiro
+    se condicao entao
+        devolva 1
+    fim
+fim

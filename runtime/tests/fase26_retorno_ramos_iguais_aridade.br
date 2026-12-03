@@ -1,0 +1,16 @@
+classe Item
+    funcao usar recebendo codigo
+        devolva codigo
+    fim
+fim
+
+funcao fabricar recebendo condicao
+    se condicao entao
+        devolva Item()
+    senao
+        devolva Item()
+    fim
+fim
+
+item é fabricar(verdadeiro)
+mostre item.usar()

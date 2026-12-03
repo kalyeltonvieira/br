@@ -1,0 +1,8 @@
+de "modulos/fase24_api" importe multiplicar
+
+# O parâmetro local sombreia o import e deve permanecer dinâmico.
+funcao aplicar recebendo multiplicar
+    devolva multiplicar(7)
+fim
+
+mostre "Fase 24: sombreamento local preservado"

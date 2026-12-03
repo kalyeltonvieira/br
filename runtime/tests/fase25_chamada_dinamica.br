@@ -1,0 +1,7 @@
+importar "modulos/fase25_api" como api
+
+funcao acionar recebendo receptor e api
+    devolva receptor.metodoDinamico  api
+fim
+
+mostre "Fase 25: chamadas dinamicas preservadas"

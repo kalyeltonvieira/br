@@ -1,0 +1,9 @@
+de "modulos/fase24_api" importe multiplicar como produto
+de "modulos/fase24_api" importe chamarIndiretamente
+
+funcao executar
+    devolva produto(6, 7) + chamarIndiretamente(5)
+fim
+
+mostre executar()
+mostre "Fase 24: grafo de dependencias aprovado"

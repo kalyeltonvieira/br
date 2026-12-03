@@ -1,0 +1,52 @@
+# Fase 28: contratos de métodos, propriedades e módulos.
+classe Caixa
+    funcao construtor recebendo inicial: inteiro
+        isto.valor é inicial
+    fim
+
+    funcao adicionar recebendo quantidade: inteiro retorna inteiro
+        isto.valor é isto.valor + quantidade
+        devolva isto.valor
+    fim
+
+    funcao rotulo retorna texto
+        devolva "Caixa"
+    fim
+fim
+
+funcao lerValor recebendo caixa: Caixa retorna inteiro
+    devolva caixa.valor
+fim
+
+funcao usarInteiro recebendo valor: inteiro retorna inteiro
+    devolva valor
+fim
+
+funcao usarTexto recebendo valor: texto retorna texto
+    devolva valor
+fim
+
+importar "modulos/fase28_api.br" como api
+de "modulos/fase28_api.br" importe validarCodigo e Medidor
+
+caixa é Caixa(10)
+total é caixa.adicionar(5)
+nome é caixa.rotulo()
+valor é lerValor(caixa)
+mensagem é api.normalizar(3)
+mensagemEncadeada é usarTexto(api.normalizar(4))
+valido é validarCodigo(4)
+medidor é api.Medidor(2)
+medido é medidor.somar(3)
+medidoValidado é usarInteiro(medidor.somar(4))
+
+espere total igual a 15
+espere nome igual a "Caixa"
+espere valor igual a 15
+espere mensagem igual a "codigo-3"
+espere mensagemEncadeada igual a "codigo-4"
+espere valido igual a verdadeiro
+espere medido igual a 5
+espere medidoValidado igual a 9
+
+mostre "Fase 28: contratos de classes e módulos aprovados"

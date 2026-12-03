@@ -413,3 +413,290 @@ que contém uma referência a si própria — ainda não são coletados por esta
 Teste integrado: `runtime/tests/fase17_coleta_ciclos.br`, executado em fonte e
 BRC1 nos jobs Linux e Windows/MinGW. O teste verifica ciclos diretos, referências
 por lista, preservação de closures globais e coleta após remover a última raiz.
+
+
+## Fase 22: análise semântica estática conservadora
+
+O runtime nativo agora executa uma etapa de análise semântica após o parser e
+antes da execução ou da geração de BRC1. A análise é deliberadamente
+conservadora para preservar a natureza dinâmica da linguagem.
+
+Verificações atuais:
+
+- detecta declarações duplicadas de funções/tarefas e classes no escopo raiz;
+- detecta parâmetros repetidos em funções e tarefas;
+- detecta métodos repetidos dentro da mesma classe;
+- compara a quantidade de argumentos em chamadas diretas a funções/tarefas
+  declaradas no próprio arquivo, inclusive em trechos que não serão executados;
+- respeita nomes locais e parâmetros que sombreiam uma função global, mantendo
+  essas chamadas como dinâmicas.
+
+A validação é usada no interpretador, no comando compilar, na carga de módulos
+e no REPL. O comando br --check arquivo.br verifica sintaxe e semântica local
+sem executar o programa. Nesta versão, --check não percorre recursivamente
+todas as dependências importadas.
+
+**Limites importantes:** isto ainda não é um sistema de tipos estático. O
+analisador não infere nem impõe tipos para variáveis, não verifica o tipo de
+retorno, não valida assinaturas de métodos, funções importadas ou destinos
+chamáveis guardados em variáveis. Chamadas dinâmicas continuam sendo verificadas
+em tempo de execução. Nomes não declarados também não são rejeitados
+estaticamente, pois a resolução de módulos e recursos dinâmicos ainda exige
+contexto de execução. Essas verificações serão ampliadas em etapas separadas.
+
+Teste integrado: runtime/tests/fase22_semantica_estatica.br verifica o caminho
+positivo e a preservação de chamadas dinâmicas; os arquivos
+fase22_chamada_invalida.br, fase22_parametros_duplicados.br e
+fase22_metodo_duplicado.br verificam rejeições em --check, interpretador e
+compilador BRC1.
+
+A suíte negativa da Fase 22 também inclui `fase22_funcao_duplicada.br` e
+`fase22_classe_duplicada.br` para cobrir nomes repetidos no escopo raiz.
+
+
+## Fase 23: tabela de símbolos e resolução conservadora de chamadas
+
+O analisador semântico agora monta uma tabela de símbolos a partir das
+declarações do arquivo, parâmetros, atribuições, variáveis de iteração,
+contextos, variáveis de captura, imports seletivos e nomes nativos do runtime.
+
+Verificações acrescentadas:
+
+- rejeita chamadas diretas a funções/tarefas/classes/variáveis chamáveis cujo
+  nome não aparece nas declarações, atribuições, imports ou built-ins conhecidos;
+- mantém chamadas a métodos de objetos e chamadas por parâmetros/variáveis
+  dinâmicas fora dessa rejeição;
+- reconhece funções e classes declaradas depois do ponto em que são chamadas;
+- reconhece aliases de imports seletivos como símbolos disponíveis;
+- inclui os built-ins de SQLite, GUI, HTTP, WebSocket e utilitários nativos.
+
+O compilador BRC1 também pré-registra funções, tarefas e classes globais e de
+módulos antes de compilar os corpos. Isso corrige chamadas antecipadas que antes
+eram emitidas como leitura de variável e falhavam em execução.
+
+**Limites:** a resolução é conservadora, não é um verificador completo de cada
+referência de variável. A tabela agrega declarações e escritas do programa para
+evitar falsos positivos em escopos dinâmicos; portanto, ainda não prova que uma
+variável esteja acessível em todos os caminhos lexicais. Métodos de objetos,
+símbolos de propriedades de módulos e exports transitivos não têm resolução
+estática completa. A análise ainda não infere tipos. O comando --check não faz
+análise de fluxo para rejeitar interrompa/prossiga fora de laços: essa rejeição
+continua no interpretador e no compilador.
+
+O BRC1 também ainda não permite usar toda função global nomeada como valor
+passado a outra função em todos os contextos; chamadas diretas e chamadas
+antecipadas são cobertas nesta fase.
+
+Testes integrados: runtime/tests/fase23_tabela_simbolos.br valida chamadas
+antecipadas, função aninhada, import seletivo, built-ins e equivalência fonte /
+BRC1. runtime/tests/fase23_chamada_nao_resolvida.br verifica a rejeição de
+um nome de chamada ausente em --check, interpretador e compilador.
+
+Cobertura adicional da Fase 23: o teste também verifica chamada antecipada a
+classe e a função de módulo. O módulo runtime/tests/modulos/fase23_forward.br
+declara chamarDepois antes de triplicar; ambos são compilados e executados em
+fonte e BRC1.
+
+
+## Fase 24: validação estática do grafo de módulos
+
+O comando `br --check arquivo.br` agora percorre recursivamente as
+dependências declaradas pelo arquivo principal, analisando cada módulo uma
+única vez por caminho canônico. A busca por módulos segue os diretórios
+relativos e pastas `lib` já usados pelo compilador BRC1.
+
+A validação cobre:
+
+- existência e leitura de cada módulo importado;
+- erros de sintaxe e erros semânticos dentro de módulos dependentes;
+- detecção de ciclos de importação, com o caminho do ciclo no diagnóstico;
+- exportação de símbolos seletivos, considerando as declarações globais
+  reconhecidas pelo compilador;
+- colisões de aliases de módulo e de nomes importados seletivamente;
+- quantidade de argumentos em chamadas diretas a funções/tarefas importadas
+  seletivamente, inclusive quando o import usa alias;
+- assinaturas importadas entre módulos dependentes, não apenas no arquivo raiz.
+
+Testes integrados: `fase24_grafo_dependencias.br` valida uma dependência em
+dois níveis, chamadas seletivas com alias e equivalência de saída entre
+interpretador e BRC1. Os casos negativos cobrem módulo ausente, export
+inexistente, aridade incorreta, alias duplicado, colisão de símbolo importado
+e dependência circular.
+
+**Limites:** chamadas por propriedades de módulos (por exemplo,
+`modulo.funcao(...)`) ainda não têm verificação estática de aridade; esta fase
+valida assinaturas de imports seletivos. O verificador não executa módulos nem
+resolve caminhos calculados dinamicamente. A política de exports continua
+limitada aos símbolos globais que o compilador BRC1 reconhece; não há
+reexportação transitiva de imports. Verificação de tipos e análise completa de
+escopo/fluxo continuam fora desta fase.
+
+
+## Fase 25: resolução estática de módulos, classes e métodos
+
+O analisador semântico agora valida acessos com receptor conhecido sem tentar
+adivinhar o tipo de valores dinâmicos.
+
+Para módulos importados com alias, `br --check` verifica se cada propriedade
+acessada está entre os símbolos exportados. Em chamadas de funções/tarefas
+exportadas, também confere a aridade. Construtores de classes exportadas têm
+sua aridade verificada quando declaram um método `construtor`.
+
+Para classes, o analisador coleta os métodos declarados e suas assinaturas.
+Quando uma variável é inicializada por uma classe conhecida, ele valida
+chamadas de método feitas por essa variável, inclusive em funções, dentro de
+métodos por meio de `isto` e através de métodos herdados. Classes importadas
+por alias ou import seletivo também entram nessa resolução. Métodos inexistentes
+em um receptor cujo tipo é conhecido são rejeitados.
+
+A inferência de tipo é intencionalmente conservadora: uma variável só recebe um
+tipo estático quando as atribuições visíveis apontam para a mesma classe
+conhecida. Escritas dinâmicas, tipos conflitantes e parâmetros mantêm o valor
+sem tipo estático; chamadas nesses receptores continuam dinâmicas.
+
+Foi corrigido também um uso de `unique_ptr` após `std::move` no parser de
+chamadas naturais como `objeto.metodo argumento`. Essa forma agora produz um
+nó de chamada de método válido, sem acesso ao ponteiro movido.
+
+Testes integrados: `fase25_resolucao_metodos.br` cobre propriedades e funções
+de módulo, classe importada por alias e por import seletivo, construtor,
+métodos com parênteses, chamada natural, variáveis locais, `isto` e herança.
+`fase25_chamada_dinamica.br` protege chamadas em receptores/aliases sombreados.
+Os negativos verificam propriedade não exportada, aridade de função exportada,
+método ausente, aridade de método em escopo global/local e por `isto`, além
+de aridade de construtores importados por alias e por import seletivo.
+
+**Limites:** não há inferência geral de tipos, análise de união de tipos ou
+análise de fluxo por caminho. Chamadas em receptores sem tipo único comprovado,
+chamadas obtidas por retorno de função e propriedades calculadas continuam
+dinâmicas. Para classes importadas, a resolução da herança é limitada aos
+metadados estáticos disponíveis no módulo importado.
+
+A cobertura negativa também verifica aridade de chamadas na sintaxe natural
+`objeto.metodo argumento` e de construtores de classes locais, além dos
+construtores exportados/importados.
+
+
+## Fase 26: análise de fluxo e inferência conservadora de retornos
+
+A análise semântica passou a acompanhar os tipos conhecidos na ordem das
+instruções, em vez de reunir todas as atribuições de um escopo como se
+ocorressem simultaneamente.
+
+Nas condicionais, o tipo de uma variável só sobrevive à mesclagem quando os
+ramos convergem para a mesma classe conhecida. Sem `senao`, o ramo que não
+executa é considerado. Em laços, o analisador considera a possibilidade de
+zero iterações; portanto, uma atribuição exclusiva do corpo não se torna um
+tipo garantido depois do laço. `para cada`, `conte`, blocos de contexto e
+`tente/capture` também recebem tratamento conservador. Em `escolha/caso`,
+variáveis escritas nos casos perdem a inferência, evitando escolher uma
+assinatura sem prova de convergência.
+
+A análise sequencial é aplicada a escopos globais e corpos de funções/métodos.
+Parâmetros e variáveis locais começam sem tipo estático e passam a ser
+reconhecidos após uma atribuição comprovável. Chamadas anteriores à atribuição
+não recebem retroativamente o tipo que só aparece mais tarde.
+
+O analisador também infere o tipo de retorno de funções/tarefas locais quando
+todos os caminhos de retorno reconhecidos devolvem instâncias da mesma classe
+e o corpo garante retorno. Passes sucessivos permitem reconhecer funções que
+devolvem outra fábrica declarada mais adiante. Metadados de módulos propagam
+retornos diretos de classes exportadas, tanto em imports por alias quanto em
+imports seletivos; o verificador então valida métodos do objeto retornado.
+
+Testes integrados: `fase26_fluxo_retorno.br` verifica fábricas diretas,
+encadeadas e retornos iguais nos dois ramos. `fase26_retorno_modulo.br`
+verifica fábricas exportadas por módulo, importadas por alias e seletivamente.
+Casos adicionais cobrem ramos com classes diferentes, laços possivelmente
+vazios e funções sem retorno garantido; esses casos continuam dinâmicos.
+Os negativos verificam aridade após mesclagem de ramos, em escopo local,
+após laço, em retorno de módulo e em função com retornos iguais nos dois ramos.
+
+**Limites:** não há inferência de união de tipos, análise completa de
+alcançabilidade/terminação, narrowing por condições booleanas ou fluxo
+interprocedural geral. A inferência de retorno de funções locais cobre
+construtores de classes conhecidos e cadeias resolvíveis no próprio escopo.
+Nos módulos, o metadado exportado cobre retornos diretos de classes locais;
+retornos de métodos, funções importadas encadeadas dentro de outro módulo e
+caminhos de retorno não comprovados continuam sem tipo estático. Chamadas
+dinâmicas legítimas permanecem aceitas.
+
+
+## Fase 27: contratos opcionais de tipos estruturados
+
+A linguagem agora aceita anotações opcionais nas assinaturas de funções e tarefas:
+
+```br
+funcao resumir recebendo idade: inteiro, nomes: lista<texto> retorna texto
+    devolva nomes[0]
+fim
+
+funcao validar recebendo pessoa: registro{nome: texto, idade: inteiro} retorna booleano
+    devolva verdadeiro
+fim
+```
+
+O analisador valida nomes de tipos, compatibilidade de argumentos e valores
+retornados, além de exigir retorno em todos os caminhos quando a função declara
+um tipo de retorno. Os tipos primitivos incluem `inteiro`, `decimal`, `texto`,
+`booleano` e `nulo`; listas aceitam tipos de elemento aninhados, e registros
+podem declarar campos obrigatórios com seus tipos. Uma atribuição inteira pode
+ser promovida para decimal. Registros são verificados estruturalmente: os campos
+exigidos precisam existir e ter valores compatíveis.
+
+A inferência de expressões reconhece literais, listas homogêneas, registros,
+variáveis anotadas, indexação de listas e operações aritméticas/lógicas simples.
+O runtime e o bytecode continuam executando os mesmos valores dinâmicos: as
+anotações são contratos estáticos e não impõem conversões silenciosas.
+
+Testes: `fase27_tipos_estruturados.br` cobre argumentos escalares, listas,
+registros, promoção inteiro-decimal e retorno. Os negativos cobrem argumentos
+incompatíveis, elementos de listas, campos ausentes, retorno incompatível,
+retorno não garantido e tipos desconhecidos. O CI compara a saída do
+interpretador e do BRC1 e verifica a rejeição dos seis casos inválidos.
+
+**Limites:** esta fase não adiciona inferência global completa, narrowing por
+condições, tipos de união, genéricos arbitrários, nem contratos de método ou de
+função importada entre módulos. Expressões cuja natureza não é comprovável
+continuam como `qualquer` e não são rejeitadas por suposição. As anotações são
+opcionais; código sem anotações mantém o comportamento dinâmico existente.
+
+O sufixo `?` também declara um tipo opcional, permitindo o valor `nulo` ou
+qualquer valor compatível com o tipo-base (por exemplo, `inteiro?`).
+
+
+## Fase 28: contratos de métodos, propriedades e módulos
+
+Os contratos opcionais da Fase 27 foram estendidos às funções e tarefas de
+classes e às funções/classes exportadas por módulos. Parâmetros e retornos
+anotados em métodos agora são verificados em chamadas locais, chamadas por
+propriedade e chamadas em objetos retornados por métodos com retorno conhecido.
+A verificação também percorre a herança disponível nos metadados estáticos.
+
+O tipo de propriedades de instâncias é inferido conservadoramente quando o
+construtor faz atribuições simples a isto.propriedade, usando literais ou
+parâmetros anotados. Leituras dessas propriedades propagam o tipo; atribuições
+posteriores incompatíveis são rejeitadas quando o receptor e o campo são
+conhecidos. Escritas em condicionais, laços e blocos de captura não estabelecem
+um tipo garantido. Campos com inicialização conflitante ou dinâmica continuam
+sem contrato inferido.
+
+O grafo de módulos agora exporta assinaturas completas de funções e métodos,
+incluindo aridade, tipos de parâmetros e tipo de retorno. O verificador aplica
+esses contratos em imports por alias e seletivos, além de preservar os
+metadados de construtores, métodos e propriedades de classes exportadas.
+
+Testes: fase28_classes_metodos_modulos.br cobre método local, método que
+retorna valor, leitura de propriedade inicializada, função de módulo por alias,
+função seletiva, classe exportada por alias, construtor e método importados.
+fase28_chamada_dinamica.br protege a compatibilidade com chamadas não
+comprovadas estaticamente. Os casos negativos cobrem argumento e retorno de
+métodos, atribuição de propriedade, construtores e funções exportadas por alias
+e por import seletivo. O CI compara interpretador e BRC1 nos programas
+positivos e exige rejeição dos programas inválidos.
+
+**Limites:** a inferência de campos cobre apenas inicializações simples e
+comprováveis no construtor. Não há narrowing de fluxo, contratos de propriedades
+explicitamente declaradas fora do construtor, validação completa de tipos de
+classes entre módulos distintos nem inferência universal de retornos dinâmicos.
+Métodos e funções sem anotações preservam a resolução dinâmica existente.

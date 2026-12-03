@@ -1,0 +1,8 @@
+classe Caixa
+    funcao atualizar recebendo valor: inteiro retorna inteiro
+        devolva valor
+    fim
+fim
+
+caixa é Caixa()
+resultado é caixa.atualizar("invalido")

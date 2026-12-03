@@ -1,0 +1,4 @@
+importar "fase24_ciclo_a" como moduloA
+funcao b recebendo valor
+    devolva valor
+fim

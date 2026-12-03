@@ -1,0 +1,15 @@
+classe Documento
+    funcao abrir recebendo codigo
+        devolva codigo
+    fim
+fim
+
+documento é Documento()
+
+se verdadeiro entao
+    documento é Documento()
+senao
+    documento é Documento()
+fim
+
+mostre documento.abrir(42)

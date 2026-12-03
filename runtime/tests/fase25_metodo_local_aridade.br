@@ -1,0 +1,10 @@
+classe CalculadoraLocal
+    funcao somar recebendo a e b
+        devolva a + b
+    fim
+fim
+
+funcao testarLocal
+    calculadora é CalculadoraLocal()
+    devolva calculadora.somar(5)
+fim

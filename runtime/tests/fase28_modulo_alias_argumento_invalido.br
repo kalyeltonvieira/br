@@ -1,0 +1,2 @@
+importar "modulos/fase28_api.br" como api
+resultado é api.normalizar("texto")

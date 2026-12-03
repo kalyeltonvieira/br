@@ -184,7 +184,11 @@ jobs:
           grep -F "Fase 17: coleta de ciclos aprovada" source-fase17.out
           grep -F "Fase 17: coleta de ciclos aprovada" bytecode-fase17.out
 
+<<<<<<< Updated upstream
           for fase in 18 19 20 21 22 23 24 25 26 27 28 29; do
+=======
+          for fase in 18 19 20 21; do
+>>>>>>> Stashed changes
             case "$fase" in
               18) arquivo="fase18_semantica_valor.br"; marcador="Fase 18: semantica de valor preservada" ;;
               19) arquivo="fase19_cow_closure_roots.br"; marcador="Fase 19: raiz externa de buffer COW preservada" ;;
@@ -207,6 +211,7 @@ jobs:
             grep -F "$marcador" "bytecode-fase$fase.out"
           done
 
+<<<<<<< Updated upstream
       - name: Executar corpora oficiais de conformidade Unicode 18
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra runtime/tests/unicode18_conformance.cpp -o build/unicode18_conformance
@@ -218,6 +223,138 @@ jobs:
           g++ -std=c++17 -O2 -Wall -Wextra runtime/tests/linebreak_conformance.cpp -o build/linebreak_conformance
           ./build/linebreak_conformance runtime/tests/unicode18/LineBreakTest.txt
 
+=======
+          # Fase 22: análise semântica estática e rejeição consistente em source/BRC1.
+          ./bin/br --check runtime/tests/fase22_semantica_estatica.br
+          ./bin/br --quiet runtime/tests/fase22_semantica_estatica.br > source-fase22.out
+          ./bin/br compilar runtime/tests/fase22_semantica_estatica.br -o build/fase22_semantica_estatica.brc
+          ./bin/br --quiet build/fase22_semantica_estatica.brc > bytecode-fase22.out
+          diff -u source-fase22.out bytecode-fase22.out
+          grep -F "Fase 22: semantica estatica aprovada" source-fase22.out
+          for arquivo in fase22_chamada_invalida.br fase22_parametros_duplicados.br fase22_metodo_duplicado.br fase22_funcao_duplicada.br fase22_classe_duplicada.br; do
+            if ./bin/br --check "runtime/tests/$arquivo" > "semantica-$arquivo.out" 2>&1; then
+              echo "O --check aceitou programa semanticamente inválido: $arquivo" >&2
+              exit 1
+            fi
+            if ./bin/br --quiet "runtime/tests/$arquivo" > /dev/null 2>&1; then
+              echo "O interpretador aceitou programa semanticamente inválido: $arquivo" >&2
+              exit 1
+            fi
+            if ./bin/br compilar "runtime/tests/$arquivo" -o build/semantica-invalida.brc > /dev/null 2>&1; then
+              echo "O compilador BRC1 aceitou programa semanticamente inválido: $arquivo" >&2
+              exit 1
+            fi
+          done
+
+          # Fase 23: resolução conservadora de símbolos e pré-declaração BRC1.
+          ./bin/br --check runtime/tests/fase23_tabela_simbolos.br
+          ./bin/br --quiet runtime/tests/fase23_tabela_simbolos.br > source-fase23.out
+          ./bin/br compilar runtime/tests/fase23_tabela_simbolos.br -o build/fase23_tabela_simbolos.brc
+          ./bin/br --quiet build/fase23_tabela_simbolos.brc > bytecode-fase23.out
+          diff -u source-fase23.out bytecode-fase23.out
+          grep -F "Fase 23: tabela de simbolos aprovada" source-fase23.out
+          for arquivo in fase23_chamada_nao_resolvida.br; do
+            if ./bin/br --check "runtime/tests/$arquivo" > "semantica-$arquivo.out" 2>&1; then
+              echo "O --check aceitou chamada não resolvida: $arquivo" >&2
+              exit 1
+            fi
+            if ./bin/br --quiet "runtime/tests/$arquivo" > /dev/null 2>&1; then
+              echo "O interpretador aceitou chamada não resolvida: $arquivo" >&2
+              exit 1
+            fi
+            if ./bin/br compilar "runtime/tests/$arquivo" -o build/semantica-invalida.brc > /dev/null 2>&1; then
+              echo "O compilador BRC1 aceitou chamada não resolvida: $arquivo" >&2
+              exit 1
+            fi
+          done
+
+          # Fase 24: validação recursiva do grafo de módulos.
+          ./bin/br --check runtime/tests/fase24_grafo_dependencias.br
+          ./bin/br --check runtime/tests/fase24_sombreamento_importado.br
+          ./bin/br --quiet runtime/tests/fase24_grafo_dependencias.br > source-fase24.out
+          ./bin/br compilar runtime/tests/fase24_grafo_dependencias.br -o build/fase24_grafo_dependencias.brc
+          ./bin/br --quiet build/fase24_grafo_dependencias.brc > bytecode-fase24.out
+          diff -u source-fase24.out bytecode-fase24.out
+          grep -F "Fase 24: grafo de dependencias aprovado" source-fase24.out
+          for arquivo in fase24_modulo_ausente.br fase24_export_nao_encontrado.br fase24_aridade_importada.br fase24_aridade_transitiva.br fase24_alias_duplicado.br fase24_simbolo_importado_duplicado.br fase24_ciclo.br; do
+            if ./bin/br --check "runtime/tests/$arquivo" > "dependencia-$arquivo.out" 2>&1; then
+              echo "O --check aceitou dependência inválida: $arquivo" >&2
+              exit 1
+            fi
+          done
+
+          # Fase 25: resolução de propriedades exportadas, classes e métodos.
+          ./bin/br --check runtime/tests/fase25_resolucao_metodos.br
+          ./bin/br --check runtime/tests/fase25_chamada_dinamica.br
+          ./bin/br --quiet runtime/tests/fase25_resolucao_metodos.br > source-fase25.out
+          ./bin/br compilar runtime/tests/fase25_resolucao_metodos.br -o build/fase25_resolucao_metodos.brc
+          ./bin/br --quiet build/fase25_resolucao_metodos.brc > bytecode-fase25.out
+          diff -u source-fase25.out bytecode-fase25.out
+          grep -F "Fase 25: resolucao de modulos e metodos aprovada" source-fase25.out
+          ./bin/br --quiet runtime/tests/fase25_chamada_dinamica.br > source-fase25-dinamico.out
+          ./bin/br compilar runtime/tests/fase25_chamada_dinamica.br -o build/fase25_chamada_dinamica.brc
+          ./bin/br --quiet build/fase25_chamada_dinamica.brc > bytecode-fase25-dinamico.out
+          diff -u source-fase25-dinamico.out bytecode-fase25-dinamico.out
+          for arquivo in fase25_propriedade_modulo_inexistente.br fase25_funcao_modulo_aridade.br fase25_classe_metodo_aridade.br fase25_metodo_inexistente.br fase25_construtor_modulo_aridade.br fase25_construtor_seletivo_aridade.br fase25_metodo_isto_aridade.br fase25_metodo_local_aridade.br fase25_metodo_natural_aridade.br fase25_construtor_local_aridade.br; do
+            if ./bin/br --check "runtime/tests/$arquivo" > "resolucao-$arquivo.out" 2>&1; then
+              echo "O --check aceitou chamada/propriedade inválida: $arquivo" >&2
+              exit 1
+            fi
+          done
+
+          # Fase 26: fluxo conservador e inferência de retornos de objetos.
+          ./bin/br --check runtime/tests/fase26_fluxo_retorno.br
+          ./bin/br --check runtime/tests/fase26_fluxo_ramos_mesmo_tipo.br
+          ./bin/br --quiet runtime/tests/fase26_fluxo_retorno.br > source-fase26-retorno.out
+          ./bin/br compilar runtime/tests/fase26_fluxo_retorno.br -o build/fase26_fluxo_retorno.brc
+          ./bin/br --quiet build/fase26_fluxo_retorno.brc > bytecode-fase26-retorno.out
+          diff -u source-fase26-retorno.out bytecode-fase26-retorno.out
+          ./bin/br --quiet runtime/tests/fase26_retorno_modulo.br > source-fase26-modulo.out
+          ./bin/br compilar runtime/tests/fase26_retorno_modulo.br -o build/fase26_retorno_modulo.brc
+          ./bin/br --quiet build/fase26_retorno_modulo.brc > bytecode-fase26-modulo.out
+          diff -u source-fase26-modulo.out bytecode-fase26-modulo.out
+          for arquivo in fase26_fluxo_ramos_divergentes.br fase26_fluxo_laco_dinamico.br fase26_retorno_misto_dinamico.br fase26_retorno_sem_caminho_completo.br; do
+            ./bin/br --check "runtime/tests/$arquivo"
+          done
+          for arquivo in fase26_fluxo_aridade_invalida.br fase26_fluxo_local_aridade_invalida.br fase26_fluxo_laco_invalido.br fase26_retorno_modulo_alias_aridade.br fase26_retorno_modulo_seletivo_aridade.br fase26_retorno_ramos_iguais_aridade.br; do
+            if ./bin/br --check "runtime/tests/$arquivo" > "fluxo-$arquivo.out" 2>&1; then
+              echo "O --check aceitou fluxo/tipo inválido: $arquivo" >&2
+              exit 1
+            fi
+          done
+          # Fase 27: contratos opcionais de tipos escalares e compostos.
+          ./bin/br --check runtime/tests/fase27_tipos_estruturados.br
+          ./bin/br --quiet runtime/tests/fase27_tipos_estruturados.br > source-fase27.out
+          ./bin/br compilar runtime/tests/fase27_tipos_estruturados.br -o build/fase27_tipos_estruturados.brc
+          ./bin/br --quiet build/fase27_tipos_estruturados.brc > bytecode-fase27.out
+          diff -u source-fase27.out bytecode-fase27.out
+          grep -F "Fase 27: tipos estruturados aprovados" source-fase27.out
+          for arquivo in fase27_argumento_tipo_invalido.br fase27_lista_elemento_invalido.br fase27_registro_incompativel.br fase27_registro_campo_invalido.br fase27_retorno_tipo_invalido.br fase27_retorno_incompleto.br fase27_tipo_desconhecido.br; do
+            if ./bin/br --check "runtime/tests/$arquivo" > "tipos-$arquivo.out" 2>&1; then
+              echo "O --check aceitou contrato de tipo inválido: $arquivo" >&2
+              exit 1
+            fi
+          done
+          # Fase 28: contratos de métodos, propriedades e metadados de módulos.
+          ./bin/br --check runtime/tests/fase28_classes_metodos_modulos.br
+          ./bin/br --check runtime/tests/fase28_chamada_dinamica.br
+          ./bin/br --quiet runtime/tests/fase28_classes_metodos_modulos.br > source-fase28.out
+          ./bin/br compilar runtime/tests/fase28_classes_metodos_modulos.br -o build/fase28_classes_metodos_modulos.brc
+          ./bin/br --quiet build/fase28_classes_metodos_modulos.brc > bytecode-fase28.out
+          diff -u source-fase28.out bytecode-fase28.out
+          grep -F "Fase 28: contratos de classes e módulos aprovados" source-fase28.out
+          ./bin/br --quiet runtime/tests/fase28_chamada_dinamica.br > source-fase28-dinamico.out
+          ./bin/br compilar runtime/tests/fase28_chamada_dinamica.br -o build/fase28_chamada_dinamica.brc
+          ./bin/br --quiet build/fase28_chamada_dinamica.brc > bytecode-fase28-dinamico.out
+          diff -u source-fase28-dinamico.out bytecode-fase28-dinamico.out
+          grep -F "Fase 28: chamadas dinâmicas preservadas" source-fase28-dinamico.out
+          for arquivo in fase28_metodo_argumento_invalido.br fase28_metodo_retorno_invalido.br fase28_propriedade_atribuicao_invalida.br fase28_modulo_alias_argumento_invalido.br fase28_modulo_seletivo_argumento_invalido.br fase28_modulo_metodo_argumento_invalido.br fase28_construtor_argumento_invalido.br fase28_modulo_construtor_argumento_invalido.br; do
+            if ./bin/br --check "runtime/tests/$arquivo" > "contrato-$arquivo.out" 2>&1; then
+              echo "O --check aceitou contrato inválido na Fase 28: $arquivo" >&2
+              exit 1
+            fi
+          done
+>>>>>>> Stashed changes
   runtime-nativo-windows:
     runs-on: windows-latest
     steps:
@@ -506,6 +643,7 @@ jobs:
             if ($sourceCOWTexto -notmatch [regex]::Escape($fase.Marcador)) { throw "O teste interpretado da Fase $numero não concluiu" }
             if ($bytecodeCOWTexto -notmatch [regex]::Escape($fase.Marcador)) { throw "O teste BRC1 da Fase $numero não concluiu" }
           }
+<<<<<<< Updated upstream
       - name: Executar corpora oficiais de conformidade Unicode 18
         shell: pwsh
         run: |
@@ -525,3 +663,246 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar o harness Line Break Unicode 18" }
           & .\build\linebreak_conformance.exe runtime\tests\unicode18\LineBreakTest.txt
           if ($LASTEXITCODE -ne 0) { throw "O corpus oficial Line Break Unicode 18 falhou" }
+=======
+
+          # Fase 22: análise semântica estática.
+          $checkFase22 = & .\bin\br.exe --check runtime\tests\fase22_semantica_estatica.br
+          if ($LASTEXITCODE -ne 0) { throw "Validação semântica da Fase 22 falhou" }
+          $sourceFase22 = & .\bin\br.exe --quiet runtime\tests\fase22_semantica_estatica.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 22 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase22_semantica_estatica.br -o build\fase22_semantica_estatica.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 22 falhou" }
+          $bytecodeFase22 = & .\bin\br.exe --quiet build\fase22_semantica_estatica.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 22 falhou" }
+          $sourceFase22Texto = [string]::Join([Environment]::NewLine, @($sourceFase22 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase22Texto = [string]::Join([Environment]::NewLine, @($bytecodeFase22 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase22Texto -cne $bytecodeFase22Texto) { throw "A saída da Fase 22 BR e BRC1 divergiu" }
+          if ($sourceFase22Texto -notmatch "Fase 22: semantica estatica aprovada") { throw "O teste interpretado da Fase 22 não concluiu" }
+
+          foreach ($arquivoSemantico in @("fase22_chamada_invalida.br", "fase22_parametros_duplicados.br", "fase22_metodo_duplicado.br", "fase22_funcao_duplicada.br", "fase22_classe_duplicada.br")) {
+            $caminhoSemantico = "runtime\tests\$arquivoSemantico"
+            & .\bin\br.exe --check $caminhoSemantico > $null 2> $null
+            $exitCheckSemantico = $LASTEXITCODE
+            & .\bin\br.exe --quiet $caminhoSemantico > $null 2> $null
+            $exitFonteSemantica = $LASTEXITCODE
+            & .\bin\br.exe compilar $caminhoSemantico -o build\semantica-invalida.brc > $null 2> $null
+            $exitCompiladorSemantico = $LASTEXITCODE
+            if ($exitCheckSemantico -eq 0 -or $exitFonteSemantica -eq 0 -or $exitCompiladorSemantico -eq 0) {
+              throw "Um caminho aceitou código semanticamente inválido: $arquivoSemantico"
+            }
+          }
+
+          # Fase 23: tabela de símbolos e resolução de chamadas diretas.
+          $checkFase23 = & .\bin\br.exe --check runtime\tests\fase23_tabela_simbolos.br
+          if ($LASTEXITCODE -ne 0) { throw "Validação de símbolos da Fase 23 falhou" }
+          $sourceFase23 = & .\bin\br.exe --quiet runtime\tests\fase23_tabela_simbolos.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 23 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase23_tabela_simbolos.br -o build\fase23_tabela_simbolos.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 23 falhou" }
+          $bytecodeFase23 = & .\bin\br.exe --quiet build\fase23_tabela_simbolos.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 23 falhou" }
+          $sourceFase23Texto = [string]::Join([Environment]::NewLine, @($sourceFase23 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase23Texto = [string]::Join([Environment]::NewLine, @($bytecodeFase23 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase23Texto -cne $bytecodeFase23Texto) { throw "A saída da Fase 23 BR e BRC1 divergiu" }
+          if ($sourceFase23Texto -notmatch "Fase 23: tabela de simbolos aprovada") { throw "O teste da Fase 23 não concluiu" }
+
+          $caminhoNaoResolvido = "runtime\tests\fase23_chamada_nao_resolvida.br"
+          & .\bin\br.exe --check $caminhoNaoResolvido > $null 2> $null
+          $exitCheckNaoResolvido = $LASTEXITCODE
+          & .\bin\br.exe --quiet $caminhoNaoResolvido > $null 2> $null
+          $exitFonteNaoResolvido = $LASTEXITCODE
+          & .\bin\br.exe compilar $caminhoNaoResolvido -o build\chamada-nao-resolvida.brc > $null 2> $null
+          $exitBRCNaoResolvido = $LASTEXITCODE
+          if ($exitCheckNaoResolvido -eq 0 -or $exitFonteNaoResolvido -eq 0 -or $exitBRCNaoResolvido -eq 0) {
+            throw "Uma chamada direta não resolvida foi aceita pela Fase 23"
+          }
+
+          # Fase 24: análise recursiva de imports, exports e assinaturas seletivas.
+          $checkFase24 = & .\bin\br.exe --check runtime\tests\fase24_grafo_dependencias.br
+          $exitCheckFase24 = $LASTEXITCODE
+          & .\bin\br.exe --check runtime\tests\fase24_sombreamento_importado.br
+          if ($LASTEXITCODE -ne 0) { throw "Sombreamento de import local foi rejeitado incorretamente" }
+          if ($exitCheckFase24 -ne 0) { throw "Validação do grafo de módulos da Fase 24 falhou" }
+          $sourceFase24 = & .\bin\br.exe --quiet runtime\tests\fase24_grafo_dependencias.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 24 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase24_grafo_dependencias.br -o build\fase24_grafo_dependencias.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 24 falhou" }
+          $bytecodeFase24 = & .\bin\br.exe --quiet build\fase24_grafo_dependencias.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 24 falhou" }
+          $sourceFase24Texto = [string]::Join([Environment]::NewLine, @($sourceFase24 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase24Texto = [string]::Join([Environment]::NewLine, @($bytecodeFase24 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase24Texto -cne $bytecodeFase24Texto) { throw "A saída da Fase 24 BR e BRC1 divergiu" }
+          if ($sourceFase24Texto -notmatch "Fase 24: grafo de dependencias aprovado") { throw "O teste da Fase 24 não concluiu" }
+
+          $invalidosFase24 = @(
+            "fase24_modulo_ausente.br",
+            "fase24_export_nao_encontrado.br",
+            "fase24_aridade_importada.br",
+            "fase24_aridade_transitiva.br",
+            "fase24_alias_duplicado.br",
+            "fase24_simbolo_importado_duplicado.br",
+            "fase24_ciclo.br"
+          )
+          foreach ($arquivoFase24 in $invalidosFase24) {
+            & .\bin\br.exe --check "runtime\tests\$arquivoFase24" > $null 2> $null
+            if ($LASTEXITCODE -eq 0) { throw "O --check aceitou dependência inválida: $arquivoFase24" }
+          }
+
+          # Fase 25: resolução de símbolos exportados, classes e métodos.
+          $checkFase25 = & .\bin\br.exe --check runtime\tests\fase25_resolucao_metodos.br
+          if ($LASTEXITCODE -ne 0) { throw "Validação de módulos e métodos da Fase 25 falhou" }
+          & .\bin\br.exe --check runtime\tests\fase25_chamada_dinamica.br
+          if ($LASTEXITCODE -ne 0) { throw "Chamada dinâmica legítima foi rejeitada pela Fase 25" }
+
+          $sourceFase25 = & .\bin\br.exe --quiet runtime\tests\fase25_resolucao_metodos.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 25 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase25_resolucao_metodos.br -o build\fase25_resolucao_metodos.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 25 falhou" }
+          $bytecodeFase25 = & .\bin\br.exe --quiet build\fase25_resolucao_metodos.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 25 falhou" }
+          $sourceFase25Texto = [string]::Join([Environment]::NewLine, @($sourceFase25 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase25Texto = [string]::Join([Environment]::NewLine, @($bytecodeFase25 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase25Texto -cne $bytecodeFase25Texto) { throw "A saída da Fase 25 BR e BRC1 divergiu" }
+          if ($sourceFase25Texto -notmatch "Fase 25: resolucao de modulos e metodos aprovada") { throw "O teste da Fase 25 não concluiu" }
+
+          $sourceFase25Dinamica = & .\bin\br.exe --quiet runtime\tests\fase25_chamada_dinamica.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução de chamadas dinâmicas da Fase 25 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase25_chamada_dinamica.br -o build\fase25_chamada_dinamica.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 de chamadas dinâmicas falhou" }
+          $bytecodeFase25Dinamica = & .\bin\br.exe --quiet build\fase25_chamada_dinamica.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 de chamadas dinâmicas falhou" }
+          $sourceFase25DinamicaTexto = [string]::Join([Environment]::NewLine, @($sourceFase25Dinamica | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase25DinamicaTexto = [string]::Join([Environment]::NewLine, @($bytecodeFase25Dinamica | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase25DinamicaTexto -cne $bytecodeFase25DinamicaTexto) { throw "A saída dinâmica da Fase 25 BR e BRC1 divergiu" }
+
+          $invalidosFase25 = @(
+            "fase25_propriedade_modulo_inexistente.br",
+            "fase25_funcao_modulo_aridade.br",
+            "fase25_classe_metodo_aridade.br",
+            "fase25_metodo_inexistente.br",
+            "fase25_construtor_modulo_aridade.br",
+            "fase25_construtor_seletivo_aridade.br",
+            "fase25_metodo_isto_aridade.br",
+            "fase25_metodo_local_aridade.br",
+            "fase25_metodo_natural_aridade.br",
+            "fase25_construtor_local_aridade.br"
+          )
+          foreach ($arquivoFase25 in $invalidosFase25) {
+            & .\bin\br.exe --check "runtime\tests\$arquivoFase25" > $null 2> $null
+            if ($LASTEXITCODE -eq 0) { throw "O --check aceitou chamada/propriedade inválida: $arquivoFase25" }
+          }
+
+          # Fase 26: análise de fluxo, mesclagem de ramos e retornos de fábricas.
+          $positivosFase26 = @(
+            "fase26_fluxo_retorno.br",
+            "fase26_fluxo_ramos_mesmo_tipo.br",
+            "fase26_fluxo_ramos_divergentes.br",
+            "fase26_fluxo_laco_dinamico.br",
+            "fase26_retorno_misto_dinamico.br",
+            "fase26_retorno_modulo.br",
+            "fase26_retorno_sem_caminho_completo.br"
+          )
+          foreach ($arquivoFase26 in $positivosFase26) {
+            & .\bin\br.exe --check "runtime\tests\$arquivoFase26" > $null 2> $null
+            if ($LASTEXITCODE -ne 0) { throw "Programa válido rejeitado na Fase 26: $arquivoFase26" }
+          }
+
+          $sourceFase26 = & .\bin\br.exe --quiet runtime\tests\fase26_fluxo_retorno.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 26 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase26_fluxo_retorno.br -o build\fase26_fluxo_retorno.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 26 falhou" }
+          $bytecodeFase26 = & .\bin\br.exe --quiet build\fase26_fluxo_retorno.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 26 falhou" }
+          $sourceFase26Texto = [string]::Join([Environment]::NewLine, @($sourceFase26 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase26Texto = [string]::Join([Environment]::NewLine, @($bytecodeFase26 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase26Texto -cne $bytecodeFase26Texto) { throw "A saída BR e BRC1 da Fase 26 divergiu" }
+
+          $sourceFase26Modulo = & .\bin\br.exe --quiet runtime\tests\fase26_retorno_modulo.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada de retorno de módulo falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase26_retorno_modulo.br -o build\fase26_retorno_modulo.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 de retorno de módulo falhou" }
+          $bytecodeFase26Modulo = & .\bin\br.exe --quiet build\fase26_retorno_modulo.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 de retorno de módulo falhou" }
+          $sourceFase26ModuloTexto = [string]::Join([Environment]::NewLine, @($sourceFase26Modulo | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase26ModuloTexto = [string]::Join([Environment]::NewLine, @($bytecodeFase26Modulo | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase26ModuloTexto -cne $bytecodeFase26ModuloTexto) { throw "A saída de retorno de módulo BR/BRC1 divergiu" }
+
+          $invalidosFase26 = @(
+            "fase26_fluxo_aridade_invalida.br",
+            "fase26_fluxo_local_aridade_invalida.br",
+            "fase26_fluxo_laco_invalido.br",
+            "fase26_retorno_modulo_alias_aridade.br",
+            "fase26_retorno_modulo_seletivo_aridade.br",
+            "fase26_retorno_ramos_iguais_aridade.br"
+          )
+          foreach ($arquivoFase26 in $invalidosFase26) {
+            & .\bin\br.exe --check "runtime\tests\$arquivoFase26" > $null 2> $null
+            if ($LASTEXITCODE -eq 0) { throw "O --check aceitou fluxo/tipo inválido: $arquivoFase26" }
+          }
+
+          # Fase 27: contratos opcionais de tipos escalares e compostos.
+          & .\bin\br.exe --check runtime\tests\fase27_tipos_estruturados.br
+          if ($LASTEXITCODE -ne 0) { throw "Teste positivo de tipos estruturados da Fase 27 falhou" }
+          $sourceFase27 = & .\bin\br.exe --quiet runtime\tests\fase27_tipos_estruturados.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 27 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase27_tipos_estruturados.br -o build\fase27_tipos_estruturados.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 27 falhou" }
+          $bytecodeFase27 = & .\bin\br.exe --quiet build\fase27_tipos_estruturados.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 27 falhou" }
+          $sourceFase27Texto = [string]::Join([Environment]::NewLine, @($sourceFase27 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase27Texto = [string]::Join([Environment]::NewLine, @($bytecodeFase27 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase27Texto -cne $bytecodeFase27Texto) { throw "A saída BR e BRC1 da Fase 27 divergiu" }
+          if ($sourceFase27Texto -notmatch "Fase 27: tipos estruturados aprovados") { throw "Teste positivo da Fase 27 não concluiu" }
+          $invalidosFase27 = @(
+            "fase27_argumento_tipo_invalido.br",
+            "fase27_lista_elemento_invalido.br",
+            "fase27_registro_incompativel.br",
+            "fase27_registro_campo_invalido.br",
+            "fase27_retorno_tipo_invalido.br",
+            "fase27_retorno_incompleto.br",
+            "fase27_tipo_desconhecido.br"
+          )
+          foreach ($arquivoFase27 in $invalidosFase27) {
+            & .\bin\br.exe --check "runtime\tests\$arquivoFase27" > $null 2> $null
+            if ($LASTEXITCODE -eq 0) { throw "O --check aceitou contrato de tipo inválido: $arquivoFase27" }
+          }
+
+          # Fase 28: contratos de métodos, propriedades e módulos.
+          & .\bin\br.exe --check runtime\tests\fase28_classes_metodos_modulos.br
+          if ($LASTEXITCODE -ne 0) { throw "Teste positivo da Fase 28 falhou" }
+          & .\bin\br.exe --check runtime\tests\fase28_chamada_dinamica.br
+          if ($LASTEXITCODE -ne 0) { throw "Chamadas dinâmicas legítimas foram rejeitadas na Fase 28" }
+          $sourceFase28 = & .\bin\br.exe --quiet runtime\tests\fase28_classes_metodos_modulos.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 28 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase28_classes_metodos_modulos.br -o build\fase28_classes_metodos_modulos.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 28 falhou" }
+          $bytecodeFase28 = & .\bin\br.exe --quiet build\fase28_classes_metodos_modulos.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 28 falhou" }
+          $sourceFase28Texto = [string]::Join([Environment]::NewLine, @($sourceFase28 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase28Texto = [string]::Join([Environment]::NewLine, @($bytecodeFase28 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase28Texto -cne $bytecodeFase28Texto) { throw "A saída BR e BRC1 da Fase 28 divergiu" }
+          if ($sourceFase28Texto -notmatch "Fase 28: contratos de classes e módulos aprovados") { throw "O teste positivo da Fase 28 não concluiu" }
+          $sourceFase28Dinamica = & .\bin\br.exe --quiet runtime\tests\fase28_chamada_dinamica.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução de chamadas dinâmicas da Fase 28 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase28_chamada_dinamica.br -o build\fase28_chamada_dinamica.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 de chamadas dinâmicas da Fase 28 falhou" }
+          $bytecodeFase28Dinamica = & .\bin\br.exe --quiet build\fase28_chamada_dinamica.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 de chamadas dinâmicas da Fase 28 falhou" }
+          $sourceFase28DinamicaTexto = [string]::Join([Environment]::NewLine, @($sourceFase28Dinamica | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase28DinamicaTexto = [string]::Join([Environment]::NewLine, @($bytecodeFase28Dinamica | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase28DinamicaTexto -cne $bytecodeFase28DinamicaTexto) { throw "A saída dinâmica BR/BRC1 da Fase 28 divergiu" }
+          $invalidosFase28 = @(
+            "fase28_metodo_argumento_invalido.br",
+            "fase28_metodo_retorno_invalido.br",
+            "fase28_propriedade_atribuicao_invalida.br",
+            "fase28_modulo_alias_argumento_invalido.br",
+            "fase28_modulo_seletivo_argumento_invalido.br",
+            "fase28_modulo_metodo_argumento_invalido.br",
+            "fase28_construtor_argumento_invalido.br",
+            "fase28_modulo_construtor_argumento_invalido.br"
+          )
+          foreach ($arquivoFase28 in $invalidosFase28) {
+            & .\bin\br.exe --check "runtime\tests\$arquivoFase28" > $null 2> $null
+            if ($LASTEXITCODE -eq 0) { throw "O --check aceitou contrato inválido na Fase 28: $arquivoFase28" }
+          }
+>>>>>>> Stashed changes

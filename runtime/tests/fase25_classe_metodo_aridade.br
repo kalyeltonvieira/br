@@ -1,0 +1,8 @@
+classe Calculadora
+    funcao somar recebendo a e b
+        devolva a + b
+    fim
+fim
+
+calculadora é Calculadora()
+mostre calculadora.somar(1)

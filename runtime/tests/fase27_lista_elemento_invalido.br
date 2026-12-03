@@ -1,0 +1,5 @@
+funcao primeiro recebendo itens: lista<texto> retorna texto
+    devolva itens[0]
+fim
+
+resultado é primeiro([1, 2, 3])

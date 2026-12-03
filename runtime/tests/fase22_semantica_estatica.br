@@ -1,0 +1,17 @@
+# Fase 22: validacao estatica de assinaturas conhecidas.
+
+funcao multiplicar recebendo primeiro e segundo
+    devolva primeiro * segundo
+fim
+
+# A aridade desse destino nao e conhecida durante a compilacao.
+# A chamada por parametro deve continuar dinamica.
+# O parâmetro local tem o mesmo nome de uma função global, mas a chamada
+# deve continuar dinâmica e não herdar a aridade da função global.
+funcao executar recebendo multiplicar
+    devolva multiplicar(6)
+fim
+
+resultado é multiplicar(6, 7)
+espere resultado igual a 42
+mostre "Fase 22: semantica estatica aprovada"

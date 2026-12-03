@@ -1,0 +1,2 @@
+importar "modulos/fase28_api.br" como api
+medidor é api.Medidor("texto")

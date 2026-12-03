@@ -1,0 +1,15 @@
+classe ProdutoRetornado
+    funcao metodoDinamico recebendo primeiro e segundo
+        devolva primeiro + segundo
+    fim
+fim
+
+funcao talvezCriar recebendo condicao
+    se condicao entao
+        devolva ProdutoRetornado()
+    fim
+fim
+
+produto é talvezCriar(verdadeiro)
+# Nem todos os caminhos retornam objeto; não inferir o tipo da função.
+mostre produto.metodoDinamico(1, 2)

@@ -1,0 +1,13 @@
+# Deve falhar: duas classes com o mesmo nome no escopo raiz.
+
+classe RegistroTeste
+    funcao valor
+        devolva 1
+    fim
+fim
+
+classe RegistroTeste
+    funcao valor
+        devolva 2
+    fim
+fim

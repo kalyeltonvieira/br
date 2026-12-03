@@ -1,0 +1,3 @@
+importar "modulos/fase28_api.br" como api
+medidor é api.Medidor(1)
+resultado é medidor.somar("texto")

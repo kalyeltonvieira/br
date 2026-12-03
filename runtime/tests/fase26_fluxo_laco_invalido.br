@@ -1,0 +1,12 @@
+classe Caixa
+    funcao somar recebendo a e b
+        devolva a + b
+    fim
+fim
+
+caixa é Caixa()
+enquanto falso
+    caixa é Caixa()
+fim
+
+mostre caixa.somar(1)

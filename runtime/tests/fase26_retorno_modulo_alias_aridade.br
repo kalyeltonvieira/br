@@ -1,0 +1,3 @@
+importar "modulos/fase26_fabrica" como fabrica
+cartao é fabrica.criarCartao(100)
+mostre cartao.validar()

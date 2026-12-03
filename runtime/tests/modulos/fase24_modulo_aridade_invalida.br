@@ -1,0 +1,5 @@
+de "fase24_base" importe dobro
+
+funcao chamadaComAridadeErrada
+    devolva dobro(10, 20)
+fim

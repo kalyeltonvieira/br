@@ -1,0 +1,5 @@
+classe Caixa
+    funcao calcular recebendo valor: inteiro retorna texto
+        devolva valor
+    fim
+fim

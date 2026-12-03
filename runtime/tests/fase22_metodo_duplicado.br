@@ -1,0 +1,11 @@
+# Deve falhar na analise semantica.
+
+classe Exemplo
+    funcao executar
+        devolva nulo
+    fim
+
+    funcao executar
+        devolva nulo
+    fim
+fim

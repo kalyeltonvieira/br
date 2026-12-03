@@ -1,0 +1,10 @@
+importar "modulos/fase26_fabrica" como fabrica
+de "modulos/fase26_fabrica" importe criarCartao como gerarCartao
+
+primeiro é fabrica.criarCartao(100)
+segundo é gerarCartao(200)
+
+espere primeiro.validar(1) igual a 101
+espere segundo.validar(2) igual a 202
+
+mostre "Fase 26: retornos de modulo inferidos aprovados"

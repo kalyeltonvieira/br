@@ -1,0 +1,2 @@
+importar "modulos/fase24_nao_existe" como ausente
+mostre "nao deveria validar"

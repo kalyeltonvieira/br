@@ -1,0 +1,19 @@
+classe CaixaA
+    funcao ler recebendo primeiro e segundo
+        devolva primeiro + segundo
+    fim
+fim
+
+classe CaixaB
+    funcao ler recebendo indice
+        devolva indice
+    fim
+fim
+
+caixa é CaixaA()
+enquanto falso
+    caixa é CaixaB()
+fim
+
+# O laço pode não executar; a chamada é validada dinamicamente.
+mostre caixa.ler(1, 2)

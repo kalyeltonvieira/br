@@ -1,0 +1,18 @@
+funcao normalizar recebendo codigo: inteiro retorna texto
+    devolva "codigo-" + codigo
+fim
+
+funcao validarCodigo recebendo codigo: inteiro retorna booleano
+    devolva codigo > 0
+fim
+
+classe Medidor
+    funcao construtor recebendo inicial: inteiro
+        isto.valor é inicial
+    fim
+
+    funcao somar recebendo quantidade: inteiro retorna inteiro
+        isto.valor é isto.valor + quantidade
+        devolva isto.valor
+    fim
+fim

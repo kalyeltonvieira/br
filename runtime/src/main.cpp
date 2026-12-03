@@ -31,6 +31,12 @@
 #include <atomic>
 #include <unordered_map>
 #include <unordered_set>
+// Winsock2 deve ser incluído antes de windows.h (incluído por servico_gui.h).
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#endif
+
 #include "servico_arquivo.h"
 #include "servico_rede.h"
 #include "servico_gui.h"
@@ -51,9 +57,9 @@ static ServicoGUI& obterServicoGUIBR() {
 
 // HTTP sockets usados pelo servidor nativo embutido.
 #ifdef _WIN32
-    #include <winsock2.h>
-    #include <ws2tcpip.h>
-    #pragma comment(lib, "ws2_32.lib")
+    #if defined(_MSC_VER)
+        #pragma comment(lib, "ws2_32.lib")
+    #endif
 #else
     #include <sys/socket.h>
     #include <sys/types.h>
@@ -1714,6 +1720,1287 @@ static bool ASTContemYield(const NoAST* no,bool raiz=true) {
     return false;
 }
 
+struct ContratoFuncaoSemanticoBR {
+    size_t aridade = 0;
+    int linha = 0;
+    int coluna = 0;
+    std::vector<std::string> tiposParametros;
+    std::string tipoRetorno;
+};
+
+struct MetadadosClasseSemanticosBR {
+    std::string classeMae;
+    std::map<std::string, size_t> metodos;
+    std::map<std::string, ContratoFuncaoSemanticoBR> contratosMetodos;
+    std::map<std::string, std::string> propriedades;
+};
+
+struct MetadadosModuloSemanticosBR {
+    std::set<std::string> exportacoes;
+    std::map<std::string, size_t> funcoes;
+    std::map<std::string, ContratoFuncaoSemanticoBR> contratosFuncoes;
+    std::map<std::string, std::string> retornosFuncoes;
+    std::map<std::string, MetadadosClasseSemanticosBR> classes;
+};
+
+static ContratoFuncaoSemanticoBR contratoDeFuncaoBR(const NoAST* funcao) {
+    ContratoFuncaoSemanticoBR contrato;
+    if (!funcao) return contrato;
+    contrato.aridade = funcao->filhos.size();
+    contrato.linha = funcao->linha;
+    contrato.coluna = funcao->coluna;
+    contrato.tipoRetorno = funcao->valTexto;
+    for (const auto& parametro : funcao->filhos)
+        contrato.tiposParametros.push_back(parametro ? parametro->operador : std::string());
+    return contrato;
+}
+
+static std::string inferirTipoCampoConstrutorBR(
+    const NoAST* expressao, const std::map<std::string, std::string>& tipos) {
+    if (!expressao) return "qualquer";
+    switch (expressao->tipo) {
+        case NO_NUMERO_INT: return "inteiro";
+        case NO_NUMERO_DEC: return "decimal";
+        case NO_TEXTO_LITERAL: case NO_TEXTO_INTERPOLADO: return "texto";
+        case NO_BOOLEANO: return "booleano";
+        case NO_NULO: return "nulo";
+        case NO_IDENTIFICADOR: {
+            auto it = tipos.find(expressao->nome);
+            return it == tipos.end() ? "qualquer" : it->second;
+        }
+        case NO_LISTA_LITERAL: {
+            std::string elemento;
+            for (const auto& item : expressao->filhos) {
+                const std::string tipo = inferirTipoCampoConstrutorBR(item.get(), tipos);
+                if (elemento.empty()) elemento = tipo;
+                else if (elemento != tipo) return "lista<qualquer>";
+            }
+            return "lista<" + (elemento.empty() ? std::string("qualquer") : elemento) + ">";
+        }
+        case NO_REGISTRO_LITERAL: {
+            std::string resultado = "registro{";
+            bool primeiro = true;
+            for (const auto& campo : expressao->filhos) {
+                if (!campo || campo->filhos.empty()) continue;
+                if (!primeiro) resultado += ",";
+                resultado += campo->nome + ":" + inferirTipoCampoConstrutorBR(campo->filhos[0].get(), tipos);
+                primeiro = false;
+            }
+            return resultado + "}";
+        }
+        default: return "qualquer";
+    }
+}
+
+static void coletarPropriedadesConstrutorBR(
+    const NoAST* no, const std::map<std::string, std::string>& tiposParametros,
+    std::map<std::string, std::string>& propriedades, std::set<std::string>& ambiguas) {
+    if (!no || no->tipo == NO_FUNCAO || no->tipo == NO_TAREFA || no->tipo == NO_CLASSE) return;
+    // Uma escrita em caminho condicional/iterativo não prova que o campo seja
+    // inicializado em todas as construções; nesses casos mantemos o tipo dinâmico.
+    if (no->tipo == NO_SE || no->tipo == NO_ENQUANTO || no->tipo == NO_REPITA ||
+        no->tipo == NO_PARA_CADA || no->tipo == NO_CONTE ||
+        no->tipo == NO_TENTE_CAPTURE || no->tipo == NO_ESCOLHA_CASO ||
+        no->tipo == NO_CONTEXT_MANAGER) return;
+    if (no->tipo == NO_ATRIBUICAO && no->nome == "__propriedade__" && no->filhos.size() >= 2) {
+        const NoAST* alvo = no->filhos[0].get();
+        if (alvo && alvo->tipo == NO_ACESSO_PROPRIEDADE && !alvo->filhos.empty() &&
+            alvo->filhos[0] && alvo->filhos[0]->tipo == NO_IDENTIFICADOR &&
+            alvo->filhos[0]->nome == "isto") {
+            const std::string tipo = inferirTipoCampoConstrutorBR(no->filhos[1].get(), tiposParametros);
+            if (tipo == "qualquer" || ambiguas.count(alvo->valTexto)) {
+                propriedades.erase(alvo->valTexto);
+                ambiguas.insert(alvo->valTexto);
+            } else {
+                auto existente = propriedades.find(alvo->valTexto);
+                if (existente != propriedades.end() && existente->second != tipo) {
+                    propriedades.erase(existente);
+                    ambiguas.insert(alvo->valTexto);
+                } else if (!ambiguas.count(alvo->valTexto)) propriedades[alvo->valTexto] = tipo;
+            }
+        }
+    }
+    for (const auto& filho : no->filhos)
+        if (filho) coletarPropriedadesConstrutorBR(filho.get(), tiposParametros, propriedades, ambiguas);
+    for (const auto& item : no->propriedades)
+        if (item.second) coletarPropriedadesConstrutorBR(item.second.get(), tiposParametros, propriedades, ambiguas);
+}
+
+static bool blocoSempreRetornaBR(const std::vector<const NoAST*>& comandos);
+static bool noSempreRetornaBR(const NoAST* no) {
+    if (!no) return false;
+    if (no->tipo == NO_DEVOLVA) return true;
+    if (no->tipo == NO_BLOCO) {
+        std::vector<const NoAST*> comandos;
+        for (const auto& filho : no->filhos) if (filho) comandos.push_back(filho.get());
+        return blocoSempreRetornaBR(comandos);
+    }
+    if (no->tipo == NO_SE && no->filhos.size() >= 3 && no->filhos[1] && no->filhos[2])
+        return noSempreRetornaBR(no->filhos[1].get()) &&
+               noSempreRetornaBR(no->filhos[2].get());
+    return false;
+}
+static bool blocoSempreRetornaBR(const std::vector<const NoAST*>& comandos) {
+    for (const NoAST* comando : comandos)
+        if (noSempreRetornaBR(comando)) return true;
+    return false;
+}
+static void coletarRetornosBR(const NoAST* no, std::vector<const NoAST*>& retornos) {
+    if (!no) return;
+    if (no->tipo == NO_FUNCAO || no->tipo == NO_TAREFA || no->tipo == NO_CLASSE) return;
+    if (no->tipo == NO_DEVOLVA) {
+        retornos.push_back(no);
+        return;
+    }
+    for (const auto& filho : no->filhos)
+        if (filho) coletarRetornosBR(filho.get(), retornos);
+    for (const auto& item : no->propriedades)
+        if (item.second) coletarRetornosBR(item.second.get(), retornos);
+}
+static std::string inferirConstrutorDiretoBR(
+    const NoAST* expressao, const std::map<std::string, MetadadosClasseSemanticosBR>& classes) {
+    if (!expressao || expressao->tipo != NO_CHAMADA_FUNCAO) return {};
+    if (expressao->nome != "__parenteses__")
+        return classes.count(expressao->nome) ? expressao->nome : std::string();
+    if (expressao->filhos.empty() || !expressao->filhos[0] ||
+        expressao->filhos[0]->tipo != NO_IDENTIFICADOR) return {};
+    const std::string nome = expressao->filhos[0]->nome;
+    return classes.count(nome) ? nome : std::string();
+}
+static std::string inferirRetornoConstrutorBR(
+    const NoAST* funcao, const std::map<std::string, MetadadosClasseSemanticosBR>& classes) {
+    if (!funcao || (funcao->tipo != NO_FUNCAO && funcao->tipo != NO_TAREFA)) return {};
+    std::vector<const NoAST*> comandos;
+    for (const auto& item : funcao->propriedades)
+        if (item.second) comandos.push_back(item.second.get());
+    if (!blocoSempreRetornaBR(comandos)) return {};
+    std::vector<const NoAST*> retornos;
+    for (const auto& item : funcao->propriedades)
+        if (item.second) coletarRetornosBR(item.second.get(), retornos);
+    if (retornos.empty()) return {};
+    std::string tipoComum;
+    for (const NoAST* retorno : retornos) {
+        if (!retorno || retorno->filhos.size() != 1) return {};
+        const std::string tipo = inferirConstrutorDiretoBR(retorno->filhos[0].get(), classes);
+        if (tipo.empty()) return {};
+        if (tipoComum.empty()) tipoComum = tipo;
+        else if (tipoComum != tipo) return {};
+    }
+    return tipoComum;
+}
+
+// Validação conservadora: verifica alvos comprováveis estaticamente. Variáveis
+// e receptores sem tipo conhecido continuam sendo resolvidos dinamicamente.
+class AnalisadorSemanticoBR {
+    std::map<std::string, ContratoFuncaoSemanticoBR> assinaturas;
+    std::set<std::string> simbolosConhecidos;
+    std::map<std::string, MetadadosModuloSemanticosBR> modulosPorAlias;
+    std::map<std::string, MetadadosClasseSemanticosBR> classesConhecidas;
+    std::map<std::string, std::string> tiposGlobais;
+    std::map<std::string, std::string> retornosFuncoes;
+    std::map<std::string, std::string> retornosDeclarados;
+    std::string retornoDeclaradoAtual;
+    std::string funcaoRetornoAtual;
+    std::vector<std::string> erros;
+
+    static bool ehDeclaracaoDeValor(const NoAST* no) {
+        return no && (no->tipo == NO_DECLARACAO || no->tipo == NO_CONSTANTE ||
+                      no->tipo == NO_ATRIBUICAO);
+    }
+
+    static void coletarEscritas(const NoAST* no, std::set<std::string>& nomes) {
+        if (!no) return;
+        if (no->tipo == NO_FUNCAO || no->tipo == NO_TAREFA || no->tipo == NO_CLASSE) {
+            if (!no->nome.empty()) nomes.insert(no->nome);
+            return;
+        }
+        if ((no->tipo == NO_DECLARACAO || no->tipo == NO_CONSTANTE) && !no->nome.empty())
+            nomes.insert(no->nome);
+        else if (no->tipo == NO_ATRIBUICAO && !no->nome.empty() &&
+                 no->nome != "__propriedade__" && no->nome != "__indice__")
+            nomes.insert(no->nome);
+        else if (no->tipo == NO_IMPORTAR) {
+            if (!no->nome.empty()) nomes.insert(no->nome);
+            for (const auto& item : no->filhos)
+                if (item) nomes.insert(item->valTexto.empty() ? item->nome : item->valTexto);
+        }
+        for (const auto& filho : no->filhos) if (filho) coletarEscritas(filho.get(), nomes);
+        for (const auto& item : no->propriedades)
+            if (item.second) coletarEscritas(item.second.get(), nomes);
+    }
+
+    static void coletarSimbolos(const NoAST* no, std::set<std::string>& nomes) {
+        if (!no) return;
+
+        switch (no->tipo) {
+            case NO_FUNCAO:
+            case NO_TAREFA:
+            case NO_CLASSE:
+            case NO_DECLARACAO:
+            case NO_CONSTANTE:
+                if (!no->nome.empty()) nomes.insert(no->nome);
+                if (no->tipo == NO_FUNCAO || no->tipo == NO_TAREFA) {
+                    for (const auto& parametro : no->filhos)
+                        if (parametro && parametro->tipo == NO_IDENTIFICADOR)
+                            nomes.insert(parametro->nome);
+                }
+                break;
+            case NO_ATRIBUICAO:
+                if (!no->nome.empty() && no->nome != "__propriedade__" &&
+                    no->nome != "__indice__")
+                    nomes.insert(no->nome);
+                break;
+            case NO_IMPORTAR:
+                if (no->operador == "seletivo") {
+                    for (const auto& item : no->filhos)
+                        if (item) nomes.insert(item->valTexto.empty() ? item->nome : item->valTexto);
+                } else if (!no->nome.empty()) {
+                    nomes.insert(no->nome);
+                } else if (!no->valTexto.empty()) {
+                    const std::string nomeModulo = std::filesystem::path(no->valTexto).stem().string();
+                    if (!nomeModulo.empty()) nomes.insert(nomeModulo);
+                }
+                break;
+            case NO_PARA_CADA:
+            case NO_CONTE:
+            case NO_CONTEXT_MANAGER:
+            case NO_TENTE_CAPTURE:
+            case NO_LISTA_COMPREHENSION:
+            case NO_DECORATOR:
+                if (!no->nome.empty()) nomes.insert(no->nome);
+                break;
+            default:
+                break;
+        }
+
+        for (const auto& filho : no->filhos)
+            if (filho) coletarSimbolos(filho.get(), nomes);
+        for (const auto& item : no->propriedades)
+            if (item.second) coletarSimbolos(item.second.get(), nomes);
+    }
+
+    static void registrarNomesNativos(std::set<std::string>& nomes) {
+        static const std::set<std::string> nativos = {
+            "coletar_lixo",
+            "sqlite_executar", "sqlite_consultar", "sqlite_json", "sqlite_resultado",
+            "sqlite_linhas", "sqlite_primeiro", "sqlite_valor", "sqlite_versao",
+            "sqlite_integridade", "sqlite_migrar", "sqlite_fechar_todos",
+            "criar_tabela", "inserir_registro", "buscar_registros", "atualizar_registro",
+            "remover_registro", "listar_tabelas", "descrever_tabela", "fechar_banco",
+            "sqlite_selecionar", "sqlite_inserir", "sqlite_atualizar", "sqlite_remover",
+            "sqlite_contar", "sqlite_existe", "sqlite_tabela_info", "sqlite_consulta",
+            "gui_criar_janela", "gui_adicionar_botao", "gui_adicionar_campo",
+            "gui_adicionar_rotulo", "gui_obter_valor_campo", "gui_definir_valor_campo",
+            "gui_acionar_botao", "gui_esta_visivel", "gui_mostrar", "gui_fechar",
+            "leia_arquivo", "tipo_de", "para_inteiro", "para_decimal", "tamanho_lista",
+            "texto_contem", "texto_substituir", "acesse", "http_get", "servico_http",
+            "servidor_rota", "servidor_middleware", "servidor_websocket",
+            "servidor_iniciar", "servidor_parar", "servidor_rodando", "servidor_porta",
+            "servidor_parar_todos", "websocket_conectar", "websocket_enviar",
+            "websocket_receber", "websocket_ping", "websocket_fechar"
+        };
+        nomes.insert(nativos.begin(), nativos.end());
+    }
+
+    std::string inferirTipoInstancia(const NoAST* expressao) const {
+        if (!expressao || expressao->tipo != NO_CHAMADA_FUNCAO) return {};
+        const NoAST* chamado = nullptr;
+        if (expressao->nome == "__parenteses__") {
+            if (expressao->filhos.empty()) return {};
+            chamado = expressao->filhos[0].get();
+        } else {
+            if (classesConhecidas.count(expressao->nome)) return expressao->nome;
+            auto retorno = retornosFuncoes.find(expressao->nome);
+            return retorno == retornosFuncoes.end() ? std::string() : retorno->second;
+        }
+        if (!chamado) return {};
+        if (chamado->tipo == NO_IDENTIFICADOR) {
+            if (classesConhecidas.count(chamado->nome)) return chamado->nome;
+            auto retorno = retornosFuncoes.find(chamado->nome);
+            return retorno == retornosFuncoes.end() ? std::string() : retorno->second;
+        }
+        if (chamado->tipo == NO_ACESSO_PROPRIEDADE && !chamado->filhos.empty()) {
+            const NoAST* receptor = chamado->filhos[0].get();
+            if (receptor && receptor->tipo == NO_IDENTIFICADOR) {
+                auto modulo = modulosPorAlias.find(receptor->nome);
+                if (modulo != modulosPorAlias.end()) {
+                    if (modulo->second.classes.count(chamado->valTexto))
+                        return receptor->nome + "::" + chamado->valTexto;
+                    auto retorno = modulo->second.retornosFuncoes.find(chamado->valTexto);
+                    if (retorno != modulo->second.retornosFuncoes.end())
+                        return receptor->nome + "::" + retorno->second;
+                }
+            }
+        }
+        return {};
+    }
+
+    static std::vector<std::string> dividirTipoCompostoBR(const std::string& texto, char separador) {
+        std::vector<std::string> partes;
+        std::string atual;
+        int profundidadeAngulo = 0, profundidadeChave = 0;
+        for (char c : texto) {
+            if (c == '<') ++profundidadeAngulo;
+            else if (c == '>') --profundidadeAngulo;
+            else if (c == '{') ++profundidadeChave;
+            else if (c == '}') --profundidadeChave;
+            if (c == separador && profundidadeAngulo == 0 && profundidadeChave == 0) {
+                partes.push_back(atual);
+                atual.clear();
+            } else atual += c;
+        }
+        if (!atual.empty()) partes.push_back(atual);
+        return partes;
+    }
+
+    static bool tipoCompativelBR(const std::string& esperadoOriginal, const std::string& recebidoOriginal) {
+        const std::string esperado = esperadoOriginal.empty() ? "qualquer" : esperadoOriginal;
+        const std::string recebido = recebidoOriginal.empty() ? "qualquer" : recebidoOriginal;
+        if (esperado == "qualquer" || recebido == "qualquer" || esperado == recebido) return true;
+        if (esperado == "decimal" && recebido == "inteiro") return true;
+        if (!esperado.empty() && esperado.back() == '?') {
+            const std::string base = esperado.substr(0, esperado.size() - 1);
+            return recebido == "nulo" || tipoCompativelBR(base, recebido);
+        }
+        if (esperado == "registro" && recebido.rfind("registro", 0) == 0) return true;
+        if (esperado.rfind("lista<", 0) == 0 && esperado.back() == '>') {
+            if (recebido.rfind("lista<", 0) != 0 || recebido.back() != '>') return false;
+            const std::string elemEsperado = esperado.substr(6, esperado.size() - 7);
+            const std::string elemRecebido = recebido.substr(6, recebido.size() - 7);
+            return tipoCompativelBR(elemEsperado, elemRecebido);
+        }
+        if (esperado.rfind("registro{", 0) == 0 && esperado.back() == '}') {
+            if (recebido.rfind("registro{", 0) != 0 || recebido.back() != '}') return false;
+            auto camposEsperados = dividirTipoCompostoBR(esperado.substr(9, esperado.size() - 10), ',');
+            auto camposRecebidos = dividirTipoCompostoBR(recebido.substr(9, recebido.size() - 10), ',');
+            std::map<std::string, std::string> mapaRecebido;
+            for (const auto& campo : camposRecebidos) {
+                auto partes = dividirTipoCompostoBR(campo, ':');
+                if (partes.size() == 2) mapaRecebido[partes[0]] = partes[1];
+            }
+            for (const auto& campo : camposEsperados) {
+                auto partes = dividirTipoCompostoBR(campo, ':');
+                if (partes.size() != 2) return false;
+                auto encontrado = mapaRecebido.find(partes[0]);
+                if (encontrado == mapaRecebido.end() || !tipoCompativelBR(partes[1], encontrado->second)) return false;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    bool tipoAnotadoValidoBR(const std::string& tipo) const {
+        if (tipo.empty()) return false;
+        if (tipo.back() == '?') return tipoAnotadoValidoBR(tipo.substr(0, tipo.size() - 1));
+        static const std::set<std::string> basicos = {
+            "qualquer", "inteiro", "decimal", "texto", "booleano", "nulo", "lista", "registro"
+        };
+        if (basicos.count(tipo) || classesConhecidas.count(tipo)) return true;
+        if (tipo.rfind("lista<", 0) == 0 && tipo.back() == '>')
+            return tipoAnotadoValidoBR(tipo.substr(6, tipo.size() - 7));
+        if (tipo.rfind("registro{", 0) == 0 && tipo.back() == '}') {
+            auto campos = dividirTipoCompostoBR(tipo.substr(9, tipo.size() - 10), ',');
+            for (const auto& campo : campos) {
+                auto partes = dividirTipoCompostoBR(campo, ':');
+                if (partes.size() != 2 || partes[0].empty() || !tipoAnotadoValidoBR(partes[1])) return false;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    std::string inferirRetornoMetodoBR(const std::string& tipo, const std::string& metodo) const {
+        std::string atual = tipo;
+        std::set<std::string> visitadas;
+        while (!atual.empty() && visitadas.insert(atual).second) {
+            auto classe = classesConhecidas.find(atual);
+            if (classe == classesConhecidas.end()) return "qualquer";
+            auto contrato = classe->second.contratosMetodos.find(metodo);
+            if (contrato != classe->second.contratosMetodos.end() && !contrato->second.tipoRetorno.empty())
+                return contrato->second.tipoRetorno;
+            auto legado = classe->second.metodos.find(metodo);
+            if (legado != classe->second.metodos.end()) return "qualquer";
+            if (classe->second.classeMae.empty()) break;
+            atual = atual.find("::") != std::string::npos
+                ? atual.substr(0, atual.rfind("::") + 2) + classe->second.classeMae
+                : classe->second.classeMae;
+        }
+        return "qualquer";
+    }
+
+    std::string inferirPropriedadeClasseBR(const std::string& tipo, const std::string& propriedade) const {
+        std::string atual = tipo;
+        std::set<std::string> visitadas;
+        while (!atual.empty() && visitadas.insert(atual).second) {
+            auto classe = classesConhecidas.find(atual);
+            if (classe == classesConhecidas.end()) return "qualquer";
+            auto campo = classe->second.propriedades.find(propriedade);
+            if (campo != classe->second.propriedades.end()) return campo->second;
+            if (classe->second.classeMae.empty()) break;
+            atual = atual.find("::") != std::string::npos
+                ? atual.substr(0, atual.rfind("::") + 2) + classe->second.classeMae
+                : classe->second.classeMae;
+        }
+        return "qualquer";
+    }
+
+    std::string inferirTipoExpressaoBR(const NoAST* expressao,
+                                       const std::map<std::string, std::string>& tipos) const {
+        if (!expressao) return "nulo";
+        switch (expressao->tipo) {
+            case NO_NUMERO_INT: return "inteiro";
+            case NO_NUMERO_DEC: return "decimal";
+            case NO_TEXTO_LITERAL: case NO_TEXTO_INTERPOLADO: return "texto";
+            case NO_BOOLEANO: return "booleano";
+            case NO_NULO: return "nulo";
+            case NO_IDENTIFICADOR: {
+                auto tipo = tipos.find(expressao->nome);
+                return tipo == tipos.end() ? "qualquer" : tipo->second;
+            }
+            case NO_LISTA_LITERAL: {
+                std::string elemento;
+                for (const auto& item : expressao->filhos) {
+                    const std::string atual = inferirTipoExpressaoBR(item.get(), tipos);
+                    if (elemento.empty()) elemento = atual;
+                    else if (elemento != atual) elemento = "qualquer";
+                }
+                return "lista<" + (elemento.empty() ? std::string("qualquer") : elemento) + ">";
+            }
+            case NO_REGISTRO_LITERAL: {
+                std::string resultado = "registro{";
+                bool primeiro = true;
+                for (const auto& campo : expressao->filhos) {
+                    if (!campo || campo->filhos.empty()) continue;
+                    if (!primeiro) resultado += ",";
+                    resultado += campo->nome + ":" + inferirTipoExpressaoBR(campo->filhos[0].get(), tipos);
+                    primeiro = false;
+                }
+                return resultado + "}";
+            }
+            case NO_CHAMADA_FUNCAO: {
+                const std::string classe = inferirTipoInstancia(expressao);
+                if (!classe.empty()) return classe;
+                std::string nome = expressao->nome;
+                const NoAST* chamado = nullptr;
+                if (nome == "__parenteses__" && !expressao->filhos.empty()) {
+                    chamado = expressao->filhos[0].get();
+                    if (chamado && chamado->tipo == NO_IDENTIFICADOR) nome = chamado->nome;
+                    else if (chamado && chamado->tipo == NO_ACESSO_PROPRIEDADE &&
+                             !chamado->filhos.empty() && chamado->filhos[0]) {
+                        const NoAST* receptor = chamado->filhos[0].get();
+                        const std::string tipoReceptor = inferirTipoExpressaoBR(receptor, tipos);
+                        if (buscarClasse(tipoReceptor)) {
+                            const std::string retornoMetodo = inferirRetornoMetodoBR(tipoReceptor, chamado->valTexto);
+                            if (retornoMetodo != "qualquer") return retornoMetodo;
+                        }
+                        if (receptor->tipo == NO_IDENTIFICADOR) {
+                            auto modulo = modulosPorAlias.find(receptor->nome);
+                            if (modulo != modulosPorAlias.end()) {
+                                auto contrato = modulo->second.contratosFuncoes.find(chamado->valTexto);
+                                if (contrato != modulo->second.contratosFuncoes.end() &&
+                                    !contrato->second.tipoRetorno.empty()) return contrato->second.tipoRetorno;
+                            }
+                        }
+                    }
+                }
+                auto retorno = retornosDeclarados.find(nome);
+                if (retorno != retornosDeclarados.end()) return retorno->second;
+                auto assinatura = assinaturas.find(nome);
+                return assinatura != assinaturas.end() && !assinatura->second.tipoRetorno.empty()
+                    ? assinatura->second.tipoRetorno : "qualquer";
+            }
+            case NO_CHAMADA_METODO: {
+                if (expressao->filhos.empty() || !expressao->filhos[0]) return "qualquer";
+                const std::string tipoReceptor = inferirTipoExpressaoBR(expressao->filhos[0].get(), tipos);
+                return inferirRetornoMetodoBR(tipoReceptor, expressao->nome);
+            }
+            case NO_ACESSO_PROPRIEDADE: {
+                if (expressao->filhos.empty() || !expressao->filhos[0]) return "qualquer";
+                const std::string tipoReceptor = inferirTipoExpressaoBR(expressao->filhos[0].get(), tipos);
+                return inferirPropriedadeClasseBR(tipoReceptor, expressao->valTexto);
+            }
+            case NO_OPERACAO_UNARIA:
+                if (expressao->operador == "nao" || expressao->operador == "!") return "booleano";
+                return expressao->filhos.empty() ? "qualquer" : inferirTipoExpressaoBR(expressao->filhos[0].get(), tipos);
+            case NO_OPERACAO_BINARIA: {
+                const std::string op = expressao->operador;
+                if (op == "e" || op == "ou" || op == "igual" || op == "==" || op == "!=" ||
+                    op == ">" || op == "<" || op == ">=" || op == "<=") return "booleano";
+                if (expressao->filhos.size() < 2) return "qualquer";
+                const std::string a = inferirTipoExpressaoBR(expressao->filhos[0].get(), tipos);
+                const std::string b = inferirTipoExpressaoBR(expressao->filhos[1].get(), tipos);
+                if (op == "+" && (a == "texto" || b == "texto")) return "texto";
+                if (a == "decimal" || b == "decimal") return "decimal";
+                if (a == "inteiro" && b == "inteiro") return "inteiro";
+                return "qualquer";
+            }
+            case NO_ACESSO_INDICE: {
+                if (expressao->filhos.empty()) return "qualquer";
+                const std::string base = inferirTipoExpressaoBR(expressao->filhos[0].get(), tipos);
+                if (base.rfind("lista<", 0) == 0 && base.back() == '>')
+                    return base.substr(6, base.size() - 7);
+                return "qualquer";
+            }
+            default: return "qualquer";
+        }
+    }
+
+    static std::map<std::string, std::string> mesclarTiposFluxo(
+        const std::map<std::string, std::string>& ramoA,
+        const std::map<std::string, std::string>& ramoB) {
+        std::map<std::string, std::string> resultado;
+        for (const auto& item : ramoA) {
+            auto outro = ramoB.find(item.first);
+            if (outro != ramoB.end() && outro->second == item.second)
+                resultado.emplace(item.first, item.second);
+        }
+        return resultado;
+    }
+
+    void analisarNo(const NoAST* no, const std::set<std::string>& bloqueados,
+                    std::map<std::string, std::string>& tipos,
+                    const std::string& classeAtual = {});
+
+    void analisarBlocoFluxo(const NoAST* bloco, const std::set<std::string>& bloqueados,
+                            std::map<std::string, std::string>& tipos,
+                            const std::string& classeAtual) {
+        if (!bloco) return;
+        if (bloco->tipo == NO_BLOCO) {
+            for (const auto& comando : bloco->filhos)
+                if (comando) analisarNo(comando.get(), bloqueados, tipos, classeAtual);
+        } else {
+            analisarNo(bloco, bloqueados, tipos, classeAtual);
+        }
+    }
+
+    void atualizarTipoAposEscrita(const NoAST* no,
+                                  std::map<std::string, std::string>& tipos) const {
+        if (!no || (no->tipo != NO_DECLARACAO && no->tipo != NO_CONSTANTE &&
+                    no->tipo != NO_ATRIBUICAO)) return;
+        if (no->nome.empty() || no->nome == "__propriedade__" || no->nome == "__indice__")
+            return;
+        const NoAST* valor = no->filhos.empty() ? nullptr : no->filhos[0].get();
+        const std::string tipo = inferirTipoExpressaoBR(valor, tipos);
+        if (tipo.empty() || tipo == "qualquer") tipos.erase(no->nome);
+        else tipos[no->nome] = tipo;
+    }
+
+    void calcularTiposFluxoNo(const NoAST* no, std::map<std::string, std::string>& tipos) const {
+        if (!no) return;
+        if (no->tipo == NO_FUNCAO || no->tipo == NO_TAREFA || no->tipo == NO_CLASSE) return;
+
+        if (no->tipo == NO_BLOCO) {
+            for (const auto& comando : no->filhos)
+                if (comando) calcularTiposFluxoNo(comando.get(), tipos);
+            return;
+        }
+        if (no->tipo == NO_DECLARACAO || no->tipo == NO_CONSTANTE ||
+            (no->tipo == NO_ATRIBUICAO && no->nome != "__propriedade__" &&
+             no->nome != "__indice__")) {
+            atualizarTipoAposEscrita(no, tipos);
+            return;
+        }
+        if (no->tipo == NO_SE) {
+            auto ramoVerdadeiro = tipos;
+            auto ramoFalso = tipos;
+            if (no->filhos.size() > 1)
+                calcularTiposFluxoNo(no->filhos[1].get(), ramoVerdadeiro);
+            if (no->filhos.size() > 2 && no->filhos[2])
+                calcularTiposFluxoNo(no->filhos[2].get(), ramoFalso);
+            tipos = mesclarTiposFluxo(ramoVerdadeiro, ramoFalso);
+            return;
+        }
+        if (no->tipo == NO_ENQUANTO || no->tipo == NO_REPITA) {
+            const size_t indiceBloco = 1;
+            auto corpo = tipos;
+            if (no->filhos.size() > indiceBloco)
+                calcularTiposFluxoNo(no->filhos[indiceBloco].get(), corpo);
+            tipos = mesclarTiposFluxo(tipos, corpo); // zero iterações é sempre possível.
+            return;
+        }
+        if (no->tipo == NO_PARA_CADA) {
+            auto corpo = tipos;
+            corpo.erase(no->nome);
+            if (no->filhos.size() > 1)
+                calcularTiposFluxoNo(no->filhos[1].get(), corpo);
+            tipos = mesclarTiposFluxo(tipos, corpo);
+            return;
+        }
+        if (no->tipo == NO_CONTE) {
+            auto corpo = tipos;
+            corpo.erase(no->nome);
+            if (no->filhos.size() > 2)
+                calcularTiposFluxoNo(no->filhos[2].get(), corpo);
+            tipos = mesclarTiposFluxo(tipos, corpo);
+            return;
+        }
+        if (no->tipo == NO_CONTEXT_MANAGER) {
+            auto corpo = tipos;
+            corpo.erase(no->nome);
+            if (no->filhos.size() > 1)
+                calcularTiposFluxoNo(no->filhos[1].get(), corpo);
+            tipos = mesclarTiposFluxo(tipos, corpo);
+            return;
+        }
+        if (no->tipo == NO_TENTE_CAPTURE) {
+            auto tentativa = tipos;
+            auto captura = tipos;
+            if (!no->filhos.empty())
+                calcularTiposFluxoNo(no->filhos[0].get(), tentativa);
+            captura.erase(no->nome);
+            if (no->filhos.size() > 1)
+                calcularTiposFluxoNo(no->filhos[1].get(), captura);
+            tipos = mesclarTiposFluxo(tentativa, captura);
+            return;
+        }
+        if (no->tipo == NO_ESCOLHA_CASO) {
+            std::set<std::string> escritos;
+            coletarEscritas(no, escritos);
+            for (const auto& nome : escritos) tipos.erase(nome);
+            return;
+        }
+
+        for (const auto& filho : no->filhos)
+            if (filho) calcularTiposFluxoNo(filho.get(), tipos);
+        for (const auto& item : no->propriedades)
+            if (item.second) calcularTiposFluxoNo(item.second.get(), tipos);
+    }
+
+    const MetadadosClasseSemanticosBR* buscarClasse(const std::string& tipo) const {
+        auto classe = classesConhecidas.find(tipo);
+        return classe == classesConhecidas.end() ? nullptr : &classe->second;
+    }
+
+    void validarArgumentosContratadosBR(const NoAST* chamada, const std::string& nome,
+        const ContratoFuncaoSemanticoBR& contrato, const std::vector<const NoAST*>& argumentos,
+        const std::map<std::string, std::string>& tipos) {
+        const size_t limite = std::min(argumentos.size(), contrato.tiposParametros.size());
+        for (size_t i = 0; i < limite; ++i) {
+            const std::string& esperado = contrato.tiposParametros[i];
+            if (esperado.empty()) continue;
+            const std::string recebido = inferirTipoExpressaoBR(argumentos[i], tipos);
+            if (!tipoCompativelBR(esperado, recebido))
+                erros.push_back("Erro semântico [Linha " + std::to_string(argumentos[i] ? argumentos[i]->linha : chamada->linha) +
+                    ", Coluna " + std::to_string(argumentos[i] ? argumentos[i]->coluna : chamada->coluna) +
+                    "]: argumento " + std::to_string(i + 1) + " de '" + nome +
+                    "' espera '" + esperado + "', mas recebeu '" + recebido + "'");
+        }
+    }
+
+    void validarMetodoClasse(const NoAST* chamada, const std::string& tipo,
+        const std::string& metodo, const std::vector<const NoAST*>& argumentos,
+        const std::map<std::string, std::string>& tipos) {
+        std::string atual = tipo;
+        std::set<std::string> visitadas;
+        while (!atual.empty() && visitadas.insert(atual).second) {
+            const auto* classe = buscarClasse(atual);
+            if (!classe) break;
+            auto assinatura = classe->metodos.find(metodo);
+            if (assinatura != classe->metodos.end()) {
+                if (assinatura->second != argumentos.size()) {
+                    erros.push_back("Erro semântico [Linha " + std::to_string(chamada->linha) +
+                        ", Coluna " + std::to_string(chamada->coluna) +
+                        "]: método '" + metodo + "' da classe '" + tipo + "' espera " +
+                        std::to_string(assinatura->second) + " argumento(s), mas recebeu " +
+                        std::to_string(argumentos.size()));
+                } else {
+                    auto contrato = classe->contratosMetodos.find(metodo);
+                    if (contrato != classe->contratosMetodos.end())
+                        validarArgumentosContratadosBR(chamada, tipo + "." + metodo,
+                            contrato->second, argumentos, tipos);
+                }
+                return;
+            }
+            if (classe->classeMae.empty()) break;
+            if (atual.find("::") != std::string::npos)
+                atual = atual.substr(0, atual.rfind("::") + 2) + classe->classeMae;
+            else atual = classe->classeMae;
+        }
+        erros.push_back("Erro semântico [Linha " + std::to_string(chamada->linha) +
+            ", Coluna " + std::to_string(chamada->coluna) +
+            "]: método '" + metodo + "' não declarado na classe '" + tipo + "'");
+    }
+
+    bool validarPropriedadeModulo(const NoAST* chamada, const NoAST* receptor,
+                                  const std::string& propriedade,
+                                  const std::set<std::string>& bloqueados,
+                                  const std::vector<const NoAST*>& argumentos, bool eChamada,
+                                  const std::map<std::string, std::string>& tipos) {
+        if (!receptor || receptor->tipo != NO_IDENTIFICADOR) return false;
+        (void)bloqueados; // aliases locais são removidos do mapa ao entrar no escopo.
+        auto modulo = modulosPorAlias.find(receptor->nome);
+        if (modulo == modulosPorAlias.end()) return false;
+
+        if (!modulo->second.exportacoes.count(propriedade)) {
+            erros.push_back("Erro semântico [Linha " + std::to_string(chamada->linha) +
+                ", Coluna " + std::to_string(chamada->coluna) +
+                "]: módulo '" + receptor->nome + "' não exporta o símbolo '" +
+                propriedade + "'");
+            return true;
+        }
+
+        if (!eChamada) return true;
+        auto funcao = modulo->second.funcoes.find(propriedade);
+        if (funcao != modulo->second.funcoes.end()) {
+            if (funcao->second != argumentos.size())
+                erros.push_back("Erro semântico [Linha " + std::to_string(chamada->linha) +
+                    ", Coluna " + std::to_string(chamada->coluna) +
+                    "]: função exportada '" + receptor->nome + "." + propriedade +
+                    "' espera " + std::to_string(funcao->second) +
+                    " argumento(s), mas recebeu " + std::to_string(argumentos.size()));
+            else {
+                auto contrato = modulo->second.contratosFuncoes.find(propriedade);
+                if (contrato != modulo->second.contratosFuncoes.end())
+                    validarArgumentosContratadosBR(chamada, receptor->nome + "." + propriedade,
+                        contrato->second, argumentos, tipos);
+            }
+            return true;
+        }
+
+        auto classe = modulo->second.classes.find(propriedade);
+        if (classe != modulo->second.classes.end()) {
+            auto construtor = classe->second.metodos.find("construtor");
+            if (construtor != classe->second.metodos.end() &&
+                construtor->second != argumentos.size())
+                erros.push_back("Erro semântico [Linha " + std::to_string(chamada->linha) +
+                    ", Coluna " + std::to_string(chamada->coluna) +
+                    "]: construtor de '" + receptor->nome + "." + propriedade +
+                    "' espera " + std::to_string(construtor->second) +
+                    " argumento(s), mas recebeu " + std::to_string(argumentos.size()));
+            else {
+                auto contrato = classe->second.contratosMetodos.find("construtor");
+                if (contrato != classe->second.contratosMetodos.end())
+                    validarArgumentosContratadosBR(chamada, receptor->nome + "." + propriedade,
+                        contrato->second, argumentos, tipos);
+            }
+            return true;
+        }
+        return true;
+    }
+
+    void validarChamadaDePropriedade(const NoAST* chamada, const NoAST* acesso,
+        const std::vector<const NoAST*>& argumentos, const std::set<std::string>& bloqueados,
+        const std::map<std::string, std::string>& tipos) {
+        if (!acesso || acesso->tipo != NO_ACESSO_PROPRIEDADE || acesso->filhos.empty()) return;
+        const NoAST* receptor = acesso->filhos[0].get();
+        if (validarPropriedadeModulo(chamada, receptor, acesso->valTexto, bloqueados,
+                                    argumentos, true, tipos)) return;
+        const std::string tipoReceptor = inferirTipoExpressaoBR(receptor, tipos);
+        if (buscarClasse(tipoReceptor))
+            validarMetodoClasse(chamada, tipoReceptor, acesso->valTexto, argumentos, tipos);
+    }
+
+    void validarChamadaDeMetodo(const NoAST* chamada, const NoAST* receptor,
+        const std::string& metodo, const std::vector<const NoAST*>& argumentos,
+        const std::set<std::string>& bloqueados,
+        const std::map<std::string, std::string>& tipos) {
+        if (validarPropriedadeModulo(chamada, receptor, metodo, bloqueados,
+                                    argumentos, true, tipos)) return;
+        const std::string tipoReceptor = inferirTipoExpressaoBR(receptor, tipos);
+        if (buscarClasse(tipoReceptor))
+            validarMetodoClasse(chamada, tipoReceptor, metodo, argumentos, tipos);
+    }
+
+    void validarAcessoPropriedade(const NoAST* acesso, const std::set<std::string>& bloqueados,
+                                  const std::map<std::string, std::string>& tipos) {
+        if (!acesso || acesso->tipo != NO_ACESSO_PROPRIEDADE || acesso->filhos.empty()) return;
+        const std::vector<const NoAST*> semArgumentos;
+        (void)validarPropriedadeModulo(acesso, acesso->filhos[0].get(),
+            acesso->valTexto, bloqueados, semArgumentos, false, tipos);
+    }
+
+    void validarParametros(const NoAST* funcao) {
+        if (!funcao) return;
+        std::set<std::string> vistos;
+        for (const auto& parametro : funcao->filhos) {
+            if (!parametro || parametro->tipo != NO_IDENTIFICADOR) continue;
+            if (!vistos.insert(parametro->nome).second) {
+                erros.push_back("Erro semântico [Linha " + std::to_string(parametro->linha) +
+                    ", Coluna " + std::to_string(parametro->coluna) +
+                    "]: parâmetro duplicado '" + parametro->nome +
+                    "' na função/tarefa '" + funcao->nome + "'");
+            }
+            if (!parametro->operador.empty() && !tipoAnotadoValidoBR(parametro->operador)) {
+                erros.push_back("Erro semântico [Linha " + std::to_string(parametro->linha) +
+                    ", Coluna " + std::to_string(parametro->coluna) +
+                    "]: tipo de parâmetro desconhecido '" + parametro->operador +
+                    "' em '" + funcao->nome + "'");
+            }
+        }
+    }
+
+    void validarDeclaracoesRec(const NoAST* no) {
+        if (!no) return;
+        if (no->tipo == NO_FUNCAO || no->tipo == NO_TAREFA) {
+            validarParametros(no);
+            if (!no->valTexto.empty() && !tipoAnotadoValidoBR(no->valTexto))
+                erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                    ", Coluna " + std::to_string(no->coluna) +
+                    "]: tipo de retorno desconhecido '" + no->valTexto +
+                    "' em '" + no->nome + "'");
+        }
+        if (no->tipo == NO_CLASSE) {
+            std::set<std::string> metodos;
+            for (const auto& membro : no->filhos) {
+                if (!membro) continue;
+                if (membro->tipo == NO_FUNCAO || membro->tipo == NO_TAREFA) {
+                    if (!metodos.insert(membro->nome).second) {
+                        erros.push_back("Erro semântico [Linha " + std::to_string(membro->linha) +
+                            ", Coluna " + std::to_string(membro->coluna) +
+                            "]: método duplicado '" + membro->nome +
+                            "' na classe '" + no->nome + "'");
+                    }
+                }
+            }
+        }
+        for (const auto& filho : no->filhos)
+            if (filho) validarDeclaracoesRec(filho.get());
+        for (const auto& item : no->propriedades)
+            if (item.second) validarDeclaracoesRec(item.second.get());
+    }
+
+    void validarChamada(const NoAST* chamada, const std::string& nome,
+                        size_t quantidade, const std::set<std::string>& bloqueados,
+                        const std::vector<const NoAST*>& argumentos,
+                        const std::map<std::string, std::string>& tipos) {
+        if (nome.empty()) return;
+
+        auto assinatura = assinaturas.find(nome);
+        if (bloqueados.count(nome) && assinatura == assinaturas.end() &&
+            classesConhecidas.find(nome) == classesConhecidas.end()) return;
+        if (assinatura != assinaturas.end() && assinatura->second.aridade != quantidade) {
+            erros.push_back("Erro semântico [Linha " + std::to_string(chamada->linha) +
+                ", Coluna " + std::to_string(chamada->coluna) +
+                "]: função/tarefa '" + nome + "' espera " +
+                std::to_string(assinatura->second.aridade) + " argumento(s), mas recebeu " +
+                std::to_string(quantidade));
+            return;
+        }
+        if (assinatura != assinaturas.end())
+            validarArgumentosContratadosBR(chamada, nome, assinatura->second, argumentos, tipos);
+
+        auto classe = classesConhecidas.find(nome);
+        if (classe != classesConhecidas.end()) {
+            auto construtor = classe->second.metodos.find("construtor");
+            if (construtor != classe->second.metodos.end() &&
+                construtor->second != quantidade) {
+                erros.push_back("Erro semântico [Linha " + std::to_string(chamada->linha) +
+                    ", Coluna " + std::to_string(chamada->coluna) +
+                    "]: construtor de '" + nome + "' espera " +
+                    std::to_string(construtor->second) + " argumento(s), mas recebeu " +
+                    std::to_string(quantidade));
+            } else {
+                auto contrato = classe->second.contratosMetodos.find("construtor");
+                if (contrato != classe->second.contratosMetodos.end())
+                    validarArgumentosContratadosBR(chamada, nome, contrato->second, argumentos, tipos);
+            }
+            return;
+        }
+
+        if (!simbolosConhecidos.count(nome)) {
+            erros.push_back("Erro semântico [Linha " + std::to_string(chamada->linha) +
+                ", Coluna " + std::to_string(chamada->coluna) +
+                "]: chamada não resolvida: '" + nome +
+                "' não foi declarado, importado ou registrado como função nativa");
+        }
+    }
+
+    std::string inferirRetornoFuncao(const NoAST* funcao) const {
+        if (!funcao || (funcao->tipo != NO_FUNCAO && funcao->tipo != NO_TAREFA))
+            return {};
+        std::vector<const NoAST*> comandos;
+        for (const auto& item : funcao->propriedades)
+            if (item.second) comandos.push_back(item.second.get());
+        if (!blocoSempreRetornaBR(comandos)) return {};
+
+        std::vector<const NoAST*> retornos;
+        for (const auto& item : funcao->propriedades)
+            if (item.second) coletarRetornosBR(item.second.get(), retornos);
+        if (retornos.empty()) return {};
+
+        std::string tipoComum;
+        for (const NoAST* retorno : retornos) {
+            if (!retorno || retorno->filhos.size() != 1) return {};
+            const std::string tipo = inferirTipoInstancia(retorno->filhos[0].get());
+            if (tipo.empty()) return {};
+            if (tipoComum.empty()) tipoComum = tipo;
+            else if (tipoComum != tipo) return {};
+        }
+        return tipoComum;
+    }
+
+public:
+    std::vector<std::string> analisar(
+        const NoAST* programa,
+        const std::map<std::string, size_t>& assinaturasImportadas = {},
+        const std::map<std::string, MetadadosModuloSemanticosBR>& modulosImportados = {},
+        const std::map<std::string, MetadadosClasseSemanticosBR>& classesImportadas = {},
+        const std::map<std::string, std::string>& retornosImportados = {},
+        const std::map<std::string, ContratoFuncaoSemanticoBR>& contratosImportados = {}) {
+        assinaturas.clear();
+        simbolosConhecidos.clear();
+        modulosPorAlias = modulosImportados;
+        classesConhecidas = classesImportadas;
+        tiposGlobais.clear();
+        retornosFuncoes = retornosImportados;
+        retornosDeclarados.clear();
+        retornoDeclaradoAtual.clear();
+        funcaoRetornoAtual.clear();
+        erros.clear();
+        if (!programa || programa->tipo != NO_PROGRAMA) {
+            erros.push_back("Erro semântico: programa AST inválido");
+            return erros;
+        }
+
+        for (const auto& item : assinaturasImportadas) {
+            ContratoFuncaoSemanticoBR contrato;
+            contrato.aridade = item.second;
+            assinaturas[item.first] = contrato;
+        }
+        for (const auto& item : contratosImportados) assinaturas[item.first] = item.second;
+
+        // Expõe os tipos de classe dos módulos sob chaves qualificadas por alias.
+        for (const auto& modulo : modulosPorAlias) {
+            for (const auto& classe : modulo.second.classes) {
+                const std::string chave = modulo.first + "::" + classe.first;
+                auto metadados = classe.second;
+                if (!metadados.classeMae.empty())
+                    metadados.classeMae = modulo.first + "::" + metadados.classeMae;
+                classesConhecidas[chave] = std::move(metadados);
+            }
+        }
+
+        registrarNomesNativos(simbolosConhecidos);
+        coletarSimbolos(programa, simbolosConhecidos);
+
+        std::set<std::string> funcoesVistas;
+        std::set<std::string> classesVistas;
+        for (const auto& item : programa->filhos) {
+            if (!item) continue;
+            if (item->tipo == NO_FUNCAO || item->tipo == NO_TAREFA) {
+                if (!funcoesVistas.insert(item->nome).second) {
+                    erros.push_back("Erro semântico [Linha " + std::to_string(item->linha) +
+                        ", Coluna " + std::to_string(item->coluna) +
+                        "]: função/tarefa duplicada '" + item->nome + "'");
+                } else {
+                    const ContratoFuncaoSemanticoBR assinatura = contratoDeFuncaoBR(item.get());
+                    assinaturas[item->nome] = assinatura;
+                    if (!item->valTexto.empty()) retornosDeclarados[item->nome] = item->valTexto;
+                }
+            } else if (item->tipo == NO_CLASSE) {
+                if (!classesVistas.insert(item->nome).second) {
+                    erros.push_back("Erro semântico [Linha " + std::to_string(item->linha) +
+                        ", Coluna " + std::to_string(item->coluna) +
+                        "]: classe duplicada '" + item->nome + "'");
+                    continue;
+                }
+                MetadadosClasseSemanticosBR metadados;
+                metadados.classeMae = item->valTexto;
+                for (const auto& membro : item->filhos) {
+                    if (!membro || (membro->tipo != NO_FUNCAO && membro->tipo != NO_TAREFA))
+                        continue;
+                    metadados.metodos[membro->nome] = membro->filhos.size();
+                    metadados.contratosMetodos[membro->nome] = contratoDeFuncaoBR(membro.get());
+                    if (membro->nome == "construtor") {
+                        std::map<std::string, std::string> tiposParametros;
+                        for (const auto& parametro : membro->filhos)
+                            if (parametro && parametro->tipo == NO_IDENTIFICADOR && !parametro->operador.empty())
+                                tiposParametros[parametro->nome] = parametro->operador;
+                        std::set<std::string> ambiguas;
+                        for (const auto& instrucao : membro->propriedades)
+                            if (instrucao.second) coletarPropriedadesConstrutorBR(
+                                instrucao.second.get(), tiposParametros, metadados.propriedades, ambiguas);
+                    }
+                }
+                classesConhecidas[item->nome] = std::move(metadados);
+            }
+        }
+
+        // Resolve retornos de fábricas locais em passes sucessivos, permitindo
+        // que uma função retorne outra fábrica declarada adiante no arquivo.
+        size_t quantidadeFuncoes = 0;
+        for (const auto& item : programa->filhos)
+            if (item && (item->tipo == NO_FUNCAO || item->tipo == NO_TAREFA))
+                ++quantidadeFuncoes;
+        for (size_t passo = 0; passo <= quantidadeFuncoes; ++passo) {
+            bool alterou = false;
+            for (const auto& item : programa->filhos) {
+                if (!item || (item->tipo != NO_FUNCAO && item->tipo != NO_TAREFA) ||
+                    retornosFuncoes.count(item->nome)) continue;
+                const std::string retorno = inferirRetornoFuncao(item.get());
+                if (!retorno.empty()) {
+                    retornosFuncoes[item->nome] = retorno;
+                    alterou = true;
+                }
+            }
+            if (!alterou) break;
+        }
+
+        // Primeira passagem calcula apenas o estado global final, para que
+        // funções chamadas depois da inicialização reconheçam globais tipadas.
+        for (const auto& item : programa->filhos) {
+            if (!item || item->tipo == NO_FUNCAO || item->tipo == NO_TAREFA ||
+                item->tipo == NO_CLASSE) continue;
+            calcularTiposFluxoNo(item.get(), tiposGlobais);
+        }
+
+        validarDeclaracoesRec(programa);
+        std::set<std::string> globaisDinamicos;
+        for (const auto& item : programa->filhos) {
+            if (!item || item->tipo == NO_FUNCAO || item->tipo == NO_TAREFA ||
+                item->tipo == NO_CLASSE) continue;
+            if (ehDeclaracaoDeValor(item.get()) || item->tipo == NO_IMPORTAR)
+                coletarEscritas(item.get(), globaisDinamicos);
+            else {
+                for (const auto& filho : item->filhos)
+                    if (filho) coletarEscritas(filho.get(), globaisDinamicos);
+            }
+        }
+
+        // Segunda passagem valida cada chamada com o estado de tipos vigente
+        // naquele ponto do fluxo, mesclando condicionais e laços conservadoramente.
+        std::map<std::string, std::string> tiposEmExecucao;
+        for (const auto& item : programa->filhos)
+            if (item) analisarNo(item.get(), globaisDinamicos, tiposEmExecucao);
+        return erros;
+    }
+};
+
+void AnalisadorSemanticoBR::analisarNo(
+    const NoAST* no, const std::set<std::string>& bloqueados,
+    std::map<std::string, std::string>& tipos, const std::string& classeAtual) {
+    if (!no) return;
+
+    if (no->tipo == NO_DEVOLVA && !retornoDeclaradoAtual.empty()) {
+        const NoAST* valorRetornado = no->filhos.empty() ? nullptr : no->filhos[0].get();
+        const std::string tipoRecebido = inferirTipoExpressaoBR(valorRetornado, tipos);
+        if (!tipoCompativelBR(retornoDeclaradoAtual, tipoRecebido))
+            erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                ", Coluna " + std::to_string(no->coluna) + "]: retorno de '" +
+                funcaoRetornoAtual + "' espera '" + retornoDeclaradoAtual +
+                "', mas recebeu '" + tipoRecebido + "'");
+    }
+
+    if (no->tipo == NO_FUNCAO || no->tipo == NO_TAREFA) {
+        std::set<std::string> locais = bloqueados;
+        std::set<std::string> sombrasLocais;
+        for (const auto& parametro : no->filhos) {
+            if (!parametro || parametro->tipo != NO_IDENTIFICADOR) continue;
+            locais.insert(parametro->nome);
+            sombrasLocais.insert(parametro->nome);
+        }
+        for (const auto& item : no->propriedades) {
+            if (!item.second) continue;
+            coletarEscritas(item.second.get(), locais);
+            coletarEscritas(item.second.get(), sombrasLocais);
+        }
+
+        // Corpos de função partem dos tipos globais estáveis; variáveis locais
+        // começam sem tipo e são inferidas na ordem real das instruções.
+        auto tiposLocais = tiposGlobais;
+        for (const auto& nome : sombrasLocais) tiposLocais.erase(nome);
+        for (const auto& parametro : no->filhos)
+            if (parametro && parametro->tipo == NO_IDENTIFICADOR && !parametro->operador.empty())
+                tiposLocais[parametro->nome] = parametro->operador;
+        if (!classeAtual.empty()) tiposLocais["isto"] = classeAtual;
+
+        std::vector<const NoAST*> comandosFuncao;
+        for (const auto& item : no->propriedades) if (item.second) comandosFuncao.push_back(item.second.get());
+        if (!no->valTexto.empty() && !blocoSempreRetornaBR(comandosFuncao))
+            erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                ", Coluna " + std::to_string(no->coluna) + "]: função/tarefa '" +
+                no->nome + "' declara retorno '" + no->valTexto +
+                "', mas nem todos os caminhos retornam um valor");
+
+        const std::string retornoAnterior = retornoDeclaradoAtual;
+        const std::string funcaoAnterior = funcaoRetornoAtual;
+        retornoDeclaradoAtual = no->valTexto;
+        funcaoRetornoAtual = no->nome;
+
+        auto assinaturasAnteriores = assinaturas;
+        auto modulosAnteriores = modulosPorAlias;
+        auto classesAnteriores = classesConhecidas;
+        auto retornosAnteriores = retornosFuncoes;
+        auto retornosDeclaradosAnteriores = retornosDeclarados;
+        for (const auto& nome : sombrasLocais) {
+            assinaturas.erase(nome);
+            modulosPorAlias.erase(nome);
+            classesConhecidas.erase(nome);
+            retornosFuncoes.erase(nome);
+            retornosDeclarados.erase(nome);
+        }
+        for (const auto& item : no->propriedades)
+            if (item.second) analisarNo(item.second.get(), locais, tiposLocais, classeAtual);
+        assinaturas.swap(assinaturasAnteriores);
+        modulosPorAlias.swap(modulosAnteriores);
+        classesConhecidas.swap(classesAnteriores);
+        retornosFuncoes.swap(retornosAnteriores);
+        retornosDeclarados.swap(retornosDeclaradosAnteriores);
+        retornoDeclaradoAtual = retornoAnterior;
+        funcaoRetornoAtual = funcaoAnterior;
+        return;
+    }
+
+    if (no->tipo == NO_CLASSE) {
+        for (const auto& membro : no->filhos)
+            if (membro && (membro->tipo == NO_FUNCAO || membro->tipo == NO_TAREFA))
+                analisarNo(membro.get(), bloqueados, tipos, no->nome);
+        return;
+    }
+
+    if (no->tipo == NO_SE) {
+        if (!no->filhos.empty() && no->filhos[0])
+            analisarNo(no->filhos[0].get(), bloqueados, tipos, classeAtual);
+        auto ramoVerdadeiro = tipos;
+        auto ramoFalso = tipos;
+        if (no->filhos.size() > 1)
+            analisarBlocoFluxo(no->filhos[1].get(), bloqueados, ramoVerdadeiro, classeAtual);
+        if (no->filhos.size() > 2 && no->filhos[2])
+            analisarBlocoFluxo(no->filhos[2].get(), bloqueados, ramoFalso, classeAtual);
+        tipos = mesclarTiposFluxo(ramoVerdadeiro, ramoFalso);
+        return;
+    }
+
+    if (no->tipo == NO_ENQUANTO || no->tipo == NO_REPITA) {
+        if (!no->filhos.empty() && no->filhos[0])
+            analisarNo(no->filhos[0].get(), bloqueados, tipos, classeAtual);
+        auto corpo = tipos;
+        if (no->filhos.size() > 1)
+            analisarBlocoFluxo(no->filhos[1].get(), bloqueados, corpo, classeAtual);
+        tipos = mesclarTiposFluxo(tipos, corpo);
+        return;
+    }
+
+    if (no->tipo == NO_PARA_CADA) {
+        if (!no->filhos.empty() && no->filhos[0])
+            analisarNo(no->filhos[0].get(), bloqueados, tipos, classeAtual);
+        auto corpo = tipos;
+        corpo.erase(no->nome);
+        auto bloqueadosCorpo = bloqueados;
+        if (!no->nome.empty()) bloqueadosCorpo.insert(no->nome);
+        if (no->filhos.size() > 1)
+            analisarBlocoFluxo(no->filhos[1].get(), bloqueadosCorpo, corpo, classeAtual);
+        tipos = mesclarTiposFluxo(tipos, corpo);
+        return;
+    }
+
+    if (no->tipo == NO_CONTE) {
+        for (size_t i = 0; i < std::min<size_t>(2, no->filhos.size()); ++i)
+            if (no->filhos[i]) analisarNo(no->filhos[i].get(), bloqueados, tipos, classeAtual);
+        auto corpo = tipos;
+        corpo.erase(no->nome);
+        auto bloqueadosCorpo = bloqueados;
+        if (!no->nome.empty()) bloqueadosCorpo.insert(no->nome);
+        if (no->filhos.size() > 2)
+            analisarBlocoFluxo(no->filhos[2].get(), bloqueadosCorpo, corpo, classeAtual);
+        tipos = mesclarTiposFluxo(tipos, corpo);
+        return;
+    }
+
+    if (no->tipo == NO_CONTEXT_MANAGER) {
+        if (!no->filhos.empty() && no->filhos[0])
+            analisarNo(no->filhos[0].get(), bloqueados, tipos, classeAtual);
+        auto corpo = tipos;
+        corpo.erase(no->nome);
+        auto bloqueadosCorpo = bloqueados;
+        if (!no->nome.empty()) bloqueadosCorpo.insert(no->nome);
+        if (no->filhos.size() > 1)
+            analisarBlocoFluxo(no->filhos[1].get(), bloqueadosCorpo, corpo, classeAtual);
+        tipos = mesclarTiposFluxo(tipos, corpo);
+        return;
+    }
+
+    if (no->tipo == NO_TENTE_CAPTURE) {
+        auto tentativa = tipos;
+        auto captura = tipos;
+        if (!no->filhos.empty())
+            analisarBlocoFluxo(no->filhos[0].get(), bloqueados, tentativa, classeAtual);
+        captura.erase(no->nome);
+        auto bloqueadosCaptura = bloqueados;
+        if (!no->nome.empty()) bloqueadosCaptura.insert(no->nome);
+        if (no->filhos.size() > 1)
+            analisarBlocoFluxo(no->filhos[1].get(), bloqueadosCaptura, captura, classeAtual);
+        tipos = mesclarTiposFluxo(tentativa, captura);
+        return;
+    }
+
+    if (no->tipo == NO_ESCOLHA_CASO) {
+        if (!no->filhos.empty() && no->filhos[0])
+            analisarNo(no->filhos[0].get(), bloqueados, tipos, classeAtual);
+        std::set<std::string> escritos;
+        coletarEscritas(no, escritos);
+        for (const auto& nome : escritos) tipos.erase(nome);
+        for (size_t i = 1; i < no->filhos.size(); ++i) {
+            if (!no->filhos[i]) continue;
+            auto ramo = tipos;
+            analisarNo(no->filhos[i].get(), bloqueados, ramo, classeAtual);
+        }
+        return;
+    }
+
+    if (no->tipo == NO_CHAMADA_FUNCAO) {
+        if (no->nome == "__parenteses__") {
+            if (!no->filhos.empty() && no->filhos[0]) {
+                const NoAST* chamado = no->filhos[0].get();
+                if (chamado->tipo == NO_IDENTIFICADOR) {
+                    std::vector<const NoAST*> argumentos;
+                    for (size_t i = 1; i < no->filhos.size(); ++i) argumentos.push_back(no->filhos[i].get());
+                    validarChamada(no, chamado->nome, argumentos.size(), bloqueados, argumentos, tipos);
+                } else if (chamado->tipo == NO_ACESSO_PROPRIEDADE) {
+                    std::vector<const NoAST*> argumentos;
+                    for (size_t i = 1; i < no->filhos.size(); ++i) argumentos.push_back(no->filhos[i].get());
+                    validarChamadaDePropriedade(no, chamado, argumentos, bloqueados, tipos);
+                }
+            }
+        } else {
+            std::vector<const NoAST*> argumentos;
+            for (const auto& argumento : no->filhos) argumentos.push_back(argumento.get());
+            validarChamada(no, no->nome, argumentos.size(), bloqueados, argumentos, tipos);
+        }
+    } else if (no->tipo == NO_CHAMADA_METODO) {
+        if (no->filhos.size() > 1 && no->filhos[0]) {
+            std::vector<const NoAST*> argumentos;
+            for (size_t i = 1; i < no->filhos.size(); ++i) argumentos.push_back(no->filhos[i].get());
+            validarChamadaDeMetodo(no, no->filhos[0].get(), no->nome,
+                argumentos, bloqueados, tipos);
+        }
+    } else if (no->tipo == NO_ACESSO_PROPRIEDADE) {
+        validarAcessoPropriedade(no, bloqueados, tipos);
+    } else if (no->tipo == NO_ATRIBUICAO && no->nome == "__propriedade__" && no->filhos.size() >= 2) {
+        const NoAST* alvo = no->filhos[0].get();
+        if (alvo && alvo->tipo == NO_ACESSO_PROPRIEDADE && !alvo->filhos.empty() && alvo->filhos[0]) {
+            const std::string tipoReceptor = inferirTipoExpressaoBR(alvo->filhos[0].get(), tipos);
+            const std::string esperado = inferirPropriedadeClasseBR(tipoReceptor, alvo->valTexto);
+            if (esperado != "qualquer") {
+                const std::string recebido = inferirTipoExpressaoBR(no->filhos[1].get(), tipos);
+                if (!tipoCompativelBR(esperado, recebido))
+                    erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                        ", Coluna " + std::to_string(no->coluna) + "]: propriedade '" +
+                        alvo->valTexto + "' espera '" + esperado + "', mas recebeu '" + recebido + "'");
+            }
+        }
+    }
+
+    for (const auto& filho : no->filhos)
+        if (filho) analisarNo(filho.get(), bloqueados, tipos, classeAtual);
+    for (const auto& item : no->propriedades)
+        if (item.second) analisarNo(item.second.get(), bloqueados, tipos, classeAtual);
+
+    atualizarTipoAposEscrita(no, tipos);
+}
+
+static std::vector<std::string> verificarSemanticaBR(
+    const NoAST* programa,
+    const std::map<std::string, size_t>& assinaturasImportadas = {},
+    const std::map<std::string, MetadadosModuloSemanticosBR>& modulosImportados = {},
+    const std::map<std::string, MetadadosClasseSemanticosBR>& classesImportadas = {},
+    const std::map<std::string, std::string>& retornosImportados = {},
+    const std::map<std::string, ContratoFuncaoSemanticoBR>& contratosImportados = {}) {
+    AnalisadorSemanticoBR analisador;
+    return analisador.analisar(programa, assinaturasImportadas,
+        modulosImportados, classesImportadas, retornosImportados, contratosImportados);
+}
+
 // ===================== LEXER =====================
 class LexerBR {
 private:
@@ -1725,7 +3012,7 @@ private:
     
     std::map<std::string, std::string> palavrasReservadas = {
         {"funcao", "funcao"}, {"função", "funcao"},
-        {"recebendo", "recebendo"}, {"devolva", "devolva"}, {"fim", "fim"},
+        {"recebendo", "recebendo"}, {"devolva", "devolva"}, {"retorna", "retorna"}, {"fim", "fim"},
         {"se", "se"}, {"então", "entao"}, {"entao", "entao"},
         {"senão", "senao"}, {"senao", "senao"},
         {"enquanto", "enquanto"}, {"para", "para"}, {"cada", "cada"},
@@ -2000,7 +3287,7 @@ public:
                 avancar(); avancar();
                 tokens.push_back(Token(OPERADOR, op, l, col)); continue;
             }
-            if (c == '+' || c == '-' || c == '*' || c == '/' || c == '=' || c == '>' || c == '<' || c == '!') {
+            if (c == '+' || c == '-' || c == '*' || c == '/' || c == '=' || c == '>' || c == '<' || c == '!' || c == '?') {
                 std::string op; op += c; avancar();
                 tokens.push_back(Token(OPERADOR, op, l, col)); continue;
             }
@@ -2089,6 +3376,7 @@ private:
     std::unique_ptr<NoAST> parseRegistroLiteral();
     std::unique_ptr<NoAST> parseBloco();
     std::unique_ptr<NoAST> declaracao();
+    std::string parseAnotacaoTipo();
     std::unique_ptr<NoAST> parseFuncao();
     std::unique_ptr<NoAST> parseClasse();
     std::unique_ptr<NoAST> parseImportacao();
@@ -2273,21 +3561,26 @@ std::unique_ptr<NoAST> ParserBR::chamada() {
             avancarToken();
             if (verificar(IDENTIFICADOR) || verificar(PALAVRA_RESERVADA)) {
                 Token prop = avancarToken();
-                auto no = criarNo(NO_ACESSO_PROPRIEDADE);
-                no->valTexto = prop.valor; no->filhos.push_back(std::move(expr));
-                expr = std::move(no);
-                
-                if (verificar(IDENTIFICADOR) || verificar(TEXTO) || verificar(INTEIRO) || 
-                    verificar(NUMERO) || verificarPalavra("verdadeiro") || verificarPalavra("falso") || verificarPalavra("nulo")) {
+                auto acesso = criarNo(NO_ACESSO_PROPRIEDADE);
+                acesso->valTexto = prop.valor;
+                acesso->filhos.push_back(std::move(expr));
+
+                if (verificar(IDENTIFICADOR) || verificar(TEXTO) || verificar(INTEIRO) ||
+                    verificar(NUMERO) || verificarPalavra("verdadeiro") ||
+                    verificarPalavra("falso") || verificarPalavra("nulo")) {
                     std::vector<std::unique_ptr<NoAST>> args;
                     while (!fimInstrucao() && !verificar(PAREN_DIR) && !verificar(VIRGULA)) {
                         if (verificarPalavra("e")) { avancarToken(); continue; }
                         args.push_back(expressao());
                     }
-                    auto no2 = criarNo(NO_CHAMADA_METODO);
-                    no2->nome = no->valTexto; no2->filhos.push_back(std::move(no->filhos[0]));
-                    for (auto& a : args) no2->filhos.push_back(std::move(a));
-                    expr = std::move(no2);
+                    auto chamadaMetodo = criarNo(NO_CHAMADA_METODO);
+                    chamadaMetodo->nome = acesso->valTexto;
+                    chamadaMetodo->filhos.push_back(std::move(acesso->filhos[0]));
+                    for (auto& argumento : args)
+                        chamadaMetodo->filhos.push_back(std::move(argumento));
+                    expr = std::move(chamadaMetodo);
+                } else {
+                    expr = std::move(acesso);
                 }
             }
             continue;
@@ -2636,16 +3929,44 @@ std::unique_ptr<NoAST> ParserBR::declaracao() {
     return parseAtribuicaoOuDeclaracao();
 }
 
+std::string ParserBR::parseAnotacaoTipo() {
+    std::string tipo;
+    int profundidadeGenerica = 0, profundidadeRegistro = 0;
+    while (!fimInstrucao()) {
+        if (profundidadeGenerica == 0 && profundidadeRegistro == 0 &&
+            (verificar(VIRGULA) || verificarPalavra("e") || verificarPalavra("retorna"))) break;
+        Token token = avancarToken();
+        if (token.valor == "<") ++profundidadeGenerica;
+        else if (token.valor == ">") --profundidadeGenerica;
+        else if (token.valor == "{") ++profundidadeRegistro;
+        else if (token.valor == "}") --profundidadeRegistro;
+        tipo += token.valor;
+        if (profundidadeGenerica < 0 || profundidadeRegistro < 0)
+            ErroSintaxe("Anotação composta com fechamento inesperado");
+    }
+    if (tipo.empty() || profundidadeGenerica != 0 || profundidadeRegistro != 0)
+        ErroSintaxe("Esperava um tipo válido após ':' ou 'retorna'");
+    return tipo;
+}
+
 std::unique_ptr<NoAST> ParserBR::parseFuncao() {
     avancarToken(); auto no = criarNo(NO_FUNCAO);
     no->nome = consumirNomeFlexivel("Esperava nome da função").valor;
     if (verificarPalavra("recebendo")) {
         avancarToken();
         if (ehNomeFlexivel()) {
-            no->filhos.push_back(primario());
-            while (verificar(VIRGULA) || verificarPalavra("e")) { avancarToken(); no->filhos.push_back(primario()); }
+            auto parametro = primario();
+            if (verificar(DOIS_PONTOS)) { avancarToken(); parametro->operador = parseAnotacaoTipo(); }
+            no->filhos.push_back(std::move(parametro));
+            while (verificar(VIRGULA) || verificarPalavra("e")) {
+                avancarToken();
+                auto proximo = primario();
+                if (verificar(DOIS_PONTOS)) { avancarToken(); proximo->operador = parseAnotacaoTipo(); }
+                no->filhos.push_back(std::move(proximo));
+            }
         }
     }
+    if (verificarPalavra("retorna")) { avancarToken(); no->valTexto = parseAnotacaoTipo(); }
     auto bloco = parseBloco();
     for (auto& f : bloco->filhos) no->propriedades[std::to_string(no->propriedades.size())] = std::move(f);
     return no;
@@ -2839,10 +4160,18 @@ std::unique_ptr<NoAST> ParserBR::parseTarefa() {
     if (verificarPalavra("recebendo")) {
         avancarToken();
         if (ehNomeFlexivel()) {
-            no->filhos.push_back(primario());
-            while (verificar(VIRGULA) || verificarPalavra("e")) { avancarToken(); no->filhos.push_back(primario()); }
+            auto parametro = primario();
+            if (verificar(DOIS_PONTOS)) { avancarToken(); parametro->operador = parseAnotacaoTipo(); }
+            no->filhos.push_back(std::move(parametro));
+            while (verificar(VIRGULA) || verificarPalavra("e")) {
+                avancarToken();
+                auto proximo = primario();
+                if (verificar(DOIS_PONTOS)) { avancarToken(); proximo->operador = parseAnotacaoTipo(); }
+                no->filhos.push_back(std::move(proximo));
+            }
         }
     }
+    if (verificarPalavra("retorna")) { avancarToken(); no->valTexto = parseAnotacaoTipo(); }
     auto bloco = parseBloco();
     for (auto& f : bloco->filhos) no->propriedades[std::to_string(no->propriedades.size())] = std::move(f);
     return no;
@@ -4197,6 +5526,9 @@ private:
         auto arvoreUnica = parser.parse();
         if (parser.temErros())
             throw ErroRuntime("O módulo '" + nomeReal + "' contém erros de sintaxe");
+        const auto errosSemanticos = verificarSemanticaBR(arvoreUnica.get());
+        if (!errosSemanticos.empty())
+            throw ErroRuntime("O módulo '" + nomeReal + "': " + errosSemanticos.front());
 
         auto mod = std::make_shared<ModuloBR>(nomeReal);
         mod->caminho = caminhoEncontrado;
@@ -4398,7 +5730,9 @@ class CompiladorBRC1 {
     };
     std::vector<ContextoLacoBRC1> lacos;
     std::vector<AcaoDesenrolamentoBRC1> desenrolamentos;
-    std::vector<Valor> constantes;std::vector<FuncaoBC> funcoes;std::set<std::string> nomes;std::map<std::string,ClasseBC> classes;
+    std::vector<Valor> constantes;std::vector<FuncaoBC> funcoes;
+    std::set<std::string> nomes, funcoesCompiladas;
+    std::map<std::string,ClasseBC> classes;
     std::vector<ModuloBC> modulos;std::map<std::string,uint32_t> indiceModulos;
     std::map<std::string,uint32_t> importsAtuais,aliasesAtuais;
     std::map<std::string,std::string> simbolosAtuais;
@@ -4517,6 +5851,9 @@ class CompiladorBRC1 {
         if(fonte.empty())throw std::runtime_error("BRC1: módulo vazio: "+chave);
         LexerBR lexer(fonte);auto tokens=lexer.tokenizar();ParserBR parser(tokens);auto arvore=parser.parse();
         if(parser.temErros())throw std::runtime_error("BRC1: módulo '"+chave+"' contém erros de sintaxe");
+        const auto errosSemanticos = verificarSemanticaBR(arvore.get());
+        if(!errosSemanticos.empty())
+            throw std::runtime_error("BRC1: módulo '"+chave+"': "+errosSemanticos.front());
         modulos[id].ast=std::shared_ptr<NoAST>(arvore.release());
         coletarGlobais(modulos[id].ast.get(),modulos[id].globais);
         const std::string dir=path.parent_path().generic_string();
@@ -4574,6 +5911,11 @@ class CompiladorBRC1 {
             auto& modulo=modulos[indice];
             prefixoAtual=modulo.prefixo;globaisAtuais=modulo.globais;
             aliasesAtuais=modulo.aliases;importsAtuais=modulo.imports;simbolosAtuais=modulo.simbolos;locaisAtuais.clear();
+            // Pré-registra os símbolos chamáveis antes de compilar corpos.
+            // Assim, chamadas antecipadas não são confundidas com variáveis.
+            for(const auto& n:modulo.ast->filhos)if(n &&
+                (n->tipo==NO_FUNCAO||n->tipo==NO_TAREFA||n->tipo==NO_CLASSE))
+                nomes.insert(nomeGlobal(n->nome));
             for(const auto& n:modulo.ast->filhos)if(n) {
                 if(n->tipo==NO_FUNCAO)func(n.get(),nomeGlobal(n->nome));
                 else if(n->tipo==NO_TAREFA)func(n.get(),nomeGlobal(n->nome),true);
@@ -4592,15 +5934,22 @@ class CompiladorBRC1 {
     }
 public:
     void compilar(NoAST* ast,const std::string& caminhoFonte="."){
-        constantes.clear();funcoes.clear();nomes.clear();classes.clear();modulos.clear();indiceModulos.clear();principal.clear();lacos.clear();desenrolamentos.clear();
+        constantes.clear();funcoes.clear();nomes.clear();funcoesCompiladas.clear();classes.clear();modulos.clear();indiceModulos.clear();principal.clear();lacos.clear();desenrolamentos.clear();
         out=&principal;emFuncao=false;temp=0;diretorioRaiz=caminhoFonte;
         if(!ast||ast->tipo!=NO_PROGRAMA)throw std::runtime_error("AST inválida para BRC1");
+        const auto errosSemanticos = verificarSemanticaBR(ast);
+        if(!errosSemanticos.empty())throw std::runtime_error(errosSemanticos.front());
         prepararImportsRaiz(ast,diretorioRaiz);
         auto importsRaiz=importsAtuais;auto aliasesRaiz=aliasesAtuais;auto simbolosRaiz=simbolosAtuais;
         auto globaisRaiz=globaisAtuais;
         compilarModulos();
         prefixoAtual.clear();globaisAtuais=std::move(globaisRaiz);locaisAtuais.clear();
         importsAtuais=std::move(importsRaiz);aliasesAtuais=std::move(aliasesRaiz);simbolosAtuais=std::move(simbolosRaiz);
+        // Todas as funções, tarefas e classes globais são símbolos conhecidos,
+        // mesmo quando são declaradas depois de quem as chama.
+        for(const auto& n:ast->filhos)if(n &&
+            (n->tipo==NO_FUNCAO||n->tipo==NO_TAREFA||n->tipo==NO_CLASSE))
+            nomes.insert(n->nome);
         for(const auto& n:ast->filhos)if(n) {
             if(n->tipo==NO_FUNCAO)func(n.get(),n->nome);
             else if(n->tipo==NO_TAREFA)func(n.get(),n->nome,true);
@@ -4646,7 +5995,8 @@ public:
 };
 void CompiladorBRC1::func(const NoAST*n,const std::string& nomeCodigo,bool tarefa){
     if(!n||nomeCodigo.empty())falha(n,"função sem nome");
-    if(!nomes.insert(nomeCodigo).second)falha(n,"função duplicada "+nomeCodigo);
+    if(!funcoesCompiladas.insert(nomeCodigo).second)falha(n,"função duplicada "+nomeCodigo);
+    nomes.insert(nomeCodigo);
     FuncaoBC f;f.nome=nomeCodigo;f.tarefa=tarefa;f.geradora=contemYield(n);
     for(const auto&p:n->filhos){if(!p||p->tipo!=NO_IDENTIFICADOR)falha(n,"parâmetro inválido");f.params.push_back(p->nome);}
     auto* antigo=out;bool antiga=emFuncao;auto locaisAntigos=locaisAtuais;locaisAtuais.clear();
@@ -4853,7 +6203,8 @@ void CompiladorBRC1::expr(const NoAST*n){
     }
 }
 void CompiladorBRC1::stmt(const NoAST*n){
-    if(!n)return;linha(n);
+    if(!n) return;
+    linha(n);
     switch(n->tipo){
         case NO_PROGRAMA:for(const auto&x:n->filhos)if(x)stmt(x.get());return;
         case NO_BLOCO:
@@ -4968,8 +6319,20 @@ void CompiladorBRC1::stmt(const NoAST*n){
             else expr(n->filhos[0].get());
             op(BC_YIELD);return;
         case NO_SE:{
-            if(n->filhos.size()<2)falha(n,"se incompleto");expr(n->filhos[0].get());size_t noSenao=salto(BC_JUMP_FALSE);stmt(n->filhos[1].get());
-            if(n->filhos.size()>2&&n->filhos[2]){size_t fim=salto(BC_JUMP);corrigir(noSenao);stmt(n->filhos[2].get());corrigir(fim);}else corrigir(noSenao);return;}
+            if(n->filhos.size()<2) falha(n,"se incompleto");
+            expr(n->filhos[0].get());
+            size_t noSenao=salto(BC_JUMP_FALSE);
+            stmt(n->filhos[1].get());
+            if(n->filhos.size()>2&&n->filhos[2]){
+                size_t fim=salto(BC_JUMP);
+                corrigir(noSenao);
+                stmt(n->filhos[2].get());
+                corrigir(fim);
+            } else {
+                corrigir(noSenao);
+            }
+            return;
+        }
         case NO_ENQUANTO:{
             if(n->filhos.size()<2)falha(n,"enquanto incompleto");
             const size_t inicio=out->size();expr(n->filhos[0].get());const size_t fim=salto(BC_JUMP_FALSE);
@@ -5026,11 +6389,31 @@ void CompiladorBRC1::stmt(const NoAST*n){
             op(BC_SCOPE_OUT);return;
         }
         case NO_REPITA:{
-            if(n->filhos.size()<2)falha(n,"repita incompleto");op(BC_SCOPE_IN);std::string v="$br_repeat_"+std::to_string(temp++);expr(n->filhos[0].get());opArg(BC_STORE,static_cast<uint32_t>(texto(v)));
-            size_t inicio=out->size();opArg(BC_LOAD,static_cast<uint32_t>(texto(v)));opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(0))));op(BC_GT);size_t fim=salto(BC_JUMP_FALSE);
-            entrarLaco();stmt(n->filhos[1].get());const size_t destinoProssiga=out->size();
-            opArg(BC_LOAD,static_cast<uint32_t>(texto(v)));opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(1))));op(BC_SUB);opArg(BC_STORE,static_cast<uint32_t>(texto(v)));op(BC_JUMP);arg(static_cast<uint32_t>(inicio));corrigir(fim);
-            const size_t saida=out->size();resolverLaco(destinoProssiga,saida);op(BC_SCOPE_OUT);return;}
+            if(n->filhos.size()<2) falha(n,"repita incompleto");
+            op(BC_SCOPE_IN);
+            std::string v="$br_repeat_"+std::to_string(temp++);
+            expr(n->filhos[0].get());
+            opArg(BC_STORE,static_cast<uint32_t>(texto(v)));
+            size_t inicio=out->size();
+            opArg(BC_LOAD,static_cast<uint32_t>(texto(v)));
+            opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(0))));
+            op(BC_GT);
+            size_t fim=salto(BC_JUMP_FALSE);
+            entrarLaco();
+            stmt(n->filhos[1].get());
+            const size_t destinoProssiga=out->size();
+            opArg(BC_LOAD,static_cast<uint32_t>(texto(v)));
+            opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarInteiro(1))));
+            op(BC_SUB);
+            opArg(BC_STORE,static_cast<uint32_t>(texto(v)));
+            op(BC_JUMP);
+            arg(static_cast<uint32_t>(inicio));
+            corrigir(fim);
+            const size_t saida=out->size();
+            resolverLaco(destinoProssiga,saida);
+            op(BC_SCOPE_OUT);
+            return;
+        }
         case NO_TENTE_CAPTURE: {
             if(n->filhos.empty())falha(n,"tente sem bloco");
             if(n->filhos.size()<2||!n->filhos[1])falha(n,"tente no BRC1 exige um bloco capture");
@@ -5529,8 +6912,14 @@ class VMBRC1 {
                 else if(o==BC_GT)push(Valor::criarBooleano(a.paraNumero()>b.paraNumero()));
                 else if(o==BC_LT)push(Valor::criarBooleano(a.paraNumero()<b.paraNumero()));
                 else if(o==BC_GE)push(Valor::criarBooleano(a.paraNumero()>=b.paraNumero()));
+<<<<<<< Updated upstream
                 else if(o==BC_CONTAINS)push(Valor::criarBooleano(valorContemBR(a,b)));
                 else push(Valor::criarBooleano(a.paraNumero()<=b.paraNumero()));break;}
+=======
+                else push(Valor::criarBooleano(a.paraNumero()<=b.paraNumero()));
+                break;
+            }
+>>>>>>> Stashed changes
             case BC_NEG:{Valor v=pop(s);push(v.tipo==VAL_INTEIRO?Valor::criarInteiro(-v.inteiro):Valor::criarDecimal(-v.paraNumero()));break;}
             case BC_NOT:push(Valor::criarBooleano(!pop(s).paraBooleano()));break;
             case BC_PRINT:std::cout<<pop(s).paraTexto()<<std::endl;break;
@@ -5696,17 +7085,24 @@ class VMBRC1 {
                 if(obj.tipo==VAL_REGISTRO){auto i=obj.registro.find(name.texto);push(i==obj.registro.end()?Valor::criarNulo():i->second);}
                 else if(obj.tipo==VAL_INSTANCIA&&obj.camposInstancia){auto i=obj.camposInstancia->find(name.texto);push(i==obj.camposInstancia->end()?Valor::criarNulo():i->second);}
                 else if(obj.tipo==VAL_LISTA&&(name.texto=="tamanho"||name.texto=="comprimento"))push(Valor::criarInteiro(static_cast<int64_t>(obj.lista.size())));
+<<<<<<< Updated upstream
                 else if(obj.tipo==VAL_TEXTO&&(name.texto=="tamanho"||name.texto=="comprimento"))push(Valor::criarInteiro(quantidadeGrafemasUTF8BR(obj.texto,line)));
                 else if(obj.tipo==VAL_TEXTO&&name.texto=="pontos_codigo")push(Valor::criarInteiro(quantidadePontosCodigoUTF8BR(obj.texto,line)));
                 else if(obj.tipo==VAL_TEXTO&&name.texto=="bytes")push(Valor::criarInteiro(static_cast<int64_t>(obj.texto.size())));
                 else if(obj.tipo==VAL_TEXTO&&name.texto=="vazio")push(Valor::criarBooleano(obj.texto.empty()));
                 else throw ErroRuntime("Propriedade '"+name.texto+"' não encontrada",line);break;
+=======
+                else if(obj.tipo==VAL_TEXTO&&(name.texto=="tamanho"||name.texto=="comprimento"))push(Valor::criarInteiro(static_cast<int64_t>(obj.texto.size())));
+                else throw ErroRuntime("Propriedade '"+name.texto+"' não encontrada",line);
+                break;
+>>>>>>> Stashed changes
             }
             case BC_SET_PROPERTY: {
                 const Valor&name=cst(read32(code,ip));Valor value=pop(s),obj=pop(s);
                 if(name.tipo!=VAL_TEXTO)throw ErroRuntime("Propriedade inválida",line);
                 if(obj.tipo==VAL_INSTANCIA&&obj.camposInstancia)(*obj.camposInstancia)[name.texto]=value;
-                else throw ErroRuntime("Atribuição de propriedade requer uma instância",line);break;
+                else throw ErroRuntime("Atribuição de propriedade requer uma instância",line);
+                break;
             }
             case BC_SET_PROPERTY_ROOT: {
                 const Valor&name=cst(read32(code,ip));const Valor&root=cst(read32(code,ip));
@@ -5747,8 +7143,14 @@ class VMBRC1 {
             case BC_INDEX: {
                 Valor index=pop(s),obj=pop(s);int i=static_cast<int>(index.paraNumero());
                 if(obj.tipo==VAL_LISTA){if(i<0||i>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista",line);push(obj.lista[static_cast<size_t>(i)]);}
+<<<<<<< Updated upstream
                 else if(obj.tipo==VAL_TEXTO){push(acessarIndiceTextoUTF8BR(obj,index,line));}
                 else throw ErroRuntime("Valor não indexável",line);break;
+=======
+                else if(obj.tipo==VAL_TEXTO){if(i<0||i>=static_cast<int>(obj.texto.size()))throw ErroRuntime("Índice fora do texto",line);push(Valor::criarTexto(std::string(1,obj.texto[static_cast<size_t>(i)])));}
+                else throw ErroRuntime("Valor não indexável",line);
+                break;
+>>>>>>> Stashed changes
             }
             case BC_SLICE: {
                 Valor fim=pop(s),inicio=pop(s),obj=pop(s);
@@ -5864,7 +7266,10 @@ public:
             if(t==0)v=Valor::criarInteiro(static_cast<int64_t>(r.u64()));
             else if(t==1){uint64_t bits=r.u64();double d=0;std::memcpy(&d,&bits,8);v=Valor::criarDecimal(d);}
             else if(t==2)v=Valor::criarTexto(r.str());else if(t==3){uint8_t x=r.u8();if(x>1)throw std::runtime_error("Booleano BRC1 inválido");v=Valor::criarBooleano(x!=0);}
-            else if(t==4)v=Valor::criarNulo();else throw std::runtime_error("Tipo de constante BRC1 desconhecido");constantes.push_back(v);}
+            else if(t==4) v=Valor::criarNulo();
+            else throw std::runtime_error("Tipo de constante BRC1 desconhecido");
+            constantes.push_back(v);
+        }
         uint32_t nf=r.u32();if(nf>100000)throw std::runtime_error("Muitas funções BRC1");funcoes.clear();
         for(uint32_t i=0;i<nf;++i){FuncaoBC x;x.nome=r.str();uint32_t np=r.u32();if(np>10000)throw std::runtime_error("Muitos parâmetros BRC1");for(uint32_t j=0;j<np;++j)x.params.push_back(r.str());uint32_t n=r.u32();if(n>16u*1024u*1024u)throw std::runtime_error("Função BRC1 grande demais");x.codigo=r.bytes(n);if(minor>=3){uint8_t tarefa=r.u8(),geradora=r.u8();if(tarefa>1||geradora>1)throw std::runtime_error("Flags de função BRC1 inválidas");x.tarefa=tarefa!=0;x.geradora=geradora!=0;}validar(x.codigo,constantes.size());if(funcoes.count(x.nome))throw std::runtime_error("Função duplicada no BRC1");funcoes.emplace(x.nome,std::move(x));}
         if(minor>=1) {
@@ -6047,12 +7452,345 @@ void executarREPL() {
             try {
                 LexerBR lexer(codigo); auto tokens = lexer.tokenizar();
                 ParserBR parser(tokens); auto ast = parser.parse();
-                if (parser.temErros()) { for (auto& e : parser.getErros()) std::cerr << e << std::endl; }
-                else { Valor resultado = vm.executar(ast.get()); if (resultado.tipo != VAL_NULO && resultado.tipo != VAL_FUNCAO && resultado.tipo != VAL_CLASSE) std::cout << "=> " << resultado.paraTexto() << std::endl; }
+                if (parser.temErros()) {
+                    for (auto& e : parser.getErros()) std::cerr << e << std::endl;
+                } else {
+                    const auto errosSemanticos = verificarSemanticaBR(ast.get());
+                    if (!errosSemanticos.empty()) {
+                        for (const auto& e : errosSemanticos) std::cerr << e << std::endl;
+                    } else {
+                        Valor resultado = vm.executar(ast.get());
+                        if (resultado.tipo != VAL_NULO && resultado.tipo != VAL_FUNCAO && resultado.tipo != VAL_CLASSE)
+                            std::cout << "=> " << resultado.paraTexto() << std::endl;
+                    }
+                }
             } catch (const std::exception& e) { std::cerr << "Erro: " << e.what() << std::endl; }
             codigo.clear();
         } else { if (!codigo.empty()) codigo += "\n"; codigo += linha; }
     }
+}
+
+class VerificadorProjetoModulosBR {
+    struct Unidade {
+        std::string chave;
+        std::filesystem::path caminho;
+        std::unique_ptr<NoAST> dono;
+        const NoAST* ast = nullptr;
+        std::set<std::string> globais;
+        std::map<std::string, size_t> assinaturas;
+        MetadadosModuloSemanticosBR metadados;
+        int estado = 0; // 0=nao visitado, 1=em analise, 2=concluido
+    };
+
+    std::map<std::string, std::unique_ptr<Unidade>> unidades;
+    std::vector<std::string> pilha;
+    std::vector<std::string> erros;
+    std::set<std::string> ciclosRelatados;
+    std::filesystem::path diretorioRaiz;
+
+    static std::filesystem::path normalizar(const std::filesystem::path& caminho) {
+        std::error_code ec;
+        auto absoluto = std::filesystem::absolute(caminho, ec);
+        if (ec) absoluto = caminho;
+        auto canonico = std::filesystem::weakly_canonical(absoluto, ec);
+        return (ec ? absoluto : canonico).lexically_normal();
+    }
+
+    static std::string contexto(const std::filesystem::path& arquivo, const NoAST* no) {
+        std::string resultado = "Erro de dependência [" + arquivo.string();
+        if (no) resultado += ":" + std::to_string(no->linha) + ":" + std::to_string(no->coluna);
+        return resultado + "]: ";
+    }
+
+    static void coletarImportacoes(const NoAST* no, std::vector<const NoAST*>& saida) {
+        if (!no) return;
+        if (no->tipo == NO_IMPORTAR) {
+            saida.push_back(no);
+            return;
+        }
+        for (const auto& filho : no->filhos)
+            if (filho) coletarImportacoes(filho.get(), saida);
+        for (const auto& item : no->propriedades)
+            if (item.second) coletarImportacoes(item.second.get(), saida);
+    }
+
+    static void coletarExportacoes(Unidade& unidade) {
+        if (!unidade.ast) return;
+        for (const auto& no : unidade.ast->filhos) {
+            if (!no) continue;
+            if (no->tipo == NO_DECLARACAO || no->tipo == NO_CONSTANTE ||
+                no->tipo == NO_FUNCAO || no->tipo == NO_TAREFA || no->tipo == NO_CLASSE) {
+                if (!no->nome.empty()) {
+                    unidade.globais.insert(no->nome);
+                    unidade.metadados.exportacoes.insert(no->nome);
+                }
+                if (no->tipo == NO_FUNCAO || no->tipo == NO_TAREFA) {
+                    unidade.assinaturas[no->nome] = no->filhos.size();
+                    unidade.metadados.funcoes[no->nome] = no->filhos.size();
+                    unidade.metadados.contratosFuncoes[no->nome] = contratoDeFuncaoBR(no.get());
+                } else if (no->tipo == NO_CLASSE) {
+                    MetadadosClasseSemanticosBR classe;
+                    classe.classeMae = no->valTexto;
+                    for (const auto& membro : no->filhos) {
+                        if (!membro || (membro->tipo != NO_FUNCAO && membro->tipo != NO_TAREFA))
+                            continue;
+                        classe.metodos[membro->nome] = membro->filhos.size();
+                        classe.contratosMetodos[membro->nome] = contratoDeFuncaoBR(membro.get());
+                        if (membro->nome == "construtor") {
+                            std::map<std::string, std::string> tiposParametros;
+                            for (const auto& parametro : membro->filhos)
+                                if (parametro && parametro->tipo == NO_IDENTIFICADOR && !parametro->operador.empty())
+                                    tiposParametros[parametro->nome] = parametro->operador;
+                            std::set<std::string> ambiguas;
+                            for (const auto& instrucao : membro->propriedades)
+                                if (instrucao.second) coletarPropriedadesConstrutorBR(
+                                    instrucao.second.get(), tiposParametros, classe.propriedades, ambiguas);
+                        }
+                    }
+                    unidade.metadados.classes[no->nome] = std::move(classe);
+                }
+            }
+        }
+        for (const auto& no : unidade.ast->filhos) {
+            if (!no || (no->tipo != NO_FUNCAO && no->tipo != NO_TAREFA)) continue;
+            const std::string retorno = inferirRetornoConstrutorBR(
+                no.get(), unidade.metadados.classes);
+            if (!retorno.empty())
+                unidade.metadados.retornosFuncoes[no->nome] = retorno;
+        }
+    }
+
+    std::filesystem::path resolverModulo(
+        const std::string& solicitado, const std::filesystem::path& diretorioImportador) const {
+        std::filesystem::path pedido(solicitado);
+        if (pedido.extension() != ".br") pedido += ".br";
+        const std::string nomePacote = pedido.stem().string();
+        std::vector<std::filesystem::path> candidatos;
+        auto adicionar = [&](const std::filesystem::path& p) {
+            candidatos.push_back(p.lexically_normal());
+        };
+
+        if (pedido.is_absolute()) {
+            adicionar(pedido);
+        } else {
+            auto atual = diretorioImportador.empty()
+                ? std::filesystem::path(".") : diretorioImportador;
+            while (!atual.empty()) {
+                adicionar(atual / pedido);
+                adicionar(atual / "lib" / pedido);
+                if (!pedido.has_parent_path() && !nomePacote.empty()) {
+                    adicionar(atual / nomePacote / (nomePacote + ".br"));
+                    adicionar(atual / "lib" / nomePacote / (nomePacote + ".br"));
+                }
+                auto pai = atual.parent_path();
+                if (pai == atual) break;
+                atual = pai;
+            }
+            adicionar(diretorioRaiz / pedido);
+            adicionar(diretorioRaiz / "lib" / pedido);
+            adicionar(pedido);
+            adicionar(std::filesystem::path("lib") / pedido);
+            if (!pedido.has_parent_path() && !nomePacote.empty())
+                adicionar(diretorioRaiz / "lib" / nomePacote / (nomePacote + ".br"));
+        }
+
+        for (const auto& candidato : candidatos) {
+            std::error_code ec;
+            if (std::filesystem::is_regular_file(candidato, ec))
+                return normalizar(candidato);
+        }
+        return {};
+    }
+
+    Unidade* carregarModulo(const std::filesystem::path& caminho, const NoAST* importacao) {
+        const auto canonico = normalizar(caminho);
+        const std::string chave = canonico.generic_string();
+        auto existente = unidades.find(chave);
+        if (existente != unidades.end()) return existente->second.get();
+
+        auto unidade = std::make_unique<Unidade>();
+        unidade->chave = chave;
+        unidade->caminho = canonico;
+        Unidade* ponteiro = unidade.get();
+        unidades.emplace(chave, std::move(unidade));
+
+        const std::string fonte = ServicoArquivo::ler(chave);
+        if (fonte.empty()) {
+            erros.push_back(contexto(canonico, importacao) +
+                "módulo vazio ou impossível de ler: '" + chave + "'");
+            return ponteiro;
+        }
+
+        try {
+            LexerBR lexer(fonte);
+            auto tokens = lexer.tokenizar();
+            ParserBR parser(tokens);
+            ponteiro->dono = parser.parse();
+            if (parser.temErros()) {
+                for (const auto& erro : parser.getErros())
+                    erros.push_back("Erro de sintaxe no módulo '" + chave + "': " + erro);
+                ponteiro->dono.reset();
+                return ponteiro;
+            }
+            ponteiro->ast = ponteiro->dono.get();
+            coletarExportacoes(*ponteiro);
+        } catch (const std::exception& erro) {
+            erros.push_back("Erro ao analisar módulo '" + chave + "': " + erro.what());
+            ponteiro->dono.reset();
+            ponteiro->ast = nullptr;
+        }
+        return ponteiro;
+    }
+
+    void relatarCiclo(const Unidade& origem, const Unidade& destino, const NoAST* importacao) {
+        const std::string chaveCiclo = origem.chave + "->" + destino.chave;
+        if (!ciclosRelatados.insert(chaveCiclo).second) return;
+
+        std::ostringstream caminho;
+        auto inicio = std::find(pilha.begin(), pilha.end(), destino.chave);
+        if (inicio == pilha.end()) inicio = pilha.begin();
+        bool primeiro = true;
+        for (auto it = inicio; it != pilha.end(); ++it) {
+            if (!primeiro) caminho << " -> ";
+            caminho << *it;
+            primeiro = false;
+        }
+        if (!primeiro) caminho << " -> ";
+        caminho << destino.chave;
+        erros.push_back(contexto(origem.caminho, importacao) +
+            "dependência circular detectada: " + caminho.str());
+    }
+
+    void visitar(Unidade& unidade) {
+        if (!unidade.ast || unidade.estado == 2) return;
+        if (unidade.estado == 1) return;
+
+        unidade.estado = 1;
+        pilha.push_back(unidade.chave);
+        std::map<std::string, std::string> aliasesModulo;
+        std::map<std::string, std::string> simbolosImportados;
+        std::map<std::string, size_t> assinaturasImportadas;
+        std::map<std::string, ContratoFuncaoSemanticoBR> contratosImportados;
+        std::map<std::string, MetadadosModuloSemanticosBR> modulosImportados;
+        std::map<std::string, MetadadosClasseSemanticosBR> classesImportadas;
+        std::map<std::string, std::string> retornosImportados;
+        std::vector<const NoAST*> importacoes;
+        coletarImportacoes(unidade.ast, importacoes);
+
+        for (const NoAST* importacao : importacoes) {
+            if (!importacao || importacao->valTexto.empty()) {
+                erros.push_back(contexto(unidade.caminho, importacao) +
+                    "importação sem caminho de módulo");
+                continue;
+            }
+
+            const auto caminhoModulo = resolverModulo(
+                importacao->valTexto, unidade.caminho.parent_path());
+            if (caminhoModulo.empty()) {
+                erros.push_back(contexto(unidade.caminho, importacao) +
+                    "módulo '" + importacao->valTexto + "' não encontrado");
+                continue;
+            }
+
+            Unidade* modulo = carregarModulo(caminhoModulo, importacao);
+            if (!modulo || !modulo->ast) continue;
+            if (modulo->estado == 1) relatarCiclo(unidade, *modulo, importacao);
+            else visitar(*modulo);
+
+            if (importacao->operador == "seletivo") {
+                for (const auto& item : importacao->filhos) {
+                    if (!item) continue;
+                    const std::string origem = item->nome;
+                    const std::string destino = item->valTexto.empty() ? origem : item->valTexto;
+                    if (!modulo->globais.count(origem)) {
+                        erros.push_back(contexto(unidade.caminho, item.get()) +
+                            "símbolo '" + origem + "' não exportado pelo módulo '" +
+                            importacao->valTexto + "'");
+                        continue;
+                    }
+
+                    const std::string identidade = modulo->chave + "::" + origem;
+                    auto inserido = simbolosImportados.emplace(destino, identidade);
+                    if (!inserido.second && inserido.first->second != identidade) {
+                        erros.push_back(contexto(unidade.caminho, item.get()) +
+                            "símbolo importado duplicado: '" + destino + "'");
+                        continue;
+                    }
+                    auto assinatura = modulo->assinaturas.find(origem);
+                    if (assinatura != modulo->assinaturas.end())
+                        assinaturasImportadas[destino] = assinatura->second;
+                    auto contrato = modulo->metadados.contratosFuncoes.find(origem);
+                    if (contrato != modulo->metadados.contratosFuncoes.end())
+                        contratosImportados[destino] = contrato->second;
+                    auto classeImportada = modulo->metadados.classes.find(origem);
+                    if (classeImportada != modulo->metadados.classes.end())
+                        classesImportadas[destino] = classeImportada->second;
+
+                    auto retornoImportado = modulo->metadados.retornosFuncoes.find(origem);
+                    if (retornoImportado != modulo->metadados.retornosFuncoes.end()) {
+                        const std::string tipoCanonico =
+                            "@" + modulo->chave + "::" + retornoImportado->second;
+                        retornosImportados[destino] = tipoCanonico;
+                        auto classeRetornada =
+                            modulo->metadados.classes.find(retornoImportado->second);
+                        if (classeRetornada != modulo->metadados.classes.end())
+                            classesImportadas[tipoCanonico] = classeRetornada->second;
+                    }
+                }
+            } else {
+                std::string alias = importacao->nome;
+                if (alias.empty()) {
+                    std::filesystem::path apelido(importacao->valTexto);
+                    if (apelido.extension() == ".br") apelido.replace_extension();
+                    alias = apelido.filename().string();
+                }
+                if (!alias.empty()) {
+                    auto inserido = aliasesModulo.emplace(alias, modulo->chave);
+                    if (!inserido.second && inserido.first->second != modulo->chave) {
+                        erros.push_back(contexto(unidade.caminho, importacao) +
+                            "alias de módulo duplicado: '" + alias + "'");
+                    } else {
+                        modulosImportados[alias] = modulo->metadados;
+                    }
+                }
+            }
+        }
+
+        const auto errosSemanticos = verificarSemanticaBR(
+            unidade.ast, assinaturasImportadas, modulosImportados,
+            classesImportadas, retornosImportados, contratosImportados);
+        for (const auto& erro : errosSemanticos)
+            erros.push_back("Módulo '" + unidade.chave + "': " + erro);
+
+        pilha.pop_back();
+        unidade.estado = 2;
+    }
+
+public:
+    std::vector<std::string> analisar(const NoAST* raiz, const std::string& caminhoRaiz) {
+        erros.clear();
+        pilha.clear();
+        unidades.clear();
+        ciclosRelatados.clear();
+
+        const auto caminho = normalizar(std::filesystem::path(caminhoRaiz));
+        diretorioRaiz = caminho.parent_path();
+        auto unidadeRaiz = std::make_unique<Unidade>();
+        unidadeRaiz->chave = caminho.generic_string();
+        unidadeRaiz->caminho = caminho;
+        unidadeRaiz->ast = raiz;
+        coletarExportacoes(*unidadeRaiz);
+        Unidade* inicio = unidadeRaiz.get();
+        unidades.emplace(inicio->chave, std::move(unidadeRaiz));
+        visitar(*inicio);
+        return erros;
+    }
+};
+
+static std::vector<std::string> verificarProjetoModulosBR(
+    const NoAST* raiz, const std::string& caminhoRaiz) {
+    VerificadorProjetoModulosBR verificador;
+    return verificador.analisar(raiz, caminhoRaiz);
 }
 
 int main(int argc, char* argv[]) {
@@ -6060,7 +7798,8 @@ int main(int argc, char* argv[]) {
         if (argc < 2) {
             std::cout << "Runtime BR Nativo v" << VERSAO_BR << std::endl;
             std::cout << "\nUso: br <arquivo.br> [argumentos...]" << std::endl;
-            std::cout << "  br -i                Modo interativo (REPL)" << std::endl;
+            std::cout << "  br --check arquivo.br  Validar sem executar" << std::endl;
+            std::cout << "  br -i                  Modo interativo (REPL)" << std::endl;
             std::cout << "  br compilar a.br -o a.brc  Compila para BRC1" << std::endl;
             std::cout << "  br arquivo.brc       Executa bytecode" << std::endl;
             std::cout << "  br -c \"código\"      Executar código de uma linha" << std::endl;
@@ -6076,6 +7815,7 @@ int main(int argc, char* argv[]) {
             std::cout << "  br arquivo.br        Executa um programa BR" << std::endl;
             std::cout << "  br arquivo.brc       Executa bytecode BRC1" << std::endl;
             std::cout << "  br compilar a.br -o a.brc  Compila BRC1" << std::endl;
+            std::cout << "  br --check a.br      Valida sintaxe e semântica sem executar" << std::endl;
             std::cout << "  br -i                Modo interativo (REPL)" << std::endl;
             std::cout << "  br -c \"código\"      Executa código de uma linha" << std::endl;
             std::cout << "  br --help            Exibe ajuda" << std::endl;
@@ -6090,6 +7830,42 @@ int main(int argc, char* argv[]) {
         if (comando == "--stats") {
             std::cout << "Runtime BR: execução C++ nativa ativa." << std::endl;
             std::cout << "Coleta de ciclos: ativa em pontos seguros. JIT e especialização: desativados." << std::endl;
+            return 0;
+        }
+        if (comando == "--check") {
+            if (argc < 3) {
+                std::cerr << "Uso: br --check <arquivo.br>" << std::endl;
+                return 2;
+            }
+            const std::string caminhoCheck = argv[2];
+            if (!ServicoArquivo::existe(caminhoCheck)) {
+                std::cerr << "Arquivo não encontrado: " << caminhoCheck << std::endl;
+                return 1;
+            }
+            const std::string fonteCheck = ServicoArquivo::ler(caminhoCheck);
+            if (fonteCheck.empty()) {
+                std::cerr << "Arquivo vazio." << std::endl;
+                return 1;
+            }
+            LexerBR lexerCheck(fonteCheck);
+            auto tokensCheck = lexerCheck.tokenizar();
+            ParserBR parserCheck(tokensCheck);
+            auto astCheck = parserCheck.parse();
+            if (parserCheck.temErros()) {
+                for (const auto& erro : parserCheck.getErros()) std::cerr << erro << std::endl;
+                return 1;
+            }
+            const auto errosSemanticos = verificarSemanticaBR(astCheck.get());
+            if (!errosSemanticos.empty()) {
+                for (const auto& erro : errosSemanticos) std::cerr << erro << std::endl;
+                return 1;
+            }
+            const auto errosProjeto = verificarProjetoModulosBR(astCheck.get(), caminhoCheck);
+            if (!errosProjeto.empty()) {
+                for (const auto& erro : errosProjeto) std::cerr << erro << std::endl;
+                return 1;
+            }
+            std::cout << "Sem erros sintáticos, semânticos ou de dependências: " << caminhoCheck << std::endl;
             return 0;
         }
         if (comando == "compilar") {
@@ -6113,6 +7889,11 @@ int main(int argc, char* argv[]) {
             LexerBR lexer(codigo); auto tokens = lexer.tokenizar();
             ParserBR parser(tokens); auto ast = parser.parse();
             if (parser.temErros()) { for (auto& e : parser.getErros()) std::cerr << e << std::endl; return 1; }
+            const auto errosSemanticos = verificarSemanticaBR(ast.get());
+            if (!errosSemanticos.empty()) {
+                for (const auto& e : errosSemanticos) std::cerr << e << std::endl;
+                return 1;
+            }
             VMBR vm; vm.executar(ast.get()); return 0;
         }
         
@@ -6132,7 +7913,12 @@ int main(int argc, char* argv[]) {
         LexerBR lexer(codigo); auto tokens = lexer.tokenizar();
         ParserBR parser(tokens); auto ast = parser.parse();
         if (parser.temErros()) { for (auto& e : parser.getErros()) std::cerr << e << std::endl; return 1; }
-        
+        const auto errosSemanticos = verificarSemanticaBR(ast.get());
+        if (!errosSemanticos.empty()) {
+            for (const auto& e : errosSemanticos) std::cerr << e << std::endl;
+            return 1;
+        }
+
         std::string diretorioBase = ".";
         const size_t separador = caminho.find_last_of("/\\");
         if (separador != std::string::npos)

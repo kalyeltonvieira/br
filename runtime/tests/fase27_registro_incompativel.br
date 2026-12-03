@@ -1,0 +1,5 @@
+funcao validar recebendo pessoa: registro{nome: texto, idade: inteiro} retorna booleano
+    devolva verdadeiro
+fim
+
+resultado é validar({nome: "Ada"})

@@ -1,0 +1,19 @@
+constante origemApi é "Fase 25 API"
+
+funcao combinar recebendo primeiro e segundo
+    devolva primeiro + segundo
+fim
+
+classe Ferramenta
+    funcao construtor recebendo inicial
+        isto.valor é inicial
+    fim
+
+    funcao adicionar recebendo quantidade
+        devolva isto.valor + quantidade
+    fim
+
+    funcao somenteLeitura
+        devolva isto.valor
+    fim
+fim

@@ -220,9 +220,12 @@ bool ServicoArquivo::pode_executar(const std::string& caminho) {
 }
 
 bool ServicoArquivo::definir_permissao(const std::string& caminho, const std::string& permissao) {
-    // Implementação simplificada
-    // Em produção, implementar parse de permissões estilo Unix
-    return true;
+    // Falha de forma explícita: ainda não há parser nem aplicação de permissões
+    // portável para os sistemas suportados. Nunca reportar sucesso sem alterar
+    // efetivamente as permissões do arquivo.
+    (void)caminho;
+    (void)permissao;
+    return false;
 }
 
 size_t ServicoArquivo::espaco_disponivel(const std::string& caminho) {

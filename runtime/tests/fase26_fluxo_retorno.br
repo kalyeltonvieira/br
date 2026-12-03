@@ -1,0 +1,37 @@
+classe Caixa
+    funcao construtor recebendo valor
+        isto.valor é valor
+    fim
+
+    funcao ler
+        devolva isto.valor
+    fim
+
+    funcao somar recebendo quantidade
+        devolva isto.valor + quantidade
+    fim
+fim
+
+funcao fabricarCaixa recebendo valor
+    devolva Caixa(valor)
+fim
+
+funcao fabricarIndiretamente recebendo valor
+    devolva fabricarCaixa(valor)
+fim
+
+funcao fabricarComRamos recebendo condicao
+    se condicao entao
+        devolva Caixa(10)
+    senao
+        devolva Caixa(20)
+    fim
+fim
+
+primeira é fabricarIndiretamente(5)
+segunda é fabricarComRamos(verdadeiro)
+
+espere primeira.somar(2) igual a 7
+espere segunda.somar(3) igual a 13
+
+mostre "Fase 26: fluxo e retornos inferidos aprovados"

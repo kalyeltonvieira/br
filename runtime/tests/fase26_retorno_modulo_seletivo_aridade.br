@@ -1,0 +1,3 @@
+de "modulos/fase26_fabrica" importe criarCartao como gerarCartao
+cartao é gerarCartao(100)
+mostre cartao.validar()

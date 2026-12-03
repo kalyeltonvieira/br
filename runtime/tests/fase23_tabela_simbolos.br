@@ -1,0 +1,45 @@
+# Fase 23: tabela de simbolos, escopo e imports seletivos.
+
+funcao usarAntes
+    devolva calcular(20)
+fim
+
+funcao calcular recebendo valor
+    devolva valor * 2
+fim
+
+funcao instanciarClasseFutura
+    devolva ClasseFutura()
+fim
+
+classe ClasseFutura
+    funcao construtor
+        isto.valor é 31
+    fim
+fim
+
+funcao criarOperacao
+    funcao dobrarLocal recebendo valor
+        devolva valor * 2
+    fim
+    devolva dobrarLocal(5)
+fim
+
+de "modulos/constantes" importe "duplicar" como duplicarImportado
+de "modulos/fase23_forward" importe "chamarDepois"
+
+resultadoAntes é usarAntes()
+resultadoImportado é duplicarImportado(6)
+resultadoModulo é chamarDepois(7)
+resultadoLocal é criarOperacao()
+objetoFuturo é instanciarClasseFutura()
+tipoResultado é tipo_de(resultadoAntes)
+lixoColetado é coletar_lixo()
+
+espere resultadoAntes igual a 40
+espere resultadoImportado igual a 12
+espere resultadoModulo igual a 21
+espere resultadoLocal igual a 10
+espere objetoFuturo.valor igual a 31
+espere tipoResultado igual a "inteiro"
+mostre "Fase 23: tabela de simbolos aprovada"

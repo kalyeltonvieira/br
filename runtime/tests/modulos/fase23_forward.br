@@ -1,0 +1,9 @@
+# Função do módulo chama outro símbolo declarado mais abaixo.
+
+funcao chamarDepois recebendo valor
+    devolva triplicar(valor)
+fim
+
+funcao triplicar recebendo valor
+    devolva valor * 3
+fim

@@ -1,0 +1,12 @@
+classe Validador
+    funcao conferir recebendo valor
+        devolva isto.somar(valor)
+    fim
+
+    funcao somar recebendo a e b
+        devolva a + b
+    fim
+fim
+
+validador é Validador()
+mostre validador.conferir(3)

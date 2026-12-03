@@ -1,0 +1,9 @@
+# Deve falhar antes da execucao, mesmo em ramo inalcançavel.
+
+funcao somar recebendo primeiro e segundo
+    devolva primeiro + segundo
+fim
+
+se falso entao
+    somar(1)
+fim

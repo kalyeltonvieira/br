@@ -1,0 +1,9 @@
+# Deve falhar: duas funcoes com o mesmo nome no escopo raiz.
+
+funcao calcular
+    devolva 1
+fim
+
+funcao calcular
+    devolva 2
+fim

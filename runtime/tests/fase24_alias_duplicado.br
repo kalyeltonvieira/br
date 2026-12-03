@@ -1,0 +1,2 @@
+importar "modulos/fase24_api" como compartilhado
+importar "modulos/fase24_base" como compartilhado

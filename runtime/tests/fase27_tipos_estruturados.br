@@ -1,0 +1,53 @@
+# Fase 27: contratos opcionais de tipos para escalares e compostos.
+
+funcao somar recebendo a: inteiro, b: decimal retorna decimal
+    devolva a + b
+fim
+
+funcao primeiro recebendo itens: lista<texto> retorna texto
+    devolva itens[0]
+fim
+
+funcao validarPessoa recebendo pessoa: registro{nome: texto, idade: inteiro} retorna booleano
+    devolva verdadeiro
+fim
+
+funcao converter recebendo valor: inteiro retorna decimal
+    devolva valor
+fim
+
+funcao obterInteiro retorna inteiro
+    devolva 5
+fim
+
+funcao receberInteiro recebendo valor: inteiro retorna inteiro
+    local é valor + 1
+    devolva local
+fim
+
+funcao aceitarOpcional recebendo valor: inteiro? retorna booleano
+    devolva verdadeiro
+fim
+
+funcao localDecimal recebendo valor: inteiro retorna decimal
+    calculado é valor + 1.5
+    devolva calculado
+fim
+
+nome é primeiro(["Ada", "Lin"])
+total é somar(4, 2.5)
+pessoaValida é validarPessoa({nome: "Ada", idade: 37})
+convertido é converter(8)
+encadeado é receberInteiro(obterInteiro())
+opcional é aceitarOpcional(nulo)
+decimalLocal é localDecimal(4)
+
+espere nome igual a "Ada"
+espere total igual a 6.5
+espere pessoaValida igual a verdadeiro
+espere convertido igual a 8
+espere encadeado igual a 6
+espere opcional igual a verdadeiro
+espere decimalLocal igual a 5.5
+
+mostre "Fase 27: tipos estruturados aprovados"

@@ -1,0 +1,9 @@
+de "fase24_base" importe dobro
+
+funcao multiplicar recebendo a, b
+    devolva a * b
+fim
+
+funcao chamarIndiretamente recebendo valor
+    devolva dobro(valor)
+fim
