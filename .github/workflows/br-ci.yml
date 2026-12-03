@@ -184,7 +184,7 @@ jobs:
           grep -F "Fase 17: coleta de ciclos aprovada" source-fase17.out
           grep -F "Fase 17: coleta de ciclos aprovada" bytecode-fase17.out
 
-          for fase in 18 19 20 21 22 23 24 25; do
+          for fase in 18 19 20 21 22 23 24 25 26; do
             case "$fase" in
               18) arquivo="fase18_semantica_valor.br"; marcador="Fase 18: semantica de valor preservada" ;;
               19) arquivo="fase19_cow_closure_roots.br"; marcador="Fase 19: raiz externa de buffer COW preservada" ;;
@@ -194,6 +194,7 @@ jobs:
               23) arquivo="fase23_fatias_passos_atribuicao.br"; marcador="Fase 23: fatias com passo e atribuição aprovadas" ;;
               24) arquivo="fase24_texto_utf8_fatias.br"; marcador="Fase 24: texto UTF-8 e fatias aprovados" ;;
               25) arquivo="fase25_grafemas_unicode_iteracao.br"; marcador="Fase 25: grafemas e iteração Unicode aprovados" ;;
+              26) arquivo="fase26_unicode18_normalizacao.br"; marcador="Fase 26: UAX #29 e NFC/NFD Unicode 18 aprovados" ;;
             esac
             ./bin/br --quiet "runtime/tests/$arquivo" > "source-fase$fase.out"
             ./bin/br "compilar" "runtime/tests/$arquivo" -o "build/fase$fase.brc"
@@ -202,6 +203,11 @@ jobs:
             grep -F "$marcador" "source-fase$fase.out"
             grep -F "$marcador" "bytecode-fase$fase.out"
           done
+
+      - name: Executar corpora oficiais de conformidade Unicode 18
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra runtime/tests/unicode18_conformance.cpp -o build/unicode18_conformance
+          ./build/unicode18_conformance runtime/tests/unicode18/GraphemeBreakTest.txt runtime/tests/unicode18/NormalizationTest.txt
 
   runtime-nativo-windows:
     runs-on: windows-latest
@@ -471,7 +477,8 @@ jobs:
             @{ Numero = 22; Arquivo = "fase22_contem_fatias.br"; Marcador = "Fase 22: contém e fatias aprovados" },
             @{ Numero = 23; Arquivo = "fase23_fatias_passos_atribuicao.br"; Marcador = "Fase 23: fatias com passo e atribuição aprovadas" },
             @{ Numero = 24; Arquivo = "fase24_texto_utf8_fatias.br"; Marcador = "Fase 24: texto UTF-8 e fatias aprovados" },
-            @{ Numero = 25; Arquivo = "fase25_grafemas_unicode_iteracao.br"; Marcador = "Fase 25: grafemas e iteração Unicode aprovados" }
+            @{ Numero = 25; Arquivo = "fase25_grafemas_unicode_iteracao.br"; Marcador = "Fase 25: grafemas e iteração Unicode aprovados" },
+            @{ Numero = 26; Arquivo = "fase26_unicode18_normalizacao.br"; Marcador = "Fase 26: UAX #29 e NFC/NFD Unicode 18 aprovados" }
           )
           foreach ($fase in $fasesCOW) {
             $numero = $fase.Numero
@@ -487,3 +494,10 @@ jobs:
             if ($sourceCOWTexto -notmatch [regex]::Escape($fase.Marcador)) { throw "O teste interpretado da Fase $numero não concluiu" }
             if ($bytecodeCOWTexto -notmatch [regex]::Escape($fase.Marcador)) { throw "O teste BRC1 da Fase $numero não concluiu" }
           }
+      - name: Executar corpora oficiais de conformidade Unicode 18
+        shell: pwsh
+        run: |
+          & g++ -std=c++17 -O2 -Wall -Wextra runtime\tests\unicode18_conformance.cpp -o build\unicode18_conformance.exe
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar o harness de conformidade Unicode 18" }
+          & .\build\unicode18_conformance.exe runtime\tests\unicode18\GraphemeBreakTest.txt runtime\tests\unicode18\NormalizationTest.txt
+          if ($LASTEXITCODE -ne 0) { throw "Os corpora oficiais de Unicode 18 falharam" }

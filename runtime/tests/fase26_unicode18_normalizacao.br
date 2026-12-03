@@ -1,0 +1,34 @@
+# Fase 26: UAX #29 Unicode 18 e normalização NFC/NFD.
+
+textoDecomposto é "é"
+textoComposto é "é"
+
+nfc é textoDecomposto.normalizar("NFC")
+nfd é textoComposto.normalizar("NFD")
+espere nfc igual a textoComposto
+espere nfd igual a textoDecomposto
+espere nfc.normalizar("NFC") igual a nfc
+espere nfd.normalizar("NFD") igual a nfd
+
+hangulDecomposto é "각"
+hangulComposto é "각"
+espere hangulDecomposto.normalizar("NFC") igual a hangulComposto
+espere hangulComposto.normalizar("NFD") igual a hangulDecomposto
+
+texto é "é👍🏽👨‍👩‍👧‍👦🇧🇷"
+espere texto.comprimento igual a 4
+espere texto.tamanho igual a 4
+espere texto.pontos_codigo igual a 12
+espere texto[0] igual a "é"
+espere texto[1] igual a "👍🏽"
+espere texto[2] igual a "👨‍👩‍👧‍👦"
+espere texto[3] igual a "🇧🇷"
+espere texto[::-1] igual a "🇧🇷👨‍👩‍👧‍👦👍🏽é"
+
+iterado é ""
+para cada grafema em texto
+    iterado é iterado + grafema
+espere iterado igual a texto
+espere texto.comprimento() igual a 4
+
+mostre "Fase 26: UAX #29 e NFC/NFD Unicode 18 aprovados"

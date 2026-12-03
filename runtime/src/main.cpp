@@ -36,6 +36,7 @@
 #include "servico_gui.h"
 #include "../include/colecao_cow.hpp"
 #include "sqlite_servico.cpp"
+#include "../include/unicode_18.hpp"
 
 // Instância única compartilhada pelo interpretador e pela VM BRC1.
 static ServicoGUI& obterServicoGUIBR() {
@@ -308,207 +309,10 @@ static std::vector<size_t> limitesUTF8BR(const std::string& texto, int linha) {
 }
 
 
-struct PontoUnicodeBR {
-    uint32_t valor;
-    size_t inicio;
-};
-
-static bool faixaUnicodeBR(uint32_t cp, uint32_t inicio, uint32_t fim) {
-    return cp >= inicio && cp <= fim;
-}
-
-static bool ehExtendGrapemaBR(uint32_t cp) {
-    return faixaUnicodeBR(cp,0x0300,0x036F) || faixaUnicodeBR(cp,0x0483,0x0489) ||
-        faixaUnicodeBR(cp,0x0591,0x05BD) || cp==0x05BF ||
-        faixaUnicodeBR(cp,0x05C1,0x05C2) || faixaUnicodeBR(cp,0x05C4,0x05C5) ||
-        cp==0x05C7 || faixaUnicodeBR(cp,0x0610,0x061A) ||
-        faixaUnicodeBR(cp,0x064B,0x065F) || cp==0x0670 ||
-        faixaUnicodeBR(cp,0x06D6,0x06ED) || cp==0x0711 ||
-        faixaUnicodeBR(cp,0x0730,0x074A) || faixaUnicodeBR(cp,0x07A6,0x07B0) ||
-        faixaUnicodeBR(cp,0x07EB,0x07F3) || faixaUnicodeBR(cp,0x0816,0x0819) ||
-        faixaUnicodeBR(cp,0x081B,0x0823) || faixaUnicodeBR(cp,0x0825,0x0827) ||
-        faixaUnicodeBR(cp,0x0829,0x082D) || faixaUnicodeBR(cp,0x0859,0x085B) ||
-        faixaUnicodeBR(cp,0x0898,0x089F) || faixaUnicodeBR(cp,0x08CA,0x0902) ||
-        cp==0x093C || cp==0x094D || faixaUnicodeBR(cp,0x0951,0x0957) ||
-        faixaUnicodeBR(cp,0x0962,0x0963) || cp==0x09BC || cp==0x09CD ||
-        faixaUnicodeBR(cp,0x09E2,0x09E3) || cp==0x0A3C || cp==0x0A4D ||
-        cp==0x0ABC || cp==0x0ACD || cp==0x0B3C || cp==0x0B4D ||
-        cp==0x0BCD || cp==0x0C4D || cp==0x0C55 || cp==0x0C56 ||
-        cp==0x0CBC || cp==0x0CCD || cp==0x0D4D ||
-        faixaUnicodeBR(cp,0x0E31,0x0E31) || faixaUnicodeBR(cp,0x0E34,0x0E3A) ||
-        faixaUnicodeBR(cp,0x0E47,0x0E4E) || faixaUnicodeBR(cp,0x0EB1,0x0EB1) ||
-        faixaUnicodeBR(cp,0x0EB4,0x0EBC) || faixaUnicodeBR(cp,0x0EC8,0x0ECD) ||
-        faixaUnicodeBR(cp,0x0F18,0x0F19) || faixaUnicodeBR(cp,0x0F35,0x0F35) ||
-        faixaUnicodeBR(cp,0x0F37,0x0F37) || faixaUnicodeBR(cp,0x0F39,0x0F39) ||
-        faixaUnicodeBR(cp,0x0F71,0x0F84) || faixaUnicodeBR(cp,0x0F86,0x0F87) ||
-        faixaUnicodeBR(cp,0x0F8D,0x0FBC) || faixaUnicodeBR(cp,0x102D,0x1030) ||
-        faixaUnicodeBR(cp,0x1032,0x1037) || faixaUnicodeBR(cp,0x1039,0x103A) ||
-        faixaUnicodeBR(cp,0x1058,0x1059) || faixaUnicodeBR(cp,0x135D,0x135F) ||
-        faixaUnicodeBR(cp,0x1712,0x1714) || faixaUnicodeBR(cp,0x1732,0x1734) ||
-        faixaUnicodeBR(cp,0x1752,0x1753) || faixaUnicodeBR(cp,0x1772,0x1773) ||
-        faixaUnicodeBR(cp,0x17B4,0x17B5) || faixaUnicodeBR(cp,0x17B7,0x17BD) ||
-        cp==0x17C6 || faixaUnicodeBR(cp,0x17C9,0x17D3) || cp==0x17DD ||
-        faixaUnicodeBR(cp,0x180B,0x180D) || cp==0x180F ||
-        faixaUnicodeBR(cp,0x1885,0x1886) || cp==0x18A9 ||
-        faixaUnicodeBR(cp,0x1AB0,0x1AFF) || faixaUnicodeBR(cp,0x1DC0,0x1DFF) ||
-        faixaUnicodeBR(cp,0x20D0,0x20FF) || faixaUnicodeBR(cp,0xFE00,0xFE0F) ||
-        faixaUnicodeBR(cp,0xFE20,0xFE2F) || faixaUnicodeBR(cp,0xE0100,0xE01EF) ||
-        faixaUnicodeBR(cp,0x1F3FB,0x1F3FF) || faixaUnicodeBR(cp,0xE0020,0xE007F) ||
-        cp==0x200C;
-}
-
-static bool ehSpacingMarkGrapemaBR(uint32_t cp) {
-    return cp==0x0903 || faixaUnicodeBR(cp,0x093B,0x0940) ||
-        faixaUnicodeBR(cp,0x0949,0x094C) || cp==0x0982 || cp==0x0983 ||
-        faixaUnicodeBR(cp,0x09BE,0x09C0) || faixaUnicodeBR(cp,0x09C7,0x09C8) ||
-        faixaUnicodeBR(cp,0x09CB,0x09CC) || cp==0x0A03 ||
-        faixaUnicodeBR(cp,0x0A3E,0x0A40) || cp==0x0A83 ||
-        faixaUnicodeBR(cp,0x0ABE,0x0AC0) || cp==0x0AC9 ||
-        faixaUnicodeBR(cp,0x0ACB,0x0ACC) || faixaUnicodeBR(cp,0x0B02,0x0B03) ||
-        cp==0x0B3E || cp==0x0B40 || faixaUnicodeBR(cp,0x0B47,0x0B48) ||
-        faixaUnicodeBR(cp,0x0B4B,0x0B4C) || faixaUnicodeBR(cp,0x0BBE,0x0BBF) ||
-        faixaUnicodeBR(cp,0x0BC1,0x0BC2) || faixaUnicodeBR(cp,0x0BC6,0x0BC8) ||
-        faixaUnicodeBR(cp,0x0BCA,0x0BCC) || faixaUnicodeBR(cp,0x0C01,0x0C03) ||
-        faixaUnicodeBR(cp,0x0C41,0x0C44) || faixaUnicodeBR(cp,0x0C82,0x0C83) ||
-        faixaUnicodeBR(cp,0x0CBE,0x0CC4) || faixaUnicodeBR(cp,0x0CC7,0x0CC8) ||
-        faixaUnicodeBR(cp,0x0CCA,0x0CCB) || faixaUnicodeBR(cp,0x0D02,0x0D03) ||
-        faixaUnicodeBR(cp,0x0D3E,0x0D40) || faixaUnicodeBR(cp,0x0D46,0x0D48) ||
-        faixaUnicodeBR(cp,0x0D4A,0x0D4C) || faixaUnicodeBR(cp,0x0F3E,0x0F3F) ||
-        cp==0x102B || cp==0x102C || cp==0x1031 || cp==0x1038 ||
-        faixaUnicodeBR(cp,0x17B6,0x17C8) || faixaUnicodeBR(cp,0x1923,0x1926) ||
-        faixaUnicodeBR(cp,0x1A19,0x1A1B) || faixaUnicodeBR(cp,0xA823,0xA824) ||
-        faixaUnicodeBR(cp,0xAA7B,0xAA7D);
-}
-
-static bool ehPrependGrapemaBR(uint32_t cp) {
-    return faixaUnicodeBR(cp,0x0600,0x0605) || cp==0x06DD || cp==0x070F ||
-        cp==0x0890 || cp==0x0891 || cp==0x08E2 || cp==0x0D4E ||
-        cp==0x110BD || cp==0x110CD || faixaUnicodeBR(cp,0x111C2,0x111C3) ||
-        cp==0x1193F || cp==0x11941 || cp==0x11A3A ||
-        faixaUnicodeBR(cp,0x11A84,0x11A89) || cp==0x11D46;
-}
-
-static bool ehControleGrapemaBR(uint32_t cp) {
-    return cp==0x000D || cp==0x000A || faixaUnicodeBR(cp,0x0000,0x001F) ||
-        faixaUnicodeBR(cp,0x007F,0x009F) || cp==0x00AD || cp==0x061C ||
-        cp==0x180E || faixaUnicodeBR(cp,0x200B,0x200F) && cp!=0x200C && cp!=0x200D ||
-        faixaUnicodeBR(cp,0x2028,0x202E) || faixaUnicodeBR(cp,0x2060,0x206F) ||
-        cp==0xFEFF;
-}
-
-static bool ehPictograficoEstendidoBR(uint32_t cp) {
-    return cp==0x00A9 || cp==0x00AE || cp==0x203C || cp==0x2049 ||
-        cp==0x2122 || cp==0x2139 || faixaUnicodeBR(cp,0x2194,0x21FF) ||
-        faixaUnicodeBR(cp,0x2300,0x23FF) || faixaUnicodeBR(cp,0x2460,0x24FF) ||
-        faixaUnicodeBR(cp,0x25A0,0x27FF) || faixaUnicodeBR(cp,0x2900,0x2BFF) ||
-        faixaUnicodeBR(cp,0x1F000,0x1FAFF);
-}
-
-static bool ehViramaIndicBR(uint32_t cp) {
-    return cp==0x094D || cp==0x09CD || cp==0x0A4D || cp==0x0ACD ||
-        cp==0x0B4D || cp==0x0BCD || cp==0x0C4D || cp==0x0CCD ||
-        cp==0x0D4D || cp==0x0DCA || cp==0x1039 || cp==0x103A ||
-        cp==0x1714 || cp==0x1734 || cp==0x17D2 || cp==0x1A60 ||
-        cp==0x1B44 || cp==0xA806 || cp==0xA8C4 || cp==0xA953 ||
-        cp==0xAAF6 || cp==0xABED || cp==0x10A3F || cp==0x11046 ||
-        cp==0x1107F || cp==0x11133 || cp==0x111C0 || cp==0x11235 ||
-        cp==0x1134D || cp==0x11442 || cp==0x115BF || cp==0x1163F ||
-        cp==0x1172B || cp==0x11839 || cp==0x1193D || cp==0x11A34 ||
-        cp==0x11C3F || cp==0x11D44 || cp==0x11D45 || cp==0x11D97;
-}
-
-static bool ehConsoanteIndicBR(uint32_t cp) {
-    return faixaUnicodeBR(cp,0x0915,0x0939) || faixaUnicodeBR(cp,0x0958,0x095F) ||
-        faixaUnicodeBR(cp,0x0995,0x09B9) || faixaUnicodeBR(cp,0x0A15,0x0A39) ||
-        faixaUnicodeBR(cp,0x0A95,0x0AB9) || faixaUnicodeBR(cp,0x0B15,0x0B39) ||
-        faixaUnicodeBR(cp,0x0B95,0x0BB9) || faixaUnicodeBR(cp,0x0C15,0x0C39) ||
-        faixaUnicodeBR(cp,0x0C95,0x0CB9) || faixaUnicodeBR(cp,0x0D15,0x0D3A) ||
-        faixaUnicodeBR(cp,0x1000,0x102A) || faixaUnicodeBR(cp,0x1780,0x17A2);
-}
-
-static bool ehConjuncaoIndicGrapemaBR(const std::vector<PontoUnicodeBR>& pontos, size_t atual) {
-    if (atual >= pontos.size() || !ehConsoanteIndicBR(pontos[atual].valor)) return false;
-    size_t i = atual;
-    bool encontrouVirama = false;
-    while (i > 0) {
-        const uint32_t cp = pontos[i - 1].valor;
-        if (ehViramaIndicBR(cp)) { encontrouVirama = true; --i; continue; }
-        if (ehExtendGrapemaBR(cp) || cp==0x200D) { --i; continue; }
-        return encontrouVirama && ehConsoanteIndicBR(cp);
-    }
-    return false;
-}
-
-static uint32_t decodificarPontoUTF8BR(const std::string& texto, size_t inicio, size_t fim) {
-    const auto primeiro = static_cast<unsigned char>(texto[inicio]);
-    if (fim - inicio == 1) return primeiro;
-    uint32_t cp = primeiro & (fim - inicio == 2 ? 0x1F : fim - inicio == 3 ? 0x0F : 0x07);
-    for (size_t i = inicio + 1; i < fim; ++i)
-        cp = (cp << 6) | (static_cast<unsigned char>(texto[i]) & 0x3F);
-    return cp;
-}
-
-// Segmentação de grafemas estendidos para sequências usadas em textos modernos:
-// marcas combinantes, Hangul, sinais de espaçamento, flags, modificadores e ZWJ.
+// Unicode 18.0.0: segmentação oficial de grafemas estendidos (UAX #29 rev. 49).
 static std::vector<size_t> limitesGrafemasUTF8BR(const std::string& texto, int linha) {
-    const auto limitesPontos = limitesUTF8BR(texto, linha);
-    std::vector<PontoUnicodeBR> pontos;
-    pontos.reserve(limitesPontos.size() ? limitesPontos.size() - 1 : 0);
-    for (size_t i = 0; i + 1 < limitesPontos.size(); ++i)
-        pontos.push_back({decodificarPontoUTF8BR(texto, limitesPontos[i], limitesPontos[i+1]), limitesPontos[i]});
-
-    std::vector<size_t> limites;
-    limites.reserve(pontos.size() + 1);
-    limites.push_back(0);
-    for (size_t i = 1; i < pontos.size(); ++i) {
-        const uint32_t anterior = pontos[i-1].valor;
-        const uint32_t atual = pontos[i].valor;
-        bool quebra = true;
-
-        // GB3–GB5: CR/LF e controles.
-        if (anterior==0x000D && atual==0x000A) quebra = false;
-        else if (ehControleGrapemaBR(anterior) || ehControleGrapemaBR(atual)) quebra = true;
-        else {
-            // GB6–GB8: sequências de composição Hangul.
-            const bool L = faixaUnicodeBR(anterior,0x1100,0x115F) || faixaUnicodeBR(anterior,0xA960,0xA97C);
-            const bool V = faixaUnicodeBR(anterior,0x1160,0x11A7) || faixaUnicodeBR(anterior,0xD7B0,0xD7C6);
-            const bool T = faixaUnicodeBR(anterior,0x11A8,0x11FF) || faixaUnicodeBR(anterior,0xD7CB,0xD7FB);
-            const bool atualL = faixaUnicodeBR(atual,0x1100,0x115F) || faixaUnicodeBR(atual,0xA960,0xA97C);
-            const bool atualV = faixaUnicodeBR(atual,0x1160,0x11A7) || faixaUnicodeBR(atual,0xD7B0,0xD7C6);
-            const bool atualT = faixaUnicodeBR(atual,0x11A8,0x11FF) || faixaUnicodeBR(atual,0xD7CB,0xD7FB);
-            const bool anteriorS = faixaUnicodeBR(anterior,0xAC00,0xD7A3);
-            const bool anteriorLV = anteriorS && ((anterior - 0xAC00) % 28 == 0);
-            const bool anteriorLVT = anteriorS && !anteriorLV;
-            const bool atualS = faixaUnicodeBR(atual,0xAC00,0xD7A3);
-            const bool atualLV = atualS && ((atual - 0xAC00) % 28 == 0);
-            const bool atualLVT = atualS && !atualLV;
-            if ((L && (atualL || atualV || atualS)) ||
-                ((V || anteriorLV) && (atualV || atualT)) ||
-                ((T || anteriorLVT) && atualT)) quebra = false;
-            // GB9, GB9a e GB9b.
-            else if (ehExtendGrapemaBR(atual) || atual==0x200D ||
-                     ehSpacingMarkGrapemaBR(atual) || ehPrependGrapemaBR(anterior)) quebra = false;
-            // GB9c: consoante Indic + virama + consoante.
-            else if (ehConjuncaoIndicGrapemaBR(pontos, i)) quebra = false;
-            // GB11: pictográfico + Extend* + ZWJ + pictográfico.
-            else if (ehPictograficoEstendidoBR(atual) && anterior==0x200D) {
-                size_t j = i - 1;
-                while (j > 0 && ehExtendGrapemaBR(pontos[j-1].valor)) --j;
-                if (j > 0 && ehPictograficoEstendidoBR(pontos[j-1].valor)) quebra = false;
-            }
-            // GB12/GB13: pares de indicadores regionais (bandeiras).
-            if (quebra && faixaUnicodeBR(anterior,0x1F1E6,0x1F1FF) &&
-                faixaUnicodeBR(atual,0x1F1E6,0x1F1FF)) {
-                size_t quantidadeRI = 0;
-                for (size_t j = i; j > 0 && faixaUnicodeBR(pontos[j-1].valor,0x1F1E6,0x1F1FF); --j)
-                    ++quantidadeRI;
-                if (quantidadeRI % 2 == 1) quebra = false;
-            }
-        }
-        if (quebra) limites.push_back(pontos[i].inicio);
-    }
-    if (!pontos.empty()) limites.push_back(texto.size());
-    return limites;
+    try { return unicode18::graphemeBoundaries(texto); }
+    catch (const std::exception& e) { throw ErroRuntime(e.what(), linha); }
 }
 
 static int64_t quantidadePontosCodigoUTF8BR(const std::string& texto, int linha) {
@@ -4231,7 +4035,11 @@ private:
             }
         }
         if (obj.tipo == VAL_TEXTO) {
-            if (metodo == "tamanho" || metodo == "comprimento") return Valor::criarInteiro((int64_t)obj.texto.size());
+            if (metodo == "tamanho" || metodo == "comprimento") return Valor::criarInteiro(quantidadeGrafemasUTF8BR(obj.texto, linha));
+            if (metodo == "normalizar" && args.size() == 1) {
+                try { return Valor::criarTexto(unicode18::normalizeUtf8(obj.texto, args[0].paraTexto())); }
+                catch (const std::exception& e) { throw ErroRuntime(e.what(), linha); }
+            }
             if (metodo == "contem" && args.size() >= 1) return Valor::criarBooleano(obj.texto.find(args[0].paraTexto()) != std::string::npos);
             if (metodo == "substituir" && args.size() >= 2) {
                 std::string r = obj.texto; size_t pos = 0;
@@ -5389,7 +5197,11 @@ class VMBRC1 {
             if(nome=="obter"&&args.size()==1){auto i=obj.registro.find(args[0].paraTexto());return i==obj.registro.end()?Valor::criarNulo():i->second;}
         }
         if(obj.tipo==VAL_TEXTO) {
-            if((nome=="tamanho"||nome=="comprimento")&&args.empty())return Valor::criarInteiro(static_cast<int64_t>(obj.texto.size()));
+            if((nome=="tamanho"||nome=="comprimento")&&args.empty())return Valor::criarInteiro(quantidadeGrafemasUTF8BR(obj.texto,line));
+            if(nome=="normalizar"&&args.size()==1) {
+                try { return Valor::criarTexto(unicode18::normalizeUtf8(obj.texto,args[0].paraTexto())); }
+                catch(const std::exception& e) { throw ErroRuntime(e.what(),line); }
+            }
             if(nome=="contem"&&args.size()==1)return Valor::criarBooleano(obj.texto.find(args[0].paraTexto())!=std::string::npos);
         }
         throw ErroRuntime("Método '"+nome+"' não disponível para esse objeto");
