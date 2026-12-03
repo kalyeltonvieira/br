@@ -270,6 +270,43 @@ struct FaixaFatiaBR {
     std::vector<int64_t> indices;
 };
 
+// Retorna os offsets dos pontos de código Unicode (não dos bytes).
+// Sequências UTF-8 inválidas são rejeitadas para nunca cortar um caractere ao meio.
+static std::vector<size_t> limitesUTF8BR(const std::string& texto, int linha) {
+    std::vector<size_t> limites;
+    limites.reserve(texto.size() + 1);
+    limites.push_back(0);
+    size_t i = 0;
+    while (i < texto.size()) {
+        const auto byte = static_cast<unsigned char>(texto[i]);
+        size_t quantidade = 0;
+        if (byte <= 0x7F) quantidade = 1;
+        else if (byte >= 0xC2 && byte <= 0xDF) quantidade = 2;
+        else if (byte >= 0xE0 && byte <= 0xEF) quantidade = 3;
+        else if (byte >= 0xF0 && byte <= 0xF4) quantidade = 4;
+        else throw ErroRuntime("Texto contém sequência UTF-8 inválida", linha);
+        if (i + quantidade > texto.size())
+            throw ErroRuntime("Texto contém sequência UTF-8 incompleta", linha);
+        for (size_t j = 1; j < quantidade; ++j) {
+            const auto continuacao = static_cast<unsigned char>(texto[i + j]);
+            if (continuacao < 0x80 || continuacao > 0xBF)
+                throw ErroRuntime("Texto contém sequência UTF-8 inválida", linha);
+        }
+        if (quantidade == 3) {
+            const auto segundo = static_cast<unsigned char>(texto[i + 1]);
+            if ((byte == 0xE0 && segundo < 0xA0) || (byte == 0xED && segundo > 0x9F))
+                throw ErroRuntime("Texto contém ponto de código UTF-8 inválido", linha);
+        } else if (quantidade == 4) {
+            const auto segundo = static_cast<unsigned char>(texto[i + 1]);
+            if ((byte == 0xF0 && segundo < 0x90) || (byte == 0xF4 && segundo > 0x8F))
+                throw ErroRuntime("Texto contém ponto de código UTF-8 inválido", linha);
+        }
+        i += quantidade;
+        limites.push_back(i);
+    }
+    return limites;
+}
+
 static int64_t converterLimiteFatiaBR(const Valor& valor, int64_t tamanho,
                                       int64_t padrao, int64_t minimo,
                                       int64_t maximo, int linha) {
@@ -290,12 +327,9 @@ static int64_t converterLimiteFatiaBR(const Valor& valor, int64_t tamanho,
     return std::max<int64_t>(minimo, std::min<int64_t>(maximo, indice));
 }
 
-static FaixaFatiaBR resolverFatiaBR(const Valor& objeto, const Valor& inicio,
-                                    const Valor& fim, const Valor& passo,
-                                    int linha) {
-    if (objeto.tipo != VAL_LISTA)
-        throw ErroRuntime("Fatia exige uma lista", linha);
-    const int64_t tamanho = static_cast<int64_t>(objeto.lista.size());
+static FaixaFatiaBR resolverFatiaTamanhoBR(int64_t tamanho, const Valor& inicio,
+                                           const Valor& fim, const Valor& passo,
+                                           int linha) {
     int64_t incremento = 1;
     if (passo.tipo != VAL_NULO) {
         const double numero = passo.paraNumero();
@@ -334,13 +368,60 @@ static FaixaFatiaBR resolverFatiaBR(const Valor& objeto, const Valor& inicio,
     return faixa;
 }
 
+static FaixaFatiaBR resolverFatiaListaBR(const Valor& objeto, const Valor& inicio,
+                                         const Valor& fim, const Valor& passo,
+                                         int linha) {
+    if (objeto.tipo != VAL_LISTA)
+        throw ErroRuntime("Fatia exige uma lista", linha);
+    return resolverFatiaTamanhoBR(static_cast<int64_t>(objeto.lista.size()),
+                                  inicio, fim, passo, linha);
+}
+
+static Valor acessarIndiceTextoUTF8BR(const Valor& objeto, const Valor& indice,
+                                      int linha) {
+    if (objeto.tipo != VAL_TEXTO)
+        throw ErroRuntime("Índice de texto inválido", linha);
+    const auto limites = limitesUTF8BR(objeto.texto, linha);
+    const int64_t tamanho = static_cast<int64_t>(limites.size() - 1);
+    const double numero = indice.paraNumero();
+    if (!std::isfinite(numero))
+        throw ErroRuntime("Índice de texto precisa ser um número finito", linha);
+    const long double truncado = std::trunc(static_cast<long double>(numero));
+    if (truncado < static_cast<long double>(std::numeric_limits<int64_t>::min()) ||
+        truncado > static_cast<long double>(std::numeric_limits<int64_t>::max()))
+        throw ErroRuntime("Índice fora do texto", linha);
+    int64_t posicao = static_cast<int64_t>(truncado);
+    if (posicao < 0) posicao += tamanho;
+    if (posicao < 0 || posicao >= tamanho)
+        throw ErroRuntime("Índice fora do texto", linha);
+    const size_t inicioByte = limites[static_cast<size_t>(posicao)];
+    const size_t fimByte = limites[static_cast<size_t>(posicao + 1)];
+    return Valor::criarTexto(objeto.texto.substr(inicioByte, fimByte - inicioByte));
+}
+
 static Valor fatiarListaBR(const Valor& objeto, const Valor& inicio,
                            const Valor& fim, const Valor& passo, int linha) {
-    const FaixaFatiaBR faixa = resolverFatiaBR(objeto, inicio, fim, passo, linha);
+    const FaixaFatiaBR faixa = resolverFatiaListaBR(objeto, inicio, fim, passo, linha);
     Valor resultado = Valor::criarLista();
     for (int64_t indice : faixa.indices)
         resultado.lista.push_back(objeto.lista[static_cast<size_t>(indice)]);
     return resultado;
+}
+
+static Valor fatiarTextoUTF8BR(const Valor& objeto, const Valor& inicio,
+                               const Valor& fim, const Valor& passo, int linha) {
+    if (objeto.tipo != VAL_TEXTO)
+        throw ErroRuntime("Fatia de texto exige um texto", linha);
+    const auto limites = limitesUTF8BR(objeto.texto, linha);
+    const FaixaFatiaBR faixa = resolverFatiaTamanhoBR(
+        static_cast<int64_t>(limites.size() - 1), inicio, fim, passo, linha);
+    std::string resultado;
+    for (int64_t indice : faixa.indices) {
+        const size_t a = limites[static_cast<size_t>(indice)];
+        const size_t b = limites[static_cast<size_t>(indice + 1)];
+        resultado.append(objeto.texto, a, b - a);
+    }
+    return Valor::criarTexto(resultado);
 }
 
 static Valor atribuirFatiaListaBR(const Valor& objeto, const Valor& inicio,
@@ -350,7 +431,7 @@ static Valor atribuirFatiaListaBR(const Valor& objeto, const Valor& inicio,
         throw ErroRuntime("Atribuição por fatia exige uma lista", linha);
     if (substitutos.tipo != VAL_LISTA)
         throw ErroRuntime("O valor atribuído a uma fatia precisa ser uma lista", linha);
-    const FaixaFatiaBR faixa = resolverFatiaBR(objeto, inicio, fim, passo, linha);
+    const FaixaFatiaBR faixa = resolverFatiaListaBR(objeto, inicio, fim, passo, linha);
     Valor resultado = Valor::criarLista();
     if (faixa.passo == 1) {
         const int64_t fimSubstituicao = std::max(faixa.inicio, faixa.fim);
@@ -367,6 +448,61 @@ static Valor atribuirFatiaListaBR(const Valor& objeto, const Valor& inicio,
     for (size_t i = 0; i < faixa.indices.size(); ++i)
         resultado.lista.definir(static_cast<size_t>(faixa.indices[i]), substitutos.lista[i]);
     return resultado;
+}
+
+static Valor atribuirFatiaTextoUTF8BR(const Valor& objeto, const Valor& inicio,
+                                      const Valor& fim, const Valor& passo,
+                                      const Valor& substitutos, int linha) {
+    if (objeto.tipo != VAL_TEXTO)
+        throw ErroRuntime("Atribuição por fatia exige um texto", linha);
+    if (substitutos.tipo != VAL_TEXTO)
+        throw ErroRuntime("O valor atribuído a uma fatia de texto precisa ser texto", linha);
+    const auto limites = limitesUTF8BR(objeto.texto, linha);
+    const auto novosLimites = limitesUTF8BR(substitutos.texto, linha);
+    const FaixaFatiaBR faixa = resolverFatiaTamanhoBR(
+        static_cast<int64_t>(limites.size() - 1), inicio, fim, passo, linha);
+    std::string resultado;
+    if (faixa.passo == 1) {
+        const int64_t fimSubstituicao = std::max(faixa.inicio, faixa.fim);
+        const size_t byteInicio = limites[static_cast<size_t>(faixa.inicio)];
+        const size_t byteFim = limites[static_cast<size_t>(fimSubstituicao)];
+        resultado.reserve(objeto.texto.size() + substitutos.texto.size());
+        resultado.append(objeto.texto, 0, byteInicio);
+        resultado += substitutos.texto;
+        resultado.append(objeto.texto, byteFim, std::string::npos);
+        return Valor::criarTexto(resultado);
+    }
+    if (novosLimites.size() - 1 != faixa.indices.size())
+        throw ErroRuntime("Atribuição de texto com passo exige a mesma quantidade de caracteres selecionados", linha);
+    std::vector<std::string> caracteres;
+    caracteres.reserve(limites.size() - 1);
+    for (size_t i = 0; i + 1 < limites.size(); ++i)
+        caracteres.push_back(objeto.texto.substr(limites[i], limites[i + 1] - limites[i]));
+    for (size_t i = 0; i < faixa.indices.size(); ++i) {
+        const size_t a = novosLimites[i];
+        const size_t b = novosLimites[i + 1];
+        caracteres[static_cast<size_t>(faixa.indices[i])] =
+            substitutos.texto.substr(a, b - a);
+    }
+    for (const auto& caractere : caracteres) resultado += caractere;
+    return Valor::criarTexto(resultado);
+}
+
+static Valor fatiarValorBR(const Valor& objeto, const Valor& inicio,
+                           const Valor& fim, const Valor& passo, int linha) {
+    if (objeto.tipo == VAL_LISTA) return fatiarListaBR(objeto, inicio, fim, passo, linha);
+    if (objeto.tipo == VAL_TEXTO) return fatiarTextoUTF8BR(objeto, inicio, fim, passo, linha);
+    throw ErroRuntime("Fatia exige uma lista ou um texto", linha);
+}
+
+static Valor atribuirFatiaBR(const Valor& objeto, const Valor& inicio,
+                             const Valor& fim, const Valor& passo,
+                             const Valor& substitutos, int linha) {
+    if (objeto.tipo == VAL_LISTA)
+        return atribuirFatiaListaBR(objeto, inicio, fim, passo, substitutos, linha);
+    if (objeto.tipo == VAL_TEXTO)
+        return atribuirFatiaTextoUTF8BR(objeto, inicio, fim, passo, substitutos, linha);
+    throw ErroRuntime("Atribuição por fatia exige uma lista ou um texto", linha);
 }
 
 using EscoposCompartilhadosBRC1 = std::vector<std::shared_ptr<std::map<std::string, Valor>>>;
@@ -2889,12 +3025,12 @@ private:
                     if (no->nome == "__fatia__") {
                         if (acesso->tipo != NO_ACESSO_FATIA || acesso->filhos.size() != 4 ||
                             acesso->filhos[0]->tipo != NO_IDENTIFICADOR)
-                            throw ErroRuntime("Atribuição por fatia exige uma variável de lista", no->linha, no->coluna);
+                            throw ErroRuntime("Atribuição por fatia exige uma variável de lista ou texto", no->linha, no->coluna);
                         Valor alvo = executarNo(acesso->filhos[0].get());
                         Valor inicio = executarNo(acesso->filhos[1].get());
                         Valor fim = executarNo(acesso->filhos[2].get());
                         Valor passo = executarNo(acesso->filhos[3].get());
-                        Valor atualizado = atribuirFatiaListaBR(alvo, inicio, fim, passo, valor, no->linha);
+                        Valor atualizado = atribuirFatiaBR(alvo, inicio, fim, passo, valor, no->linha);
                         atribuirVariavel(acesso->filhos[0]->nome, atualizado);
                         return valor;
                     }
@@ -3010,6 +3146,8 @@ private:
                     if (i < 0 || i >= (int)obj.lista.size()) throw ErroRuntime("Índice fora da lista", no->linha, no->coluna);
                     return obj.lista[i];
                 }
+                if (obj.tipo == VAL_TEXTO)
+                    return acessarIndiceTextoUTF8BR(obj, idx, no->linha);
                 return Valor::criarNulo();
             }
             case NO_ACESSO_FATIA: {
@@ -3019,7 +3157,7 @@ private:
                 Valor inicio = executarNo(no->filhos[1].get());
                 Valor fim = executarNo(no->filhos[2].get());
                 Valor passo = executarNo(no->filhos[3].get());
-                return fatiarListaBR(objeto, inicio, fim, passo, no->linha);
+                return fatiarValorBR(objeto, inicio, fim, passo, no->linha);
             }
             case NO_CHAMADA_FUNCAO: {
                 if (no->nome == "__parenteses__") {
@@ -4688,7 +4826,7 @@ void CompiladorBRC1::stmt(const NoAST*n){
                 if(n->nome=="__fatia__") {
                     const NoAST* fatia=n->filhos[0].get();
                     if(fatia->filhos.size()!=4||receptor->tipo!=NO_IDENTIFICADOR)
-                        falha(n,"atribuição por fatia exige variável de lista");
+                        falha(n,"atribuição por fatia exige variável de lista ou texto");
                     expr(receptor);
                     expr(fatia->filhos[1].get());expr(fatia->filhos[2].get());
                     expr(fatia->filhos[3].get());expr(n->filhos[1].get());
@@ -5513,22 +5651,22 @@ class VMBRC1 {
             case BC_INDEX: {
                 Valor index=pop(s),obj=pop(s);int i=static_cast<int>(index.paraNumero());
                 if(obj.tipo==VAL_LISTA){if(i<0||i>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista",line);push(obj.lista[static_cast<size_t>(i)]);}
-                else if(obj.tipo==VAL_TEXTO){if(i<0||i>=static_cast<int>(obj.texto.size()))throw ErroRuntime("Índice fora do texto",line);push(Valor::criarTexto(std::string(1,obj.texto[static_cast<size_t>(i)])));}
+                else if(obj.tipo==VAL_TEXTO){push(acessarIndiceTextoUTF8BR(obj,index,line));}
                 else throw ErroRuntime("Valor não indexável",line);break;
             }
             case BC_SLICE: {
                 Valor fim=pop(s),inicio=pop(s),obj=pop(s);
-                push(fatiarListaBR(obj,inicio,fim,Valor::criarNulo(),line));break;
+                push(fatiarValorBR(obj,inicio,fim,Valor::criarNulo(),line));break;
             }
             case BC_SLICE_STEP: {
                 Valor passo=pop(s),fim=pop(s),inicio=pop(s),obj=pop(s);
-                push(fatiarListaBR(obj,inicio,fim,passo,line));break;
+                push(fatiarValorBR(obj,inicio,fim,passo,line));break;
             }
             case BC_SET_SLICE_ROOT: {
                 const Valor& root=cst(read32(code,ip));
                 if(root.tipo!=VAL_TEXTO)throw ErroRuntime("Variável de lista inválida",line);
                 Valor value=pop(s),passo=pop(s),fim=pop(s),inicio=pop(s),obj=pop(s);
-                Valor atualizado=atribuirFatiaListaBR(obj,inicio,fim,passo,value,line);
+                Valor atualizado=atribuirFatiaBR(obj,inicio,fim,passo,value,line);
                 bool salvo=false;
                 for(auto it=scopes.rbegin();it!=scopes.rend();++it) {
                     auto local=(*it)->find(root.texto);
