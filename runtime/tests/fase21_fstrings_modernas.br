@@ -1,0 +1,13 @@
+# Fase 21: strings com prefixo f/F e interpolação nativa.
+
+nome é "Ada"
+idade é 37
+resultado é f"Olá, {nome}! Você tem {idade} anos."
+expressao é F"2 + 3 = {2 + 3}"
+semInterpolacao é f"texto simples"
+
+espere resultado igual a "Olá, Ada! Você tem 37 anos."
+espere expressao igual a "2 + 3 = 5"
+espere semInterpolacao igual a "texto simples"
+
+mostre "Fase 21: f-strings modernas aprovadas"
