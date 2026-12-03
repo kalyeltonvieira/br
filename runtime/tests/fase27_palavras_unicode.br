@@ -5,9 +5,9 @@ palavras é frase.palavras()
 espere palavras igual a ["Olá", "mundo", "don't", "stop", "3.14", "🇧🇷", "👨‍👩‍👧‍👦"]
 
 # Letras hebraicas com aspas e apóstrofos internos.
-hebraico é "אב"גד אב'גד"
+hebraico é "אב\"גד אב'גד"
 palavrasHebraicas é hebraico.palavras()
-espere palavrasHebraicas igual a ["אב"גד", "אב'גד"]
+espere palavrasHebraicas igual a ["אב\"גד", "אב'גד"]
 
 # Os ideogramas são segmentados em unidades padrão e Katakana mantém sequência.
 japones é "漢字カタカナ"
@@ -17,7 +17,7 @@ espere palavrasJapones igual a ["漢", "字", "カタカナ"]
 # A API devolve uma lista útil para o loop nativo da BR.
 reconstruido é ""
 para cada palavra em palavras
-    reconstruido é reconstruido + palavra
-espere reconstruido igual a "Olámundod on'tstop3.14🇧🇷👨‍👩‍👧‍👦"
+    reconstruido é reconstruido + palavra + "|"
+espere reconstruido igual a "Olá|mundo|don't|stop|3.14|🇧🇷|👨‍👩‍👧‍👦|"
 
 mostre "Fase 27: palavras Unicode 18 aprovadas"
