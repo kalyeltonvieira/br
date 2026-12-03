@@ -4035,6 +4035,12 @@ private:
             }
         }
         if (obj.tipo == VAL_TEXTO) {
+            if (metodo == "palavras" && args.empty()) {
+                Valor resultado = Valor::criarLista();
+                for (const auto& palavra : unicode18::words(obj.texto))
+                    resultado.lista.push_back(Valor::criarTexto(palavra));
+                return resultado;
+            }
             if (metodo == "tamanho" || metodo == "comprimento") return Valor::criarInteiro(quantidadeGrafemasUTF8BR(obj.texto, linha));
             if (metodo == "normalizar" && args.size() == 1) {
                 try { return Valor::criarTexto(unicode18::normalizeUtf8(obj.texto, args[0].paraTexto())); }
@@ -5197,6 +5203,12 @@ class VMBRC1 {
             if(nome=="obter"&&args.size()==1){auto i=obj.registro.find(args[0].paraTexto());return i==obj.registro.end()?Valor::criarNulo():i->second;}
         }
         if(obj.tipo==VAL_TEXTO) {
+            if(nome=="palavras"&&args.empty()) {
+                Valor resultado=Valor::criarLista();
+                for(const auto& palavra:unicode18::words(obj.texto))
+                    resultado.lista.push_back(Valor::criarTexto(palavra));
+                return resultado;
+            }
             if((nome=="tamanho"||nome=="comprimento")&&args.empty())return Valor::criarInteiro(quantidadeGrafemasUTF8BR(obj.texto,0));
             if(nome=="normalizar"&&args.size()==1) {
                 try { return Valor::criarTexto(unicode18::normalizeUtf8(obj.texto,args[0].paraTexto())); }
