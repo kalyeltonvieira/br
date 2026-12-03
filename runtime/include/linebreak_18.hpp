@@ -3570,10 +3570,11 @@ inline bool lineBreakBoundaryAllowed(const std::vector<LineBreakPoint>& p,size_t
     if(i==0||i>=n)return false;
     const uint8_t left=p[i-1].cls,right=p[i].cls;
 
-    // LB4-LB6: hard breaks and CRLF.
+    // LB4-LB6: mandatory breaks take precedence over break-before rules.
+    if(left==LB_BK){mandatory=true;return true;}
     if(left==LB_CR&&right==LB_LF)return false;
+    if(left==LB_CR||left==LB_LF||left==LB_NL){mandatory=true;return true;}
     if(isLineBreakHard(right))return false;
-    if(left==LB_BK||left==LB_CR||left==LB_LF||left==LB_NL){mandatory=true;return true;}
 
     // LB7-LB8a: explicit spaces, zero-width space and joiner.
     if(right==LB_SP||right==LB_ZW)return false;
