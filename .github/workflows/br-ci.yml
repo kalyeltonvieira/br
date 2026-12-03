@@ -184,7 +184,7 @@ jobs:
           grep -F "Fase 17: coleta de ciclos aprovada" source-fase17.out
           grep -F "Fase 17: coleta de ciclos aprovada" bytecode-fase17.out
 
-          for fase in 18 19 20 21 22 23; do
+          for fase in 18 19 20 21 22 23 24; do
             case "$fase" in
               18) arquivo="fase18_semantica_valor.br"; marcador="Fase 18: semantica de valor preservada" ;;
               19) arquivo="fase19_cow_closure_roots.br"; marcador="Fase 19: raiz externa de buffer COW preservada" ;;
@@ -192,6 +192,7 @@ jobs:
               21) arquivo="fase21_fstrings_modernas.br"; marcador="Fase 21: f-strings modernas aprovadas" ;;
               22) arquivo="fase22_contem_fatias.br"; marcador="Fase 22: contém e fatias aprovados" ;;
               23) arquivo="fase23_fatias_passos_atribuicao.br"; marcador="Fase 23: fatias com passo e atribuição aprovadas" ;;
+              24) arquivo="fase24_texto_utf8_fatias.br"; marcador="Fase 24: texto UTF-8 e fatias aprovados" ;;
             esac
             ./bin/br --quiet "runtime/tests/$arquivo" > "source-fase$fase.out"
             ./bin/br "compilar" "runtime/tests/$arquivo" -o "build/fase$fase.brc"
@@ -467,7 +468,8 @@ jobs:
             @{ Numero = 20; Arquivo = "fase20_tarefas_geradores_cow.br"; Marcador = "Fase 20: tarefas e geradores rastreados" },
             @{ Numero = 21; Arquivo = "fase21_fstrings_modernas.br"; Marcador = "Fase 21: f-strings modernas aprovadas" },
             @{ Numero = 22; Arquivo = "fase22_contem_fatias.br"; Marcador = "Fase 22: contém e fatias aprovados" },
-            @{ Numero = 23; Arquivo = "fase23_fatias_passos_atribuicao.br"; Marcador = "Fase 23: fatias com passo e atribuição aprovadas" }
+            @{ Numero = 23; Arquivo = "fase23_fatias_passos_atribuicao.br"; Marcador = "Fase 23: fatias com passo e atribuição aprovadas" },
+            @{ Numero = 24; Arquivo = "fase24_texto_utf8_fatias.br"; Marcador = "Fase 24: texto UTF-8 e fatias aprovados" }
           )
           foreach ($fase in $fasesCOW) {
             $numero = $fase.Numero
