@@ -3547,7 +3547,7 @@ inline std::vector<LineBreakPoint> lineBreakPoints(const std::string& text) {
             const bool attach=!points.empty()&&
                 !isLineBreakOneOf(points.back().cls,{LB_BK,LB_CR,LB_LF,LB_NL,LB_SP,LB_ZW});
             if(attach) {
-                if(p==LB_ZWJ) points.back().endsWithZWJ=true;
+                points.back().endsWithZWJ=(p==LB_ZWJ);
                 continue;
             }
             if(p==LB_ZWJ) {
