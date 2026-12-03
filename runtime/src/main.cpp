@@ -5197,10 +5197,10 @@ class VMBRC1 {
             if(nome=="obter"&&args.size()==1){auto i=obj.registro.find(args[0].paraTexto());return i==obj.registro.end()?Valor::criarNulo():i->second;}
         }
         if(obj.tipo==VAL_TEXTO) {
-            if((nome=="tamanho"||nome=="comprimento")&&args.empty())return Valor::criarInteiro(quantidadeGrafemasUTF8BR(obj.texto,line));
+            if((nome=="tamanho"||nome=="comprimento")&&args.empty())return Valor::criarInteiro(quantidadeGrafemasUTF8BR(obj.texto,0));
             if(nome=="normalizar"&&args.size()==1) {
                 try { return Valor::criarTexto(unicode18::normalizeUtf8(obj.texto,args[0].paraTexto())); }
-                catch(const std::exception& e) { throw ErroRuntime(e.what(),line); }
+                catch(const std::exception& e) { throw ErroRuntime(e.what()); }
             }
             if(nome=="contem"&&args.size()==1)return Valor::criarBooleano(obj.texto.find(args[0].paraTexto())!=std::string::npos);
         }
