@@ -3527,7 +3527,7 @@ inline bool isLineBreakHard(uint8_t p) {
 }
 inline uint8_t resolvedLineBreakClass(uint32_t cp) {
     uint8_t p=propertyValue(kLineBreakPropertyRanges,cp,LB_XX);
-    if(p==LB_AI) return lineBreakEastAsian(cp)?LB_ID:LB_AL;
+    if(p==LB_AI) return LB_AL;
     if(p==LB_SG||p==LB_XX) return LB_AL;
     if(p==LB_CJ) return LB_NS;
     if(p==LB_SA) return lineBreakCombiningCategory(cp)?LB_CM:LB_AL;
