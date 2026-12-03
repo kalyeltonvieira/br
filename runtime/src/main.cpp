@@ -248,6 +248,43 @@ struct Valor {
     }
 };
 
+static bool valorContemBR(const Valor& colecao, const Valor& procurado) {
+    if (colecao.tipo == VAL_TEXTO)
+        return colecao.texto.find(procurado.paraTexto()) != std::string::npos;
+    if (colecao.tipo == VAL_LISTA) {
+        const std::string chave = procurado.paraTexto();
+        for (const auto& item : colecao.lista)
+            if (item.paraTexto() == chave) return true;
+        return false;
+    }
+    if (colecao.tipo == VAL_REGISTRO && procurado.tipo == VAL_TEXTO)
+        return colecao.registro.find(procurado.texto) != colecao.registro.end();
+    throw ErroRuntime("'contém' exige texto, lista ou registro à esquerda");
+}
+
+static Valor fatiarListaBR(const Valor& objeto, const Valor& inicio, const Valor& fim, int linha) {
+    if (objeto.tipo != VAL_LISTA)
+        throw ErroRuntime("Fatia exige uma lista", linha);
+    const int64_t tamanho = static_cast<int64_t>(objeto.lista.size());
+    auto normalizar = [tamanho](const Valor& limite, int64_t padrao) {
+        if (limite.tipo == VAL_NULO) return padrao;
+        const double numero = limite.paraNumero();
+        if (!std::isfinite(numero)) return numero < 0 ? int64_t{0} : tamanho;
+        int64_t indice;
+        if (numero > static_cast<double>(tamanho) * 2.0) indice = tamanho;
+        else if (numero < -static_cast<double>(tamanho) * 2.0) indice = 0;
+        else indice = static_cast<int64_t>(numero);
+        if (indice < 0) indice += tamanho;
+        return std::max<int64_t>(0, std::min<int64_t>(tamanho, indice));
+    };
+    const int64_t primeiro = normalizar(inicio, 0);
+    const int64_t ultimo = normalizar(fim, tamanho);
+    Valor resultado = Valor::criarLista();
+    for (int64_t i = primeiro; i < ultimo; ++i)
+        resultado.lista.push_back(objeto.lista[static_cast<size_t>(i)]);
+    return resultado;
+}
+
 using EscoposCompartilhadosBRC1 = std::vector<std::shared_ptr<std::map<std::string, Valor>>>;
 struct ClosureBRC1 {
     std::string nomeCodigo;
@@ -1399,7 +1436,7 @@ enum TipoNo {
     NO_ATRIBUICAO, NO_DECLARACAO, NO_CONSTANTE,
     NO_OPERACAO_BINARIA, NO_OPERACAO_UNARIA,
     NO_CHAMADA_FUNCAO, NO_CHAMADA_METODO,
-    NO_ACESSO_PROPRIEDADE, NO_ACESSO_INDICE,
+    NO_ACESSO_PROPRIEDADE, NO_ACESSO_INDICE, NO_ACESSO_FATIA,
     NO_LISTA_LITERAL, NO_REGISTRO_LITERAL,
     NO_LISTA_COMPREHENSION,
     NO_MOSTRE, NO_DEVOLVA, NO_SALVE, NO_REMOVA,
@@ -1467,6 +1504,7 @@ private:
         {"importar", "importar"}, {"importe", "importe"},
         {"classe", "classe"}, {"contrato", "contrato"},
         {"constante", "constante"}, {"é", "é"}, {"e", "e"}, {"ou", "ou"},
+        {"contém", "contém"}, {"contem", "contém"},
         {"lista", "lista"}, {"registro", "registro"},
 
 
@@ -1926,6 +1964,9 @@ std::unique_ptr<NoAST> ParserBR::expressaoComparacao() {
             avancarToken();
             if (verificarPalavra("a")) avancarToken();
             op = "==";
+        } else if (verificarPalavra("contém")) {
+            avancarToken();
+            op = "contém";
         } else if (verificar(OPERADOR) &&
                    (atual().valor == "==" || atual().valor == "!=" ||
                     atual().valor == ">" || atual().valor == "<" ||
@@ -2014,10 +2055,31 @@ std::unique_ptr<NoAST> ParserBR::chamada() {
         }
         
         if (verificar(COLCHETE_ESQ)) {
-            avancarToken(); auto indice = expressao();
-            consumir(COLCHETE_DIR, "Esperava ']'");
-            auto no = criarNo(NO_ACESSO_INDICE); no->filhos.push_back(std::move(expr)); no->filhos.push_back(std::move(indice));
-            expr = std::move(no); continue;
+            avancarToken();
+            std::unique_ptr<NoAST> inicio;
+            if (verificar(DOIS_PONTOS)) inicio = criarNo(NO_NULO);
+            else inicio = expressao();
+
+            if (verificar(DOIS_PONTOS)) {
+                avancarToken();
+                std::unique_ptr<NoAST> fim = verificar(COLCHETE_DIR)
+                    ? criarNo(NO_NULO) : expressao();
+                consumir(COLCHETE_DIR, "Esperava ']' após fatia");
+                auto no = criarNo(NO_ACESSO_FATIA);
+                no->filhos.push_back(std::move(expr));
+                no->filhos.push_back(std::move(inicio));
+                no->filhos.push_back(std::move(fim));
+                expr = std::move(no);
+            } else {
+                if (!inicio || inicio->tipo == NO_NULO)
+                    ErroSintaxe("Índice de lista vazio; use ':' para criar uma fatia");
+                consumir(COLCHETE_DIR, "Esperava ']'");
+                auto no = criarNo(NO_ACESSO_INDICE);
+                no->filhos.push_back(std::move(expr));
+                no->filhos.push_back(std::move(inicio));
+                expr = std::move(no);
+            }
+            continue;
         }
         
         if (verificar(PAREN_ESQ)) {
@@ -2704,6 +2766,8 @@ private:
                 }
 
                 auto dir = executarNo(no->filhos[1].get());
+                if (op == "contém")
+                    return Valor::criarBooleano(valorContemBR(esq, dir));
                 if (op == "+") {
                     if (esq.tipo == VAL_TEXTO || dir.tipo == VAL_TEXTO) return Valor::criarTexto(esq.paraTexto() + dir.paraTexto());
                     if (esq.tipo == VAL_INTEIRO && dir.tipo == VAL_INTEIRO) return Valor::criarInteiro(esq.inteiro + dir.inteiro);
@@ -2843,6 +2907,14 @@ private:
                     return obj.lista[i];
                 }
                 return Valor::criarNulo();
+            }
+            case NO_ACESSO_FATIA: {
+                if (no->filhos.size() != 3)
+                    throw ErroRuntime("Fatia incompleta", no->linha, no->coluna);
+                Valor objeto = executarNo(no->filhos[0].get());
+                Valor inicio = executarNo(no->filhos[1].get());
+                Valor fim = executarNo(no->filhos[2].get());
+                return fatiarListaBR(objeto, inicio, fim, no->linha);
             }
             case NO_CHAMADA_FUNCAO: {
                 if (no->nome == "__parenteses__") {
@@ -3965,7 +4037,7 @@ enum OpBRC : uint8_t {
     BC_LIST_NEW, BC_LIST_APPEND, BC_SET_PROPERTY_ROOT, BC_AWAIT, BC_YIELD,
     BC_TRY_BEGIN, BC_TRY_END, BC_RETHROW, BC_CONTEXT_ENTER, BC_CONTEXT_EXIT, BC_DEFINE,
     BC_SET_INDEX_ROOT, BC_METHOD_ROOT, BC_THROW, BC_PARALLEL, BC_ITER_NEXT,
-    BC_MAKE_CLOSURE, BC_CALL_VALUE
+    BC_MAKE_CLOSURE, BC_CALL_VALUE, BC_CONTAINS, BC_SLICE
 };
 static void bc8(std::vector<uint8_t>& b,uint8_t v){b.push_back(v);}
 static void bc16(std::vector<uint8_t>& b,uint16_t v){b.push_back(v>>8);b.push_back(v);}
@@ -4343,6 +4415,7 @@ void CompiladorBRC1::expr(const NoAST*n){
                 return;
             }
             expr(n->filhos[0].get());expr(n->filhos[1].get());
+            if(n->operador=="contém"){op(BC_CONTAINS);return;}
             static const std::map<std::string,uint8_t> m={{"+",BC_ADD},{"-",BC_SUB},{"*",BC_MUL},{"/",BC_DIV},{"==",BC_EQ},{"!=",BC_NE},{">",BC_GT},{"<",BC_LT},{">=",BC_GE},{"<=",BC_LE}};
             auto i=m.find(n->operador);if(i==m.end())falha(n,"operador não suportado: "+n->operador);op(i->second);return;}
         case NO_OPERACAO_UNARIA:if(n->filhos.empty())falha(n,"operação unária incompleta");expr(n->filhos[0].get());if(n->operador=="-")op(BC_NEG);else if(n->operador=="nao")op(BC_NOT);else falha(n,"operador unário não suportado");return;
@@ -4409,6 +4482,9 @@ void CompiladorBRC1::expr(const NoAST*n){
         case NO_ACESSO_INDICE:
             if(n->filhos.size()!=2)falha(n,"acesso por índice incompleto");
             expr(n->filhos[0].get());expr(n->filhos[1].get());op(BC_INDEX);return;
+        case NO_ACESSO_FATIA:
+            if(n->filhos.size()!=3)falha(n,"fatia incompleta");
+            expr(n->filhos[0].get());expr(n->filhos[1].get());expr(n->filhos[2].get());op(BC_SLICE);return;
         case NO_AGUARDE:
             if(n->filhos.empty())falha(n,"aguarde sem tarefa");
             expr(n->filhos[0].get());op(BC_AWAIT);return;
@@ -4705,7 +4781,7 @@ class VMBRC1 {
                 case BC_IMPORT:{uint32_t id=a();if(nmods!=static_cast<size_t>(-1)&&id>=nmods)throw std::runtime_error("BRC1: índice de módulo inválido");break;}
                 case BC_LIST:case BC_RECORD:{uint32_t total=a();if(total>100000)throw std::runtime_error("BRC1: coleção grande demais");if(o==BC_RECORD)for(uint32_t i=0;i<total;++i)if(a()>=nc)throw std::runtime_error("BRC1: chave de registro inválida");break;}
                 case BC_INDEX:case BC_POP:case BC_ADD:case BC_SUB:case BC_MUL:case BC_DIV:case BC_EQ:case BC_NE:case BC_GT:case BC_LT:case BC_GE:case BC_LE:case BC_NEG:case BC_NOT:case BC_PRINT:case BC_RETURN:case BC_ASSERT:case BC_HALT:case BC_SCOPE_IN:case BC_SCOPE_OUT:
-                case BC_LIST_NEW:case BC_LIST_APPEND:case BC_AWAIT:case BC_YIELD:case BC_TRY_END:case BC_RETHROW:case BC_THROW:case BC_ITER_NEXT:break;
+                case BC_LIST_NEW:case BC_LIST_APPEND:case BC_AWAIT:case BC_YIELD:case BC_TRY_END:case BC_RETHROW:case BC_THROW:case BC_ITER_NEXT:case BC_CONTAINS:case BC_SLICE:break;
                 default:throw std::runtime_error("BRC1: opcode inválido "+std::to_string(o));
             }}
         limites.insert(c.size());for(uint32_t d:saltos)if(d>c.size()||!limites.count(d))throw std::runtime_error("BRC1: destino de salto inválido");
@@ -5112,6 +5188,7 @@ class VMBRC1 {
                 else if(o==BC_GT)push(Valor::criarBooleano(a.paraNumero()>b.paraNumero()));
                 else if(o==BC_LT)push(Valor::criarBooleano(a.paraNumero()<b.paraNumero()));
                 else if(o==BC_GE)push(Valor::criarBooleano(a.paraNumero()>=b.paraNumero()));
+                else if(o==BC_CONTAINS)push(Valor::criarBooleano(valorContemBR(a,b)));
                 else push(Valor::criarBooleano(a.paraNumero()<=b.paraNumero()));break;}
             case BC_NEG:{Valor v=pop(s);push(v.tipo==VAL_INTEIRO?Valor::criarInteiro(-v.inteiro):Valor::criarDecimal(-v.paraNumero()));break;}
             case BC_NOT:push(Valor::criarBooleano(!pop(s).paraBooleano()));break;
@@ -5319,6 +5396,10 @@ class VMBRC1 {
                 if(obj.tipo==VAL_LISTA){if(i<0||i>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista",line);push(obj.lista[static_cast<size_t>(i)]);}
                 else if(obj.tipo==VAL_TEXTO){if(i<0||i>=static_cast<int>(obj.texto.size()))throw ErroRuntime("Índice fora do texto",line);push(Valor::criarTexto(std::string(1,obj.texto[static_cast<size_t>(i)])));}
                 else throw ErroRuntime("Valor não indexável",line);break;
+            }
+            case BC_SLICE: {
+                Valor fim=pop(s),inicio=pop(s),obj=pop(s);
+                push(fatiarListaBR(obj,inicio,fim,line));break;
             }
             case BC_METHOD: {
                 const Valor&name=cst(read32(code,ip));uint32_t n=read32(code,ip);
