@@ -1,0 +1,41 @@
+# Fase 24: índices e fatias de texto por ponto de código UTF-8.
+
+frase é "Ação 🚀 café"
+
+espere frase[0] igual a "A"
+espere frase[1] igual a "ç"
+espere frase[2] igual a "ã"
+espere frase[5] igual a "🚀"
+espere frase[-1] igual a "é"
+
+espere frase[1:4] igual a "ção"
+espere frase[:4] igual a "Ação"
+espere frase[5:6] igual a "🚀"
+espere frase[-4:] igual a "café"
+espere frase[::-1] igual a "éfac 🚀 oãçA"
+
+substituivel é "Ação"
+substituivel[1:3] é "XY"
+espere substituivel igual a "AXYo"
+
+substituivel[1:3] é "çã"
+espere substituivel igual a "Ação"
+
+substituivel[1:2] é "🧠"
+espere substituivel igual a "A🧠ão"
+
+inserir é "BR!"
+inserir[2:2] é "ASIL"
+espere inserir igual a "BRASIL!"
+
+inserir[2:6] é ""
+espere inserir igual a "BR!"
+
+posicoes é "ABCDE"
+posicoes[::2] é "XYZ"
+espere posicoes igual a "XBYDZ"
+
+posicoes[::-2] é "123"
+espere posicoes igual a "3B2D1"
+
+mostre "Fase 24: texto UTF-8 e fatias aprovados"
