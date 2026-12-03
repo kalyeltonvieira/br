@@ -63,12 +63,14 @@ static bool testNormalization(const std::string& path,size_t& count) {
         const std::string clean=trim(line);
         if(clean.empty()||clean[0]=='@')continue;
         std::vector<std::string> columns; size_t start=0;
-        for(int i=0;i<4;++i) {
+        for(;;) {
             const auto sep=line.find(';',start);
-            if(sep==std::string::npos){std::cerr<<"Linha inválida "<<path<<":"<<lineNo<<"\n";return false;}
-            columns.push_back(trim(line.substr(start,sep-start))); start=sep+1;
+            if(sep==std::string::npos) { columns.push_back(trim(line.substr(start))); break; }
+            columns.push_back(trim(line.substr(start,sep-start)));
+            start=sep+1;
         }
-        columns.push_back(trim(line.substr(start)));
+        if(!columns.empty()&&columns.back().empty())columns.pop_back();
+        if(columns.size()!=5){std::cerr<<"Quantidade de colunas inválida "<<path<<":"<<lineNo<<"\\n";return false;}
         try {
             const std::string c1=encode(columns[0]),c2=encode(columns[1]),c3=encode(columns[2]),
                               c4=encode(columns[3]),c5=encode(columns[4]);

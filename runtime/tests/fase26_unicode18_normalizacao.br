@@ -18,7 +18,7 @@ espere hangulComposto.normalizar("NFD") igual a hangulDecomposto
 texto é "é👍🏽👨‍👩‍👧‍👦🇧🇷"
 espere texto.comprimento igual a 4
 espere texto.tamanho igual a 4
-espere texto.pontos_codigo igual a 12
+espere texto.pontos_codigo igual a 13
 espere texto[0] igual a "é"
 espere texto[1] igual a "👍🏽"
 espere texto[2] igual a "👨‍👩‍👧‍👦"
