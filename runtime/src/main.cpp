@@ -1676,6 +1676,13 @@ public:
                         ", Coluna " + std::to_string(coluna) + "]: comentário de bloco sem fechamento");
                 continue;
             }
+            if ((c == 'f' || c == 'F') && pos + 1 < codigo.size() &&
+                (codigo[pos + 1] == '"' || codigo[pos + 1] == '\'')) {
+                avancar();
+                const char delimitador = codigo[pos];
+                tokens.push_back(Token(FSTRING, lerFString(delimitador), l, col));
+                continue;
+            }
             if (c == '"' || c == '\'') {
                 std::string texto = lerTexto(c);
                 if (texto.find("${") != std::string::npos)
