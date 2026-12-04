@@ -1,0 +1,8 @@
+contrato Receptor
+    funcao receber recebendo codigo: inteiro retorna booleano
+
+classe ReceptorTexto implementa Receptor
+    funcao receber recebendo codigo: texto retorna booleano
+        devolva verdadeiro
+    fim
+fim

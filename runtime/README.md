@@ -700,3 +700,309 @@ comprováveis no construtor. Não há narrowing de fluxo, contratos de proprieda
 explicitamente declaradas fora do construtor, validação completa de tipos de
 classes entre módulos distintos nem inferência universal de retornos dinâmicos.
 Métodos e funções sem anotações preservam a resolução dinâmica existente.
+
+
+## Fase 29: uniões, genéricos e inferência interprocedural
+
+A sintaxe de tipos agora aceita uniões com `|`, por exemplo `inteiro|texto`, inclusive dentro de tipos compostos. O sufixo opcional `?` continua aceito e equivale a uma união com `nulo`. A compatibilidade verifica todas as alternativas possíveis: um valor com tipo de união só é aceito quando cada alternativa cabe no contrato esperado.
+
+Funções e métodos podem declarar parâmetros genéricos usando identificadores de uma letra maiúscula (`T`, `U`, `V`). As variáveis são inferidas a cada chamada e podem aparecer diretamente ou em estruturas aninhadas, como `lista<T>` e `lista<lista<T>>`. Quando a mesma variável genérica é usada em mais de um parâmetro, os argumentos precisam produzir uma ligação consistente. O tipo de retorno é substituído pelas ligações obtidas naquela chamada.
+
+Funções sem anotação explícita de retorno agora recebem inferência conservadora quando todos os caminhos retornam valores estaticamente conhecidos. A inferência aceita literais, parâmetros anotados, variáveis inicializadas por instruções sequenciais simples e chamadas para funções cujo retorno já foi inferido. Passes sucessivos propagam os retornos por cadeias de chamadas e uniões de retornos conhecidos. Funções com caminhos incompletos, expressões dinâmicas ou inferência ambígua continuam sem tipo inferido.
+
+Exemplo:
+
+```br
+funcao primeiro recebendo valores: lista<T> retorna T
+    devolva valores[0]
+fim
+
+funcao encaminhar
+    devolva produzirNumero()
+fim
+```
+
+Testes: `fase29_unioes_genericos_inferencia.br` cobre uniões, opcionais, genéricos de um e vários parâmetros, listas aninhadas, métodos genéricos, retornos inferidos e chamadas encadeadas. Seis casos negativos verificam consistência genérica, união inválida, elementos incompatíveis, retorno inferido incompatível, união de retorno incompatível e tipo desconhecido. O CI Linux/Windows compara a saída do interpretador e BRC1 e exige a rejeição dos casos inválidos.
+
+**Limites:** variáveis genéricas usam atualmente identificadores de uma única letra maiúscula; não existe declaração explícita de parâmetros genéricos, restrições/traits, tipos de função, tipos de união discriminada nem narrowing por padrão/condição. A inferência de retorno não atravessa caminhos locais ambíguos ou efeitos desconhecidos; nesses casos o tipo permanece dinâmico (`qualquer`).
+
+
+
+## Fase 30: contratos de interface e polimorfismo estático
+
+A linguagem passa a aceitar contratos nomeados, declarados por assinaturas sem
+corpo:
+
+```br
+contrato Nomeavel
+    funcao nome retorna texto
+
+contrato Mensuravel
+    funcao medir recebendo fator: inteiro retorna inteiro
+
+classe Produto implementa Nomeavel e Mensuravel
+    funcao nome retorna texto
+        devolva "Produto"
+    fim
+
+    funcao medir recebendo fator: inteiro retorna inteiro
+        devolva fator * 2
+    fim
+fim
+
+funcao descrever recebendo item: Nomeavel retorna texto
+    devolva item.nome()
+fim
+```
+
+Uma classe pode implementar vários contratos usando `implementa A e B` ou
+`implementa A, B`. A verificação ocorre na análise semântica: o nome do
+contrato precisa existir; todos os métodos obrigatórios precisam estar
+disponíveis na classe ou em sua cadeia de herança; a aridade deve coincidir;
+e os tipos de parâmetros/retorno explicitados pelo contrato devem ser
+reproduzidos pela implementação. Métodos herdados contam como implementação.
+
+Contratos também podem ser usados como tipos de parâmetros e retornos. Uma classe concreta só é compatível com a interface quando
+declara que a implementa; isso permite chamadas polimórficas verificadas usando
+as assinaturas do contrato, sem exigir que o analisador conheça a classe
+concreta no corpo da função. Contratos são metadados de compilação, não classes
+instanciáveis nem objetos adicionados ao runtime.
+
+O grafo de módulos exporta metadados de contratos e os disponibiliza em
+imports seletivos. Os comandos `--check`, `compilar` e execução de arquivos
+agora usam a mesma validação de dependências e tipos importados, evitando que
+uma primeira análise isolada rejeite tipos que só existem nos módulos.
+
+Testes: `fase30_contratos_polimorfismo.br` cobre múltiplos contratos,
+implementação herdada e chamadas por tipos de interface.
+`fase30_contrato_modulo_importacao.br` verifica exportação/importação
+seletiva. Casos negativos cobrem método ausente, aridade, parâmetro e retorno
+incompatíveis, classe sem implementação, contrato desconhecido e tentativa de
+instanciar uma interface. O CI compara interpretador e BRC1 e exige rejeição
+dos casos inválidos.
+
+**Limites:** não há herança entre contratos, métodos padrão, propriedades
+obrigatórias, variância de parâmetros/retornos, restrições genéricas por
+contrato ou conversões/reflexão em runtime. Quando um tipo concreto não é
+comprovável estaticamente, o comportamento dinâmico existente é preservado.
+
+
+## Fase 31: formas de declaração e ampliação dos tipos
+
+As variáveis podem receber anotações de tipo em mais de uma forma de escrita:
+
+```br
+variavel idade: inteiro = 21
+seja saldo: numero = 120.5
+defina nomes: vetor<texto> = ["Ana", "Bia"]
+declare pontos como sequencia<inteiro> = [10, 20]
+rotulo: texto = "BR"
+constante LIMITE: numerico = 99
+```
+
+As formas `variavel`, `seja`, `defina` e `declare` criam declarações; o
+formato `nome: tipo = valor` é uma forma abreviada, e constantes também aceitam
+anotação. O tipo declarado é verificado na inicialização e nas atribuições
+posteriores dentro do escopo conhecido. Uma incompatibilidade deixa de ser
+mascarada pela inferência do valor novo.
+
+Novos nomes e categorias de tipo:
+
+- `numero` e `numerico` representam a união real `inteiro|decimal`.
+- `caractere` exige exatamente um grafema Unicode em literais de texto; isso
+  inclui letras acentuadas e sequências emoji compostas. Em runtime continua
+  armazenado como texto, com a restrição aplicada estaticamente.
+- `vetor<T>` e `sequencia<T>` são formas alternativas de `lista<T>`.
+- `objeto` é o tipo dinâmico amplo, equivalente a `qualquer`.
+- `funcao`, `tarefa`, `gerador`, `modulo` e `instancia` podem ser usados
+  como categorias de valores em anotações.
+
+O interpretador e o BRC1 aplicam a mesma verificação. O compilador BRC1 também
+materializa closures de funções globais, permitindo guardar uma função em uma
+variável tipada como `funcao` e chamá-la depois como valor de primeira classe.
+
+Testes: `fase31_declaracoes_tipos.br` cobre as formas de declaração, tipos
+numéricos, caractere Unicode, aliases de coleções, valores de função e
+instâncias. Casos negativos verificam tipo inicial incompatível, reatribuição
+inválida, caractere com mais de um grafema, argumento caractere inválido e tipo
+desconhecido. O CI compara interpretador e BRC1 e exige a rejeição de todos os
+casos inválidos.
+
+**Limites:** `numero`, `vetor`, `sequencia` e `objeto` são aliases
+semânticos, não novas representações de memória. `caractere` é uma restrição
+estática sobre texto, não um novo tipo de armazenamento. Valores cuja natureza
+não possa ser comprovada continuam dinâmicos; o sistema ainda não implementa
+tipos nativos dedicados para datas, horários, conjuntos ou mapas.
+
+
+## Fase 32: expansão das declarações e famílias numéricas
+
+A linguagem aceita formas contextuais adicionais para declarar variáveis:
+`var`, `let`, `inicie`, `inicialize`, `estabeleca`, `estabeleça`,
+`mutavel`, `mutável`, `declarar`, `definir`, `criar`, `crie`,
+`armazene` e `guarde`, além de `variavel`, `variável`, `seja`,
+`defina` e `declare`. A forma `declare` continua exigindo uma anotação.
+Também é possível escrever a anotação após o nome sem dois-pontos:
+
+```br
+var tentativas: int8 = 12
+inicialize limite como uint16 = 60000
+taxa: double = 2.5
+```
+
+A família inteira inclui `inteiro8`, `inteiro16`, `inteiro32`,
+`inteiro64`, `natural8`, `natural16`, `natural32` e `natural64`.
+Há aliases como `int8`...`int64`, `uint8`...`uint64`, `byte`,
+`octeto`, `smallint`, `longint` e `natural`. Valores literais são
+verificados contra os limites; tipos estreitos podem ser alargados para tipos
+compatíveis, mas a conversão inversa exige prova do intervalo. `natural64`
+usa o intervalo não negativo representável pelo inteiro assinado de 64 bits
+da runtime, não todo o intervalo de um uint64 físico.
+
+Aliases adicionais: `int`/ `integer`, `string`/`str`/`cadeia`,
+`char`, `bool`/`boolean`/`logico`, `float`/`double`/`real`,
+`dinheiro`/`moeda`, `numeric`, `mapa`/`dict`/`dicionario`.
+Coleções: `array<T>`, `arranjo<T>`, `colecao<T>`, `fila<T>`,
+`pilha<T>` e `matriz<T>`; a matriz é normalizada para lista de listas.
+
+**Limites explícitos:** larguras numéricas e tipos naturais são restrições
+estáticas sobre o armazenamento inteiro de 64 bits, não structs C++ de
+tamanhos diferentes. A validação de faixa é exata para literais inteiros e
+valores já tipados; expressões inteiras arbitrárias ainda não passam por
+avaliação constante completa. `float`, `double`, `dinheiro` e `moeda`
+são aliases para decimal, sem precisão fixa ou regras monetárias. `fila`,
+`pilha`, `array`, `arranjo` e `colecao` usam a representação de lista;
+`mapa` e `dict` usam a representação de registro. Essas grafias não
+introduzem novas estruturas de armazenamento nem as operações especializadas
+de fila, pilha ou conjunto.
+
+O teste `fase32_ampliacao_escrita_tipos.br` cobre as grafias, aliases,
+matrizes aninhadas e a compatibilidade entre tipos numéricos. Os casos
+negativos verificam estouro de byte/integer, naturais negativos,
+reatribuição fora da faixa, argumento fora da faixa e decimal em inteiro.
+
+
+## Fase 33: tuplas imutáveis e conjuntos nativos
+
+A runtime agora possui categorias de valor próprias `VAL_TUPLA` e
+`VAL_CONJUNTO`, distintas de `VAL_LISTA`. Elas compartilham o mecanismo
+de armazenamento COW vetorial já usado pela runtime, mas têm regras de
+comportamento e identificação próprias em `tipo_de`.
+
+### Tuplas
+
+```br
+variavel ponto: tupla<inteiro> = tupla(10, 20)
+variavel nomes: tuple<texto> = para_tupla(["Ana", "Bia"])
+x: inteiro = ponto[0]
+y: inteiro = ponto.obter(1)
+```
+
+Tuplas aceitam acesso por índice, `tamanho`/`comprimento`, `obter`,
+`primeiro`, `ultimo`, iteração e conversão para lista. São imutáveis:
+atribuição por índice e métodos como `adicionar`, `definir`, `inserir`,
+`remover` e `limpar` são rejeitados pelo analisador quando comprováveis e
+pela runtime/VM quando executados.
+
+### Conjuntos
+
+```br
+variavel ids: conjunto<inteiro> = conjunto([1, 2, 2, 3])
+ids.adicionar(4)
+ids.remover(1)
+variavel outros: conjunto<inteiro> = conjunto(3, 4, 5)
+variavel todos: conjunto<inteiro> = ids.uniao(outros)
+variavel comuns: conjunto<inteiro> = ids.intersecao(outros)
+variavel soIds: conjunto<inteiro> = ids.diferenca(outros)
+```
+
+Conjuntos também aceitam o alias `set<T>`. Os construtores eliminam
+duplicados; `adicionar` é idempotente, `remover` retorna booleano,
+`contem` verifica presença, e `uniao`, `intersecao` e `diferenca`
+produzem novos conjuntos. Há ainda `tamanho`, `vazio`, `limpar`,
+`para_lista` e `para_tupla`. Conjuntos preservam a ordem de inserção para
+iteração e apresentação, embora não sejam conjuntos ordenados por valor.
+
+O analisador valida `tupla<T>` e `conjunto<T>` como genéricos distintos,
+incluindo argumentos, retornos, inferência de conversão e compatibilidade dos
+operandos das operações entre conjuntos. Interpretador e BRC1 têm os mesmos
+construtores, operações, acesso, iteração, conversões e resultado de
+`tipo_de`. Os buffers COW de tuplas e conjuntos também são percorridos pelo
+rastreador de referências que sustenta a coleta de ciclos.
+
+**Limites:** tuplas e conjuntos possuem tags nativas distintas, mas reutilizam
+a infraestrutura de vetor COW em vez de estruturas de armazenamento C++
+totalmente separadas. A imutabilidade da tupla é superficial: os slots não
+podem ser substituídos, mas um objeto mutável guardado dentro de um slot mantém
+as próprias regras de mutabilidade. O conjunto usa igualdade por categoria de
+valor e representação textual para deduplicação; ainda não possui
+hashing/canonicalização profunda para estruturas aninhadas. A iteração preserva
+a ordem de inserção, não uma ordem matemática canônica. Os argumentos genéricos
+não são carregados como metadados de runtime; a análise estática valida os
+tipos quando consegue comprová-los, mas valores dinâmicos podem escapar dessa
+verificação de elemento.
+
+Testes: `fase33_tuplas_conjuntos.br` exercita os dois motores, genéricos,
+conversões, métodos, operações de conjuntos e iteração. Casos negativos
+verificam elementos incompatíveis, operações entre conjuntos de tipos
+diferentes e tentativas de mutar tuplas por índice ou método.
+
+
+## Fase 34: mapas nativos tipados
+
+A runtime possui a categoria própria `VAL_MAPA`, separada de `VAL_REGISTRO`.
+Um mapa mantém pares de chave e valor em ordem de inserção e usa armazenamento
+COW compartilhado com o sistema de gerenciamento de memória da runtime.
+
+```br
+variavel estoque: mapa<texto, inteiro> = mapa("limao", 3, "pera", 5)
+
+estoque["maca"] = 7
+estoque.definir("pera", 8)
+
+variavel quantidade: inteiro = estoque.obter("pera")
+variavel existe: booleano = estoque.contem("maca")
+variavel chaves: lista<texto> = estoque.chaves()
+variavel valores: lista<inteiro> = estoque.valores()
+```
+
+Aliases de tipo: `mapa<K,V>`, `map<K,V>`, `dicionario<K,V>` e
+`dicionário<K,V>`. A forma genérica exige dois parâmetros. Mapas aceitam
+chaves primitivas imutáveis: texto, inteiro, natural, decimal e booleano.
+Chaves de tipos diferentes não são iguais entre si; por exemplo, `1` e
+`1.0` são chaves distintas. Chaves de texto, número ou booleano podem ser
+consultadas por índice ou pelos métodos.
+
+Operações: acesso `mapa[chave]`, atribuição `mapa[chave] = valor`,
+`obter`/`get`, `definir`, `contem`/`contem_chave`, `remover`,
+`limpar`, `tamanho`/`comprimento`, `vazio`, `chaves`, `valores`
+e `entradas`. A iteração `para cada` percorre as chaves na ordem de
+inserção. `para_lista`, `para_tupla` e `para_conjunto` convertem as
+chaves; `para_registro` converte apenas mapas cujas chaves são todas texto.
+`para_mapa(registro)` converte um registro em mapa.
+
+A inserção de uma chave já existente atualiza seu valor sem criar uma nova
+entrada. `remover` retorna booleano. Uma consulta a uma chave inexistente
+retorna `nulo`; use `contem` para distinguir ausência de um valor que seja
+`nulo`. A operação `contém` também verifica chaves de mapa.
+
+O analisador valida os dois parâmetros genéricos em inicializadores, acessos,
+atribuições por índice e métodos de consulta/alteração. Chaves não primitivas
+são rejeitadas em anotações de tipo. A runtime também valida as categorias
+permitidas das chaves, inclusive quando o receptor tem tipo dinâmico.
+Interpretador e BRC1 implementam os mesmos construtores, operações, acesso,
+conversões, propriedades, iteração e identificação em `tipo_de`.
+
+**Limites:** os parâmetros `K` e `V` são contratos do analisador estático,
+não metadados anexados ao objeto em runtime. Assim, valores deliberadamente
+dinâmicos podem escapar da verificação estática de tipo do valor; a runtime
+continua impondo o conjunto permitido de categorias de chave. A busca é linear
+e preserva ordem de inserção, em vez de usar uma tabela hash. O mapa reutiliza
+o vetor COW de armazenamento interno para guardar pares alternados, sem
+representar a API pública como uma lista.
+
+Testes: `fase34_mapas_tipados.br` cobre indexação, atribuição, métodos,
+iterações, conversões, tipos de chave, deduplicação de chaves e equivalência
+entre interpretador e BRC1. Os testes negativos cobrem incompatibilidade de
+chave/valor e as proteções de runtime para valores dinâmicos e construtores
+com pares incompletos.

@@ -1,0 +1,5 @@
+funcao primeiro recebendo valores: lista<lista<inteiro>> retorna inteiro
+    devolva valores[0][0]
+fim
+
+resultado é primeiro([["texto"]])

@@ -1,0 +1,7 @@
+funcao escolher recebendo texto: booleano retorna inteiro|texto
+    se texto entao
+        devolva "texto"
+    senao
+        devolva verdadeiro
+    fim
+fim

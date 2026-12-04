@@ -1,0 +1,11 @@
+de "modulos/fase30_contrato_api.br" importe NomeavelAPI e RegistroAPI
+
+funcao lerNome recebendo valor: NomeavelAPI retorna texto
+    devolva valor.nome()
+fim
+
+itemApi é RegistroAPI()
+nome é lerNome(itemApi)
+espere nome igual a "API"
+
+mostre "Fase 30: contratos importados e exportados aprovados"

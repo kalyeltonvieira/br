@@ -1,0 +1,62 @@
+# Fase 32: ampla escrita de variáveis e famílias de tipos.
+var contador: int8 = 127
+inicie limite: uint8 = 255
+inicialize limiteSuperior: inteiro16 = 32767
+estabeleça limiteInferior como int8 = -128
+mutavel saldo: double = 12.5
+mutável taxa: dinheiro = 3.75
+criar apelido: string = "Linguagem BR"
+crie letra: char = "B"
+armazene nomes: array<str> = ["Ana", "Bia"]
+guarde matriz: matriz<int> = [[1, 2], [3, 4]]
+let filaDados: fila<texto> = ["entrada", "saida"]
+definir pilhaDados: pilha<texto> = ["base", "topo"]
+declarar colecaoDados: colecao<texto> = ["um", "dois"]
+inicialize colecaoAcentuada: coleção<texto> = ["café", "açaí"]
+valor como natural16 = 65535
+flag como bool = verdadeiro
+estado como lógico = falso
+realNumerico: real = 12
+
+funcao recebeDicionario recebendo dados: dicionário retorna texto
+    devolva "ok"
+fim
+
+funcao receberOcteto recebendo valor: byte retorna inteiro
+    devolva valor
+fim
+
+funcao receberNatural recebendo valor: natural8 retorna natural8
+    devolva valor
+fim
+
+funcao receberTexto recebendo valor: cadeia retorna string
+    devolva valor
+fim
+
+variavel retorno: inteiro = receberOcteto(255)
+variavel naturalRetornado: natural8 = receberNatural(0)
+variavel textoRetornado: texto = receberTexto("nativo")
+
+espere contador igual a 127
+espere limite igual a 255
+espere limiteSuperior igual a 32767
+espere limiteInferior igual a -128
+espere saldo igual a 12.5
+espere taxa igual a 3.75
+espere apelido igual a "Linguagem BR"
+espere letra igual a "B"
+espere tamanho_lista(nomes) igual a 2
+espere tamanho_lista(matriz) igual a 2
+espere tamanho_lista(filaDados) igual a 2
+espere tamanho_lista(pilhaDados) igual a 2
+espere tamanho_lista(colecaoDados) igual a 2
+espere tamanho_lista(colecaoAcentuada) igual a 2
+espere valor igual a 65535
+espere flag igual a verdadeiro
+espere estado igual a falso
+espere retorno igual a 255
+espere naturalRetornado igual a 0
+espere textoRetornado igual a "nativo"
+
+mostre "Fase 32: mais formas de escrita e famílias de tipos aprovadas"

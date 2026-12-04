@@ -85,8 +85,9 @@ struct Token {
 
 enum TipoValor {
     VAL_INTEIRO, VAL_DECIMAL, VAL_TEXTO, VAL_BOOLEANO,
-    VAL_NULO, VAL_LISTA, VAL_REGISTRO, VAL_FUNCAO, VAL_CLASSE, VAL_MODULO,
-    VAL_INSTANCIA, VAL_TAREFA, VAL_GERADOR, VAL_CLOSURE_BC
+    VAL_NULO, VAL_LISTA, VAL_TUPLA, VAL_CONJUNTO, VAL_MAPA, VAL_REGISTRO,
+    VAL_FUNCAO, VAL_CLASSE, VAL_MODULO, VAL_INSTANCIA, VAL_TAREFA,
+    VAL_GERADOR, VAL_CLOSURE_BC
 };
 
 struct ErroRuntime {
@@ -165,7 +166,8 @@ struct Valor {
             case VAL_FUNCAO: case VAL_CLASSE: case VAL_MODULO:
             case VAL_INSTANCIA: case VAL_CLOSURE_BC:
                 return true;
-            case VAL_LISTA: return lista.podeCompartilhar();
+            case VAL_LISTA: case VAL_TUPLA: case VAL_CONJUNTO: case VAL_MAPA:
+                return lista.podeCompartilhar();
             case VAL_REGISTRO: return registro.podeCompartilhar();
             case VAL_TAREFA: return tarefaBRCompartilhavel(tarefa);
             case VAL_GERADOR: return geradorBRCompartilhavel(gerador);
@@ -179,6 +181,9 @@ struct Valor {
     static Valor criarBooleano(bool v) { Valor val; val.tipo = VAL_BOOLEANO; val.booleano = v; return val; }
     static Valor criarNulo() { return Valor(); }
     static Valor criarLista() { Valor val; val.tipo = VAL_LISTA; return val; }
+    static Valor criarTupla() { Valor val; val.tipo = VAL_TUPLA; return val; }
+    static Valor criarConjunto() { Valor val; val.tipo = VAL_CONJUNTO; return val; }
+    static Valor criarMapa() { Valor val; val.tipo = VAL_MAPA; return val; }
     static Valor criarRegistro() { Valor val; val.tipo = VAL_REGISTRO; return val; }
     static Valor criarFuncao(std::shared_ptr<FuncaoBR> fn) { Valor val; val.tipo = VAL_FUNCAO; val.funcao = fn; return val; }
     static Valor criarClasse(std::shared_ptr<ClasseBR> c) { Valor val; val.tipo = VAL_CLASSE; val.classe = c; return val; }
@@ -205,13 +210,25 @@ struct Valor {
             case VAL_TEXTO: return texto;
             case VAL_BOOLEANO: return booleano ? "verdadeiro" : "falso";
             case VAL_NULO: return "nulo";
-            case VAL_LISTA: {
-                std::string r = "[";
+            case VAL_LISTA: case VAL_TUPLA: case VAL_CONJUNTO: {
+                std::string r = tipo == VAL_TUPLA ? "(" : (tipo == VAL_CONJUNTO ? "conjunto{" : "[");
                 for (size_t i = 0; i < lista.size(); i++) {
                     if (i > 0) r += ", ";
                     r += lista[i].paraTexto();
                 }
-                return r + "]";
+                if (tipo == VAL_TUPLA) {
+                    if (lista.size() == 1) r += ",";
+                    return r + ")";
+                }
+                return r + (tipo == VAL_CONJUNTO ? "}" : "]");
+            }
+            case VAL_MAPA: {
+                std::string r = "mapa{";
+                for (size_t i = 0; i + 1 < lista.size(); i += 2) {
+                    if (i) r += ", ";
+                    r += lista[i].paraTexto() + ": " + lista[i + 1].paraTexto();
+                }
+                return r + "}";
             }
             case VAL_REGISTRO: {
                 std::string r = "{";
@@ -248,7 +265,8 @@ struct Valor {
             case VAL_INTEIRO: return inteiro != 0;
             case VAL_DECIMAL: return decimal != 0.0;
             case VAL_TEXTO: return !texto.empty();
-            case VAL_LISTA: return !lista.empty();
+            case VAL_LISTA: case VAL_TUPLA: case VAL_CONJUNTO: return !lista.empty();
+            case VAL_MAPA: return !lista.empty();
             case VAL_REGISTRO: return !registro.empty();
             case VAL_TAREFA: return static_cast<bool>(tarefa);
             case VAL_CLOSURE_BC: return static_cast<bool>(closureBC);
@@ -257,18 +275,89 @@ struct Valor {
     }
 };
 
+static bool mesmoElementoConjuntoBR(const Valor& a, const Valor& b) {
+    return a.tipo == b.tipo && a.paraTexto() == b.paraTexto();
+}
+
+static void inserirElementoConjuntoBR(Valor& conjunto, const Valor& item) {
+    if (conjunto.tipo != VAL_CONJUNTO)
+        throw ErroRuntime("A operação exige um conjunto");
+    for (const auto& existente : conjunto.lista)
+        if (mesmoElementoConjuntoBR(existente, item)) return;
+    conjunto.lista.push_back(item);
+}
+
+static Valor criarTuplaDeValoresBR(const std::vector<Valor>& valores) {
+    Valor tupla = Valor::criarTupla();
+    for (const auto& valor : valores) tupla.lista.push_back(valor);
+    return tupla;
+}
+
+static Valor criarConjuntoDeValoresBR(const std::vector<Valor>& valores) {
+    Valor conjunto = Valor::criarConjunto();
+    for (const auto& valor : valores) inserirElementoConjuntoBR(conjunto, valor);
+    return conjunto;
+}
+
+static bool chaveMapaValidaBR(const Valor& chave) {
+    return chave.tipo == VAL_TEXTO || chave.tipo == VAL_INTEIRO ||
+           chave.tipo == VAL_DECIMAL || chave.tipo == VAL_BOOLEANO;
+}
+
+static bool mesmasChavesMapaBR(const Valor& a, const Valor& b) {
+    if (a.tipo != b.tipo) return false;
+    switch (a.tipo) {
+        case VAL_TEXTO: return a.texto == b.texto;
+        case VAL_INTEIRO: return a.inteiro == b.inteiro;
+        case VAL_DECIMAL: return a.decimal == b.decimal;
+        case VAL_BOOLEANO: return a.booleano == b.booleano;
+        default: return false;
+    }
+}
+
+static size_t localizarChaveMapaBR(const Valor& mapa, const Valor& chave) {
+    if (mapa.tipo != VAL_MAPA) throw ErroRuntime("A operação exige um mapa");
+    if (!chaveMapaValidaBR(chave))
+        throw ErroRuntime("Chave de mapa deve ser texto, inteiro, decimal ou booleano");
+    for (size_t i = 0; i + 1 < mapa.lista.size(); i += 2)
+        if (mesmasChavesMapaBR(mapa.lista[i], chave)) return i;
+    return static_cast<size_t>(-1);
+}
+
+static Valor obterMapaBR(const Valor& mapa, const Valor& chave) {
+    const size_t posicao = localizarChaveMapaBR(mapa, chave);
+    return posicao == static_cast<size_t>(-1) ? Valor::criarNulo() : mapa.lista[posicao + 1];
+}
+
+static void definirMapaBR(Valor& mapa, const Valor& chave, const Valor& valor) {
+    const size_t posicao = localizarChaveMapaBR(mapa, chave);
+    if (posicao == static_cast<size_t>(-1)) {
+        mapa.lista.push_back(chave);
+        mapa.lista.push_back(valor);
+    } else mapa.lista.definir(posicao + 1, valor);
+}
+
+static bool removerMapaBR(Valor& mapa, const Valor& chave) {
+    const size_t posicao = localizarChaveMapaBR(mapa, chave);
+    if (posicao == static_cast<size_t>(-1)) return false;
+    mapa.lista.erase(mapa.lista.begin() + static_cast<std::ptrdiff_t>(posicao + 1));
+    mapa.lista.erase(mapa.lista.begin() + static_cast<std::ptrdiff_t>(posicao));
+    return true;
+}
+
 static bool valorContemBR(const Valor& colecao, const Valor& procurado) {
+    if (colecao.tipo == VAL_MAPA)
+        return localizarChaveMapaBR(colecao, procurado) != static_cast<size_t>(-1);
     if (colecao.tipo == VAL_TEXTO)
         return colecao.texto.find(procurado.paraTexto()) != std::string::npos;
-    if (colecao.tipo == VAL_LISTA) {
-        const std::string chave = procurado.paraTexto();
+    if (colecao.tipo == VAL_LISTA || colecao.tipo == VAL_TUPLA || colecao.tipo == VAL_CONJUNTO) {
         for (const auto& item : colecao.lista)
-            if (item.paraTexto() == chave) return true;
+            if (item.tipo == procurado.tipo && item.paraTexto() == procurado.paraTexto()) return true;
         return false;
     }
     if (colecao.tipo == VAL_REGISTRO && procurado.tipo == VAL_TEXTO)
         return colecao.registro.find(procurado.texto) != colecao.registro.end();
-    throw ErroRuntime("'contém' exige texto, lista ou registro à esquerda");
+    throw ErroRuntime("'contém' exige texto, lista, tupla, conjunto, mapa ou registro à esquerda");
 }
 
 struct FaixaFatiaBR {
@@ -586,7 +675,7 @@ class GerenciadorMemoriaBR {
             case VAL_FUNCAO:
                 if (valor.funcao) callback(valor.funcao);
                 break;
-            case VAL_LISTA: {
+            case VAL_LISTA: case VAL_TUPLA: case VAL_CONJUNTO: case VAL_MAPA: {
                 const void* id = valor.lista.identidadeArmazenamento();
                 if (id && armazenamentos) {
                     auto& info = (*armazenamentos)[id];
@@ -664,7 +753,7 @@ class GerenciadorMemoriaBR {
             case VAL_CLOSURE_BC:
                 if (valor.closureBC) callback(valor.closureBC);
                 break;
-            case VAL_LISTA: {
+            case VAL_LISTA: case VAL_TUPLA: case VAL_CONJUNTO: case VAL_MAPA: {
                 const void* id = valor.lista.identidadeArmazenamento();
                 if (id && armazenamentos) {
                     auto& info = (*armazenamentos)[id];
@@ -1689,7 +1778,7 @@ enum TipoNo {
     NO_PARA_CADA, NO_ESCOLHA_CASO,
     NO_TENTE_CAPTURE, NO_LANCE, NO_ESPERE,
     NO_FUNCAO, NO_TAREFA, NO_EXECUTE_PARALELO,
-    NO_CLASSE, NO_IMPORTAR,
+    NO_CLASSE, NO_CONTRATO, NO_IMPORTAR,
     NO_IA_PERGUNTE, NO_IA_AGENTE,
     NO_AGUARDE, NO_EXPRESSAO_STMT,
     NO_DECORATOR, NO_YIELD, NO_CONTEXT_MANAGER, NO_PARE, NO_PROSSIGA
@@ -1730,6 +1819,8 @@ struct ContratoFuncaoSemanticoBR {
 
 struct MetadadosClasseSemanticosBR {
     std::string classeMae;
+    bool ehContrato = false;
+    std::vector<std::string> contratosImplementados;
     std::map<std::string, size_t> metodos;
     std::map<std::string, ContratoFuncaoSemanticoBR> contratosMetodos;
     std::map<std::string, std::string> propriedades;
@@ -1897,6 +1988,7 @@ class AnalisadorSemanticoBR {
     std::map<std::string, MetadadosModuloSemanticosBR> modulosPorAlias;
     std::map<std::string, MetadadosClasseSemanticosBR> classesConhecidas;
     std::map<std::string, std::string> tiposGlobais;
+    std::map<std::string, std::string> tiposDeclarados;
     std::map<std::string, std::string> retornosFuncoes;
     std::map<std::string, std::string> retornosDeclarados;
     std::string retornoDeclaradoAtual;
@@ -1910,7 +2002,7 @@ class AnalisadorSemanticoBR {
 
     static void coletarEscritas(const NoAST* no, std::set<std::string>& nomes) {
         if (!no) return;
-        if (no->tipo == NO_FUNCAO || no->tipo == NO_TAREFA || no->tipo == NO_CLASSE) {
+        if (no->tipo == NO_FUNCAO || no->tipo == NO_TAREFA || no->tipo == NO_CLASSE || no->tipo == NO_CONTRATO) {
             if (!no->nome.empty()) nomes.insert(no->nome);
             return;
         }
@@ -1936,6 +2028,7 @@ class AnalisadorSemanticoBR {
             case NO_FUNCAO:
             case NO_TAREFA:
             case NO_CLASSE:
+            case NO_CONTRATO:
             case NO_DECLARACAO:
             case NO_CONSTANTE:
                 if (!no->nome.empty()) nomes.insert(no->nome);
@@ -1993,6 +2086,8 @@ class AnalisadorSemanticoBR {
             "gui_adicionar_rotulo", "gui_obter_valor_campo", "gui_definir_valor_campo",
             "gui_acionar_botao", "gui_esta_visivel", "gui_mostrar", "gui_fechar",
             "leia_arquivo", "tipo_de", "para_inteiro", "para_decimal", "tamanho_lista",
+            "conjunto", "criar_conjunto", "para_conjunto", "tupla", "criar_tupla", "para_tupla",
+            "mapa", "criar_mapa", "para_mapa", "para_lista",
             "texto_contem", "texto_substituir", "acesse", "http_get", "servico_http",
             "servidor_rota", "servidor_middleware", "servidor_websocket",
             "servidor_iniciar", "servidor_parar", "servidor_rodando", "servidor_porta",
@@ -2053,21 +2148,172 @@ class AnalisadorSemanticoBR {
         return partes;
     }
 
+    static bool ehVariavelGenericaBR(const std::string& tipo) {
+        return tipo.size() == 1 && tipo[0] >= 'A' && tipo[0] <= 'Z' && tipo != "TEXTO";
+    }
+
+    static std::string unirTiposBR(const std::string& tipoA, const std::string& tipoB) {
+        if (tipoA.empty() || tipoA == "qualquer") return tipoB.empty() ? "qualquer" : tipoB;
+        if (tipoB.empty() || tipoB == "qualquer") return tipoA;
+        std::set<std::string> partes;
+        for (const auto& parte : dividirTipoCompostoBR(tipoA, '|')) partes.insert(parte);
+        for (const auto& parte : dividirTipoCompostoBR(tipoB, '|')) partes.insert(parte);
+        std::string resultado;
+        for (const auto& parte : partes) {
+            if (parte.empty()) continue;
+            if (!resultado.empty()) resultado += "|";
+            resultado += parte;
+        }
+        return resultado;
+    }
+
+    static std::string normalizarTipoNativoBR(const std::string& tipoOriginal) {
+        const std::string tipo = tipoOriginal.empty() ? "qualquer" : tipoOriginal;
+        if (tipo == "num\u00e9rico") return "inteiro|decimal";
+        if (tipo == "l\u00f3gico") return "booleano";
+        if (tipo == "dicion\u00e1rio") return "registro";
+
+        for (const auto& prefixo : std::vector<std::string>{"map<", "mapa<", "dicionario<", "dicionário<"}) {
+            if (tipo.rfind(prefixo, 0) == 0 && tipo.back() == '>')
+                return "mapa<" + tipo.substr(prefixo.size(), tipo.size() - prefixo.size() - 1) + ">";
+        }
+        if (tipo.rfind("set<", 0) == 0 && tipo.back() == '>')
+            return "conjunto<" + normalizarTipoNativoBR(tipo.substr(4, tipo.size() - 5)) + ">";
+        if (tipo.rfind("tuple<", 0) == 0 && tipo.back() == '>')
+            return "tupla<" + normalizarTipoNativoBR(tipo.substr(6, tipo.size() - 7)) + ">";
+
+        // Aliases escalares. Larguras numéricas permanecem distintas para
+        // permitir a verificação estática dos respectivos intervalos.
+        if (tipo == "int" || tipo == "integer") return "inteiro";
+        if (tipo == "int8" || tipo == "smallint" || tipo == "inteiro_pequeno") return "inteiro8";
+        if (tipo == "int16") return "inteiro16";
+        if (tipo == "int32") return "inteiro32";
+        if (tipo == "int64" || tipo == "longint" || tipo == "inteiro_longo") return "inteiro64";
+        if (tipo == "uint8" || tipo == "byte" || tipo == "octeto") return "natural8";
+        if (tipo == "uint16") return "natural16";
+        if (tipo == "uint32") return "natural32";
+        if (tipo == "uint64" || tipo == "natural" || tipo == "unsigned") return "natural64";
+        if (tipo == "string" || tipo == "str" || tipo == "cadeia") return "texto";
+        if (tipo == "char") return "caractere";
+        if (tipo == "bool" || tipo == "boolean" || tipo == "logico") return "booleano";
+        if (tipo == "float" || tipo == "float32" || tipo == "float64" ||
+            tipo == "double" || tipo == "real32" || tipo == "real64" ||
+            tipo == "dinheiro" || tipo == "moeda") return "decimal";
+        if (tipo == "real" || tipo == "numeric") return "inteiro|decimal";
+        if (tipo == "dicionario" || tipo == "mapa" || tipo == "dict") return "registro";
+
+        // Coleções que compartilham o armazenamento de lista da runtime.
+        const std::vector<std::string> aliasesLista = {
+            "array<", "arranjo<", "colecao<", "coleção<", "fila<", "pilha<"
+        };
+        for (const auto& prefixo : aliasesLista) {
+            if (tipo.rfind(prefixo, 0) == 0 && tipo.back() == '>')
+                return "lista<" + normalizarTipoNativoBR(
+                    tipo.substr(prefixo.size(), tipo.size() - prefixo.size() - 1)) + ">";
+        }
+        if (tipo.rfind("matriz<", 0) == 0 && tipo.back() == '>') {
+            const auto elemento = normalizarTipoNativoBR(tipo.substr(7, tipo.size() - 8));
+            return "lista<lista<" + elemento + ">>";
+        }
+        if (tipo == "numero" || tipo == "numerico" || tipo == "numérico")
+            return "inteiro|decimal";
+        if (tipo == "instância") return "instancia";
+        if (tipo == "módulo") return "modulo";
+        if (tipo == "objeto") return "qualquer";
+        if (tipo.rfind("vetor<", 0) == 0 && tipo.back() == '>')
+            return "lista<" + normalizarTipoNativoBR(tipo.substr(6, tipo.size() - 7)) + ">";
+        const std::string prefixoSequenciaAcentuada = "sequência<";
+        if (tipo.rfind(prefixoSequenciaAcentuada, 0) == 0 && tipo.back() == '>')
+            return "lista<" + normalizarTipoNativoBR(
+                tipo.substr(prefixoSequenciaAcentuada.size(),
+                            tipo.size() - prefixoSequenciaAcentuada.size() - 1)) + ">";
+        if (tipo.rfind("sequencia<", 0) == 0 && tipo.back() == '>')
+            return "lista<" + normalizarTipoNativoBR(tipo.substr(10, tipo.size() - 11)) + ">";
+        const auto alternativas = dividirTipoCompostoBR(tipo, '|');
+        if (alternativas.size() > 1) {
+            std::string resultado;
+            for (const auto& alternativa : alternativas)
+                resultado = unirTiposBR(resultado, normalizarTipoNativoBR(alternativa));
+            return resultado;
+        }
+        if (!tipo.empty() && tipo.back() == '?')
+            return unirTiposBR(normalizarTipoNativoBR(tipo.substr(0, tipo.size() - 1)), "nulo");
+        if (tipo.rfind("lista<", 0) == 0 && tipo.back() == '>')
+            return "lista<" + normalizarTipoNativoBR(tipo.substr(6, tipo.size() - 7)) + ">";
+        if (tipo.rfind("tupla<", 0) == 0 && tipo.back() == '>')
+            return "tupla<" + normalizarTipoNativoBR(tipo.substr(6, tipo.size() - 7)) + ">";
+        if (tipo.rfind("conjunto<", 0) == 0 && tipo.back() == '>')
+            return "conjunto<" + normalizarTipoNativoBR(tipo.substr(9, tipo.size() - 10)) + ">";
+        return tipo;
+    }
+
     static bool tipoCompativelBR(const std::string& esperadoOriginal, const std::string& recebidoOriginal) {
-        const std::string esperado = esperadoOriginal.empty() ? "qualquer" : esperadoOriginal;
-        const std::string recebido = recebidoOriginal.empty() ? "qualquer" : recebidoOriginal;
+        const std::string esperado = normalizarTipoNativoBR(esperadoOriginal);
+        const std::string recebido = normalizarTipoNativoBR(recebidoOriginal);
         if (esperado == "qualquer" || recebido == "qualquer" || esperado == recebido) return true;
+        const auto alternativasEsperadas = dividirTipoCompostoBR(esperado, '|');
+        const auto alternativasRecebidas = dividirTipoCompostoBR(recebido, '|');
+        if (alternativasEsperadas.size() > 1) {
+            for (const auto& recebida : alternativasRecebidas) {
+                bool encontrada = false;
+                for (const auto& esperada : alternativasEsperadas)
+                    if (tipoCompativelBR(esperada, recebida)) { encontrada = true; break; }
+                if (!encontrada) return false;
+            }
+            return true;
+        }
+        if (alternativasRecebidas.size() > 1) {
+            for (const auto& recebida : alternativasRecebidas)
+                if (!tipoCompativelBR(esperado, recebida)) return false;
+            return true;
+        }
+        if (ehVariavelGenericaBR(esperado)) return true;
+
+        auto larguraInteira = [](const std::string& tipo) -> int {
+            if (tipo == "inteiro8" || tipo == "natural8") return 8;
+            if (tipo == "inteiro16" || tipo == "natural16") return 16;
+            if (tipo == "inteiro32" || tipo == "natural32") return 32;
+            if (tipo == "inteiro64" || tipo == "natural64") return 64;
+            return 0;
+        };
+        const int larguraEsperada = larguraInteira(esperado);
+        const int larguraRecebida = larguraInteira(recebido);
+        const bool recebidoNatural = recebido.rfind("natural", 0) == 0;
+        const bool recebidoInteiroLargo = recebido.rfind("inteiro", 0) == 0;
+        if (esperado == "inteiro" &&
+            (recebidoNatural || recebidoInteiroLargo || recebido == "inteiro")) return true;
+        if (esperado == "decimal" &&
+            (recebidoNatural || recebidoInteiroLargo || recebido == "inteiro")) return true;
+        if (larguraEsperada && larguraRecebida) {
+            const bool esperadoNatural = esperado.rfind("natural", 0) == 0;
+            const bool recebidoAssinado = recebidoInteiroLargo;
+            if (esperadoNatural)
+                return recebidoNatural && larguraRecebida <= larguraEsperada;
+            if (recebidoAssinado) return larguraRecebida <= larguraEsperada;
+            return larguraRecebida < larguraEsperada || esperado == "inteiro64";
+        }
         if (esperado == "decimal" && recebido == "inteiro") return true;
         if (!esperado.empty() && esperado.back() == '?') {
             const std::string base = esperado.substr(0, esperado.size() - 1);
             return recebido == "nulo" || tipoCompativelBR(base, recebido);
         }
         if (esperado == "registro" && recebido.rfind("registro", 0) == 0) return true;
-        if (esperado.rfind("lista<", 0) == 0 && esperado.back() == '>') {
-            if (recebido.rfind("lista<", 0) != 0 || recebido.back() != '>') return false;
-            const std::string elemEsperado = esperado.substr(6, esperado.size() - 7);
-            const std::string elemRecebido = recebido.substr(6, recebido.size() - 7);
-            return tipoCompativelBR(elemEsperado, elemRecebido);
+        const std::vector<std::string> colecoesTipadas = {"lista<", "tupla<", "conjunto<"};
+        for (const auto& prefixo : colecoesTipadas) {
+            if (esperado.rfind(prefixo, 0) == 0 && esperado.back() == '>') {
+                if (recebido.rfind(prefixo, 0) != 0 || recebido.back() != '>') return false;
+                const std::string elemEsperado = esperado.substr(prefixo.size(), esperado.size() - prefixo.size() - 1);
+                const std::string elemRecebido = recebido.substr(prefixo.size(), recebido.size() - prefixo.size() - 1);
+                return tipoCompativelBR(elemEsperado, elemRecebido);
+            }
+        }
+        if (esperado.rfind("mapa<", 0) == 0 && esperado.back() == '>') {
+            if (recebido.rfind("mapa<", 0) != 0 || recebido.back() != '>') return false;
+            const auto tiposEsperados = dividirTipoCompostoBR(esperado.substr(5, esperado.size() - 6), ',');
+            const auto tiposRecebidos = dividirTipoCompostoBR(recebido.substr(5, recebido.size() - 6), ',');
+            return tiposEsperados.size() == 2 && tiposRecebidos.size() == 2 &&
+                tipoCompativelBR(tiposEsperados[0], tiposRecebidos[0]) &&
+                tipoCompativelBR(tiposEsperados[1], tiposRecebidos[1]);
         }
         if (esperado.rfind("registro{", 0) == 0 && esperado.back() == '}') {
             if (recebido.rfind("registro{", 0) != 0 || recebido.back() != '}') return false;
@@ -2089,15 +2335,180 @@ class AnalisadorSemanticoBR {
         return false;
     }
 
+    static bool unificarTipoGenericoBR(const std::string& esperadoOriginal,
+        const std::string& recebidoOriginal, std::map<std::string, std::string>& bindings) {
+        const std::string esperado = normalizarTipoNativoBR(esperadoOriginal);
+        const std::string recebido = normalizarTipoNativoBR(recebidoOriginal);
+        if (esperado == "qualquer" || recebido == "qualquer" || esperado == recebido) return true;
+        if (ehVariavelGenericaBR(esperado)) {
+            auto existente = bindings.find(esperado);
+            if (existente == bindings.end()) { bindings[esperado] = recebido; return true; }
+            if (existente->second == recebido) return true;
+            if (existente->second == "inteiro" && recebido == "decimal") {
+                existente->second = "decimal";
+                return true;
+            }
+            if (existente->second == "decimal" && recebido == "inteiro") return true;
+            return tipoCompativelBR(existente->second, recebido) &&
+                   tipoCompativelBR(recebido, existente->second);
+        }
+        const auto alternativasRecebidas = dividirTipoCompostoBR(recebido, '|');
+        if (alternativasRecebidas.size() > 1) {
+            for (const auto& recebida : alternativasRecebidas) {
+                bool encontrada = false;
+                const auto alternativasEsperadas = dividirTipoCompostoBR(esperado, '|');
+                for (const auto& esperada : alternativasEsperadas) {
+                    auto tentativa = bindings;
+                    if (unificarTipoGenericoBR(esperada, recebida, tentativa)) {
+                        bindings.swap(tentativa);
+                        encontrada = true;
+                        break;
+                    }
+                }
+                if (!encontrada) return false;
+            }
+            return true;
+        }
+        const auto alternativas = dividirTipoCompostoBR(esperado, '|');
+        if (alternativas.size() > 1) {
+            for (const auto& alternativa : alternativas) {
+                auto tentativa = bindings;
+                if (unificarTipoGenericoBR(alternativa, recebido, tentativa)) {
+                    bindings.swap(tentativa);
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (!esperado.empty() && esperado.back() == '?')
+            return recebido == "nulo" || unificarTipoGenericoBR(
+                esperado.substr(0, esperado.size() - 1), recebido, bindings);
+        if (esperado.rfind("mapa<", 0) == 0 && esperado.back() == '>') {
+            if (recebido.rfind("mapa<", 0) != 0 || recebido.back() != '>') return false;
+            const auto tiposEsperados = dividirTipoCompostoBR(esperado.substr(5, esperado.size() - 6), ',');
+            const auto tiposRecebidos = dividirTipoCompostoBR(recebido.substr(5, recebido.size() - 6), ',');
+            return tiposEsperados.size() == 2 && tiposRecebidos.size() == 2 &&
+                unificarTipoGenericoBR(tiposEsperados[0], tiposRecebidos[0], bindings) &&
+                unificarTipoGenericoBR(tiposEsperados[1], tiposRecebidos[1], bindings);
+        }
+        const std::vector<std::string> colecoesTipadas = {"lista<", "tupla<", "conjunto<"};
+        for (const auto& prefixo : colecoesTipadas) {
+            if (esperado.rfind(prefixo, 0) == 0 && esperado.back() == '>') {
+                if (recebido.rfind(prefixo, 0) != 0 || recebido.back() != '>') return false;
+                return unificarTipoGenericoBR(
+                    esperado.substr(prefixo.size(), esperado.size() - prefixo.size() - 1),
+                    recebido.substr(prefixo.size(), recebido.size() - prefixo.size() - 1), bindings);
+            }
+        }
+        if (esperado.rfind("registro{", 0) == 0 && esperado.back() == '}') {
+            if (recebido.rfind("registro{", 0) != 0 || recebido.back() != '}') return false;
+            auto camposEsperados = dividirTipoCompostoBR(esperado.substr(9, esperado.size() - 10), ',');
+            auto camposRecebidos = dividirTipoCompostoBR(recebido.substr(9, recebido.size() - 10), ',');
+            std::map<std::string, std::string> mapaRecebido;
+            for (const auto& campo : camposRecebidos) {
+                auto partes = dividirTipoCompostoBR(campo, ':');
+                if (partes.size() == 2) mapaRecebido[partes[0]] = partes[1];
+            }
+            for (const auto& campo : camposEsperados) {
+                auto partes = dividirTipoCompostoBR(campo, ':');
+                if (partes.size() != 2) return false;
+                auto encontrado = mapaRecebido.find(partes[0]);
+                if (encontrado == mapaRecebido.end() ||
+                    !unificarTipoGenericoBR(partes[1], encontrado->second, bindings)) return false;
+            }
+            return true;
+        }
+        return tipoCompativelBR(esperado, recebido);
+    }
+
+    static std::string substituirTipoGenericoBR(const std::string& tipo,
+        const std::map<std::string, std::string>& bindings) {
+        const std::string tipoNormalizado = normalizarTipoNativoBR(tipo);
+        if (tipoNormalizado != tipo)
+            return substituirTipoGenericoBR(tipoNormalizado, bindings);
+        auto variavel = bindings.find(tipo);
+        if (variavel != bindings.end()) return variavel->second;
+        if (ehVariavelGenericaBR(tipo)) return "qualquer";
+        const auto alternativas = dividirTipoCompostoBR(tipo, '|');
+        if (alternativas.size() > 1) {
+            std::string resultado;
+            for (const auto& alternativa : alternativas)
+                resultado = unirTiposBR(resultado, substituirTipoGenericoBR(alternativa, bindings));
+            return resultado;
+        }
+        if (!tipo.empty() && tipo.back() == '?')
+            return unirTiposBR(substituirTipoGenericoBR(tipo.substr(0, tipo.size() - 1), bindings), "nulo");
+        if (tipo.rfind("mapa<", 0) == 0 && tipo.back() == '>') {
+            const auto partes = dividirTipoCompostoBR(tipo.substr(5, tipo.size() - 6), ',');
+            if (partes.size() != 2) return tipo;
+            return "mapa<" + substituirTipoGenericoBR(partes[0], bindings) + "," +
+                substituirTipoGenericoBR(partes[1], bindings) + ">";
+        }
+        for (const auto& prefixo : std::vector<std::string>{"lista<", "tupla<", "conjunto<"}) {
+            if (tipo.rfind(prefixo, 0) == 0 && tipo.back() == '>') {
+                const auto elemento = substituirTipoGenericoBR(
+                    tipo.substr(prefixo.size(), tipo.size() - prefixo.size() - 1), bindings);
+                return prefixo + elemento + ">";
+            }
+        }
+        if (tipo.rfind("registro{", 0) == 0 && tipo.back() == '}') {
+            auto campos = dividirTipoCompostoBR(tipo.substr(9, tipo.size() - 10), ',');
+            std::string resultado = "registro{";
+            for (size_t i = 0; i < campos.size(); ++i) {
+                auto partes = dividirTipoCompostoBR(campos[i], ':');
+                if (partes.size() != 2) return tipo;
+                if (i) resultado += ",";
+                resultado += partes[0] + ":" + substituirTipoGenericoBR(partes[1], bindings);
+            }
+            return resultado + "}";
+        }
+        return tipo;
+    }
+
     bool tipoAnotadoValidoBR(const std::string& tipo) const {
         if (tipo.empty()) return false;
+        const auto alternativas = dividirTipoCompostoBR(tipo, '|');
+        if (alternativas.size() > 1) {
+            for (const auto& alternativa : alternativas)
+                if (!tipoAnotadoValidoBR(alternativa)) return false;
+            return true;
+        }
         if (tipo.back() == '?') return tipoAnotadoValidoBR(tipo.substr(0, tipo.size() - 1));
+        if (ehVariavelGenericaBR(tipo)) return true;
+        const std::string normalizado = normalizarTipoNativoBR(tipo);
+        if (normalizado != tipo) return tipoAnotadoValidoBR(normalizado);
         static const std::set<std::string> basicos = {
-            "qualquer", "inteiro", "decimal", "texto", "booleano", "nulo", "lista", "registro"
+            "qualquer", "objeto", "inteiro", "inteiro8", "inteiro16", "inteiro32", "inteiro64",
+            "natural8", "natural16", "natural32", "natural64",
+            "decimal", "numero", "numerico", "texto", "caractere", "booleano", "nulo",
+            "lista", "tupla", "conjunto", "mapa", "registro", "funcao", "tarefa", "gerador", "modulo", "instancia"
         };
         if (basicos.count(tipo) || classesConhecidas.count(tipo)) return true;
-        if (tipo.rfind("lista<", 0) == 0 && tipo.back() == '>')
-            return tipoAnotadoValidoBR(tipo.substr(6, tipo.size() - 7));
+        if (tipo.rfind("mapa<", 0) == 0 && tipo.back() == '>') {
+            const auto partes = dividirTipoCompostoBR(tipo.substr(5, tipo.size() - 6), ',');
+            if (partes.size() != 2 || !tipoAnotadoValidoBR(partes[1])) return false;
+            std::function<bool(const std::string&)> chaveValida =
+                [&](const std::string& chaveOriginal) -> bool {
+                    const std::string chave = normalizarTipoNativoBR(chaveOriginal);
+                    const auto alternativasChave = dividirTipoCompostoBR(chave, '|');
+                    if (alternativasChave.size() > 1) {
+                        for (const auto& alternativa : alternativasChave)
+                            if (!chaveValida(alternativa)) return false;
+                        return true;
+                    }
+                    static const std::set<std::string> chavesPermitidas = {
+                        "qualquer", "inteiro", "inteiro8", "inteiro16", "inteiro32", "inteiro64",
+                        "natural8", "natural16", "natural32", "natural64",
+                        "decimal", "texto", "booleano"
+                    };
+                    return chavesPermitidas.count(chave) || ehVariavelGenericaBR(chave);
+                };
+            return chaveValida(partes[0]);
+        }
+        for (const auto& prefixo : std::vector<std::string>{"lista<", "tupla<", "conjunto<"}) {
+            if (tipo.rfind(prefixo, 0) == 0 && tipo.back() == '>')
+                return tipoAnotadoValidoBR(tipo.substr(prefixo.size(), tipo.size() - prefixo.size() - 1));
+        }
         if (tipo.rfind("registro{", 0) == 0 && tipo.back() == '}') {
             auto campos = dividirTipoCompostoBR(tipo.substr(9, tipo.size() - 10), ',');
             for (const auto& campo : campos) {
@@ -2109,7 +2520,56 @@ class AnalisadorSemanticoBR {
         return false;
     }
 
-    std::string inferirRetornoMetodoBR(const std::string& tipo, const std::string& metodo) const {
+    bool tipoContemVariavelGenericaBR(const std::string& tipoOriginal) const {
+        const std::string tipo = normalizarTipoNativoBR(tipoOriginal);
+        if (ehVariavelGenericaBR(tipo)) return true;
+        const auto alternativas = dividirTipoCompostoBR(tipo, '|');
+        if (alternativas.size() > 1) {
+            for (const auto& alternativa : alternativas)
+                if (tipoContemVariavelGenericaBR(alternativa)) return true;
+            return false;
+        }
+        if (!tipo.empty() && tipo.back() == '?')
+            return tipoContemVariavelGenericaBR(tipo.substr(0, tipo.size() - 1));
+        if (tipo.rfind("mapa<", 0) == 0 && tipo.back() == '>') {
+            const auto partes = dividirTipoCompostoBR(tipo.substr(5, tipo.size() - 6), ',');
+            return partes.size() == 2 &&
+                (tipoContemVariavelGenericaBR(partes[0]) || tipoContemVariavelGenericaBR(partes[1]));
+        }
+        for (const auto& prefixo : std::vector<std::string>{"lista<", "tupla<", "conjunto<"}) {
+            if (tipo.rfind(prefixo, 0) == 0 && tipo.back() == '>')
+                return tipoContemVariavelGenericaBR(
+                    tipo.substr(prefixo.size(), tipo.size() - prefixo.size() - 1));
+        }
+        if (tipo.rfind("registro{", 0) == 0 && tipo.back() == '}') {
+            const auto campos = dividirTipoCompostoBR(tipo.substr(9, tipo.size() - 10), ',');
+            for (const auto& campo : campos) {
+                const auto partes = dividirTipoCompostoBR(campo, ':');
+                if (partes.size() == 2 && tipoContemVariavelGenericaBR(partes[1]))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    std::string resolverRetornoContratoBR(const ContratoFuncaoSemanticoBR& contrato,
+        const std::vector<const NoAST*>& argumentos,
+        const std::map<std::string, std::string>& tipos) const {
+        if (contrato.tipoRetorno.empty()) return "qualquer";
+        std::map<std::string, std::string> bindings;
+        const size_t limite = std::min(argumentos.size(), contrato.tiposParametros.size());
+        for (size_t i = 0; i < limite; ++i) {
+            if (contrato.tiposParametros[i].empty()) continue;
+            const std::string recebido = inferirTipoExpressaoBR(argumentos[i], tipos);
+            if (!unificarTipoGenericoBR(contrato.tiposParametros[i], recebido, bindings))
+                return "qualquer";
+        }
+        return substituirTipoGenericoBR(contrato.tipoRetorno, bindings);
+    }
+
+    std::string inferirRetornoMetodoBR(const std::string& tipo, const std::string& metodo,
+        const std::vector<const NoAST*>& argumentos,
+        const std::map<std::string, std::string>& tipos) const {
         std::string atual = tipo;
         std::set<std::string> visitadas;
         while (!atual.empty() && visitadas.insert(atual).second) {
@@ -2117,7 +2577,7 @@ class AnalisadorSemanticoBR {
             if (classe == classesConhecidas.end()) return "qualquer";
             auto contrato = classe->second.contratosMetodos.find(metodo);
             if (contrato != classe->second.contratosMetodos.end() && !contrato->second.tipoRetorno.empty())
-                return contrato->second.tipoRetorno;
+                return resolverRetornoContratoBR(contrato->second, argumentos, tipos);
             auto legado = classe->second.metodos.find(metodo);
             if (legado != classe->second.metodos.end()) return "qualquer";
             if (classe->second.classeMae.empty()) break;
@@ -2155,7 +2615,10 @@ class AnalisadorSemanticoBR {
             case NO_NULO: return "nulo";
             case NO_IDENTIFICADOR: {
                 auto tipo = tipos.find(expressao->nome);
-                return tipo == tipos.end() ? "qualquer" : tipo->second;
+                if (tipo != tipos.end()) return tipo->second;
+                if (assinaturas.count(expressao->nome)) return "funcao";
+                if (modulosPorAlias.count(expressao->nome)) return "modulo";
+                return "qualquer";
             }
             case NO_LISTA_LITERAL: {
                 std::string elemento;
@@ -2181,42 +2644,170 @@ class AnalisadorSemanticoBR {
                 const std::string classe = inferirTipoInstancia(expressao);
                 if (!classe.empty()) return classe;
                 std::string nome = expressao->nome;
+                std::vector<const NoAST*> argumentos;
                 const NoAST* chamado = nullptr;
                 if (nome == "__parenteses__" && !expressao->filhos.empty()) {
                     chamado = expressao->filhos[0].get();
+                    for (size_t i = 1; i < expressao->filhos.size(); ++i)
+                        argumentos.push_back(expressao->filhos[i].get());
                     if (chamado && chamado->tipo == NO_IDENTIFICADOR) nome = chamado->nome;
                     else if (chamado && chamado->tipo == NO_ACESSO_PROPRIEDADE &&
                              !chamado->filhos.empty() && chamado->filhos[0]) {
                         const NoAST* receptor = chamado->filhos[0].get();
                         const std::string tipoReceptor = inferirTipoExpressaoBR(receptor, tipos);
                         if (buscarClasse(tipoReceptor)) {
-                            const std::string retornoMetodo = inferirRetornoMetodoBR(tipoReceptor, chamado->valTexto);
+                            const std::string retornoMetodo = inferirRetornoMetodoBR(
+                                tipoReceptor, chamado->valTexto, argumentos, tipos);
                             if (retornoMetodo != "qualquer") return retornoMetodo;
                         }
                         if (receptor->tipo == NO_IDENTIFICADOR) {
                             auto modulo = modulosPorAlias.find(receptor->nome);
                             if (modulo != modulosPorAlias.end()) {
                                 auto contrato = modulo->second.contratosFuncoes.find(chamado->valTexto);
-                                if (contrato != modulo->second.contratosFuncoes.end() &&
-                                    !contrato->second.tipoRetorno.empty()) return contrato->second.tipoRetorno;
+                                if (contrato != modulo->second.contratosFuncoes.end())
+                                    return resolverRetornoContratoBR(contrato->second, argumentos, tipos);
                             }
                         }
                     }
+                } else {
+                    for (const auto& argumento : expressao->filhos) argumentos.push_back(argumento.get());
                 }
-                auto retorno = retornosDeclarados.find(nome);
-                if (retorno != retornosDeclarados.end()) return retorno->second;
+                if (nome == "tupla" || nome == "criar_tupla" || nome == "para_tupla") {
+                    std::string elemento = "qualquer";
+                    if (argumentos.size() == 1) {
+                        const std::string origem = inferirTipoExpressaoBR(argumentos[0], tipos);
+                        if ((origem.rfind("lista<", 0) == 0 || origem.rfind("tupla<", 0) == 0) &&
+                            origem.back() == '>')
+                            elemento = origem.substr(6, origem.size() - 7);
+                        else if (origem.rfind("conjunto<", 0) == 0 && origem.back() == '>')
+                            elemento = origem.substr(9, origem.size() - 10);
+                        else if (nome == "para_tupla" && normalizarTipoNativoBR(origem).rfind("mapa<", 0) == 0) {
+                            const std::string mapaOrigem = normalizarTipoNativoBR(origem);
+                            const auto partes = dividirTipoCompostoBR(mapaOrigem.substr(5, mapaOrigem.size() - 6), ',');
+                            if (partes.size() == 2) elemento = partes[0];
+                        } else elemento = origem;
+                    } else if (!argumentos.empty()) {
+                        elemento = inferirTipoExpressaoBR(argumentos[0], tipos);
+                        for (size_t i = 1; i < argumentos.size(); ++i)
+                            if (inferirTipoExpressaoBR(argumentos[i], tipos) != elemento) {
+                                elemento = "qualquer";
+                                break;
+                            }
+                    }
+                    return "tupla<" + elemento + ">";
+                }
+                if (nome == "conjunto" || nome == "criar_conjunto" || nome == "para_conjunto") {
+                    std::string elemento = "qualquer";
+                    if (argumentos.size() == 1) {
+                        const std::string origem = inferirTipoExpressaoBR(argumentos[0], tipos);
+                        if ((origem.rfind("lista<", 0) == 0 || origem.rfind("tupla<", 0) == 0) &&
+                            origem.back() == '>')
+                            elemento = origem.substr(6, origem.size() - 7);
+                        else if (origem.rfind("conjunto<", 0) == 0 && origem.back() == '>')
+                            elemento = origem.substr(9, origem.size() - 10);
+                        else if (normalizarTipoNativoBR(origem).rfind("mapa<", 0) == 0) {
+                            const std::string mapaOrigem = normalizarTipoNativoBR(origem);
+                            const auto partes = dividirTipoCompostoBR(mapaOrigem.substr(5, mapaOrigem.size() - 6), ',');
+                            if (partes.size() == 2) elemento = partes[0];
+                        } else elemento = origem;
+                    } else if (!argumentos.empty()) {
+                        elemento = inferirTipoExpressaoBR(argumentos[0], tipos);
+                        for (size_t i = 1; i < argumentos.size(); ++i)
+                            if (inferirTipoExpressaoBR(argumentos[i], tipos) != elemento) {
+                                elemento = "qualquer";
+                                break;
+                            }
+                    }
+                    return "conjunto<" + elemento + ">";
+                }
+                if (nome == "para_lista" && argumentos.size() == 1) {
+                    const std::string origem = inferirTipoExpressaoBR(argumentos[0], tipos);
+                    if (origem.rfind("tupla<", 0) == 0) return "lista<" + origem.substr(6, origem.size() - 7) + ">";
+                    if (origem.rfind("conjunto<", 0) == 0) return "lista<" + origem.substr(9, origem.size() - 10) + ">";
+                    const std::string mapaOrigem = normalizarTipoNativoBR(origem);
+                    if (mapaOrigem.rfind("mapa<", 0) == 0 && mapaOrigem.back() == '>') {
+                        const auto partes = dividirTipoCompostoBR(mapaOrigem.substr(5, mapaOrigem.size() - 6), ',');
+                        if (partes.size() == 2) return "lista<" + partes[0] + ">";
+                    }
+                }
+                if (nome == "para_tupla" && argumentos.size() == 1) {
+                    const std::string origem = normalizarTipoNativoBR(
+                        inferirTipoExpressaoBR(argumentos[0], tipos));
+                    if (origem.rfind("mapa<", 0) == 0 && origem.back() == '>') {
+                        const auto partes = dividirTipoCompostoBR(origem.substr(5, origem.size() - 6), ',');
+                        if (partes.size() == 2) return "tupla<" + partes[0] + ">";
+                    }
+                }
+                if (nome == "mapa" || nome == "criar_mapa") {
+                    std::string tipoChave = "qualquer", tipoValor = "qualquer";
+                    if (argumentos.size() >= 2 && argumentos.size() % 2 == 0) {
+                        tipoChave = inferirTipoExpressaoBR(argumentos[0], tipos);
+                        tipoValor = inferirTipoExpressaoBR(argumentos[1], tipos);
+                        for (size_t i = 2; i + 1 < argumentos.size(); i += 2) {
+                            tipoChave = unirTiposBR(tipoChave,
+                                inferirTipoExpressaoBR(argumentos[i], tipos));
+                            tipoValor = unirTiposBR(tipoValor,
+                                inferirTipoExpressaoBR(argumentos[i + 1], tipos));
+                        }
+                    }
+                    return "mapa<" + tipoChave + "," + tipoValor + ">";
+                }
+                if (nome == "para_mapa" && argumentos.size() == 1)
+                    return "mapa<texto,qualquer>";
                 auto assinatura = assinaturas.find(nome);
-                return assinatura != assinaturas.end() && !assinatura->second.tipoRetorno.empty()
-                    ? assinatura->second.tipoRetorno : "qualquer";
+                if (assinatura != assinaturas.end())
+                    return resolverRetornoContratoBR(assinatura->second, argumentos, tipos);
+                auto retorno = retornosDeclarados.find(nome);
+                return retorno != retornosDeclarados.end() ? retorno->second : "qualquer";
             }
             case NO_CHAMADA_METODO: {
                 if (expressao->filhos.empty() || !expressao->filhos[0]) return "qualquer";
                 const std::string tipoReceptor = inferirTipoExpressaoBR(expressao->filhos[0].get(), tipos);
-                return inferirRetornoMetodoBR(tipoReceptor, expressao->nome);
+                std::vector<const NoAST*> argumentos;
+                for (size_t i = 1; i < expressao->filhos.size(); ++i)
+                    argumentos.push_back(expressao->filhos[i].get());
+                if (tipoReceptor.rfind("tupla<", 0) == 0 || tipoReceptor == "tupla") {
+                    const std::string elemento = tipoReceptor.rfind("tupla<", 0) == 0
+                        ? tipoReceptor.substr(6, tipoReceptor.size() - 7) : "qualquer";
+                    if (expressao->nome == "tamanho" || expressao->nome == "comprimento") return "inteiro";
+                    if (expressao->nome == "obter" && argumentos.size() == 1) return elemento;
+                    if (expressao->nome == "para_lista") return "lista<" + elemento + ">";
+                }
+                if (tipoReceptor.rfind("conjunto<", 0) == 0 || tipoReceptor == "conjunto") {
+                    const std::string elemento = tipoReceptor.rfind("conjunto<", 0) == 0
+                        ? tipoReceptor.substr(9, tipoReceptor.size() - 10) : "qualquer";
+                    if (expressao->nome == "tamanho" || expressao->nome == "comprimento") return "inteiro";
+                    if (expressao->nome == "contem" || expressao->nome == "remover") return "booleano";
+                    if (expressao->nome == "adicionar" || expressao->nome == "uniao" ||
+                        expressao->nome == "intersecao" || expressao->nome == "diferenca")
+                        return "conjunto<" + elemento + ">";
+                    if (expressao->nome == "para_lista") return "lista<" + elemento + ">";
+                }
+                const std::string mapaNormalizado = normalizarTipoNativoBR(tipoReceptor);
+                if (mapaNormalizado.rfind("mapa<", 0) == 0 && mapaNormalizado.back() == '>') {
+                    const auto partes = dividirTipoCompostoBR(mapaNormalizado.substr(5, mapaNormalizado.size() - 6), ',');
+                    if (partes.size() == 2) {
+                        const std::string chave = partes[0], valor = partes[1];
+                        if (expressao->nome == "tamanho" || expressao->nome == "comprimento") return "inteiro";
+                        if (expressao->nome == "vazio") return "booleano";
+                        if (expressao->nome == "obter" && argumentos.size() == 1) return valor;
+                        if (expressao->nome == "definir" && argumentos.size() == 2) return valor;
+                        if (expressao->nome == "remover" || expressao->nome == "contem") return "booleano";
+                        if (expressao->nome == "chaves") return "lista<" + chave + ">";
+                        if (expressao->nome == "valores") return "lista<" + valor + ">";
+                        if (expressao->nome == "entradas") return "lista<tupla<qualquer>>";
+                        if (expressao->nome == "limpar") return mapaNormalizado;
+                    }
+                }
+                return inferirRetornoMetodoBR(tipoReceptor, expressao->nome, argumentos, tipos);
             }
             case NO_ACESSO_PROPRIEDADE: {
                 if (expressao->filhos.empty() || !expressao->filhos[0]) return "qualquer";
                 const std::string tipoReceptor = inferirTipoExpressaoBR(expressao->filhos[0].get(), tipos);
+                const std::string mapaNormalizado = normalizarTipoNativoBR(tipoReceptor);
+                if (mapaNormalizado.rfind("mapa<", 0) == 0 &&
+                    (expressao->valTexto == "tamanho" || expressao->valTexto == "comprimento")) return "inteiro";
+                if (mapaNormalizado.rfind("mapa<", 0) == 0 && expressao->valTexto == "vazio") return "booleano";
                 return inferirPropriedadeClasseBR(tipoReceptor, expressao->valTexto);
             }
             case NO_OPERACAO_UNARIA:
@@ -2239,6 +2830,11 @@ class AnalisadorSemanticoBR {
                 const std::string base = inferirTipoExpressaoBR(expressao->filhos[0].get(), tipos);
                 if (base.rfind("lista<", 0) == 0 && base.back() == '>')
                     return base.substr(6, base.size() - 7);
+                const std::string mapaNormalizado = normalizarTipoNativoBR(base);
+                if (mapaNormalizado.rfind("mapa<", 0) == 0 && mapaNormalizado.back() == '>') {
+                    const auto partes = dividirTipoCompostoBR(mapaNormalizado.substr(5, mapaNormalizado.size() - 6), ',');
+                    if (partes.size() == 2) return partes[1];
+                }
                 return "qualquer";
             }
             default: return "qualquer";
@@ -2265,12 +2861,14 @@ class AnalisadorSemanticoBR {
                             std::map<std::string, std::string>& tipos,
                             const std::string& classeAtual) {
         if (!bloco) return;
+        const auto declaracoesAnteriores = tiposDeclarados;
         if (bloco->tipo == NO_BLOCO) {
             for (const auto& comando : bloco->filhos)
                 if (comando) analisarNo(comando.get(), bloqueados, tipos, classeAtual);
         } else {
             analisarNo(bloco, bloqueados, tipos, classeAtual);
         }
+        tiposDeclarados = declaracoesAnteriores;
     }
 
     void atualizarTipoAposEscrita(const NoAST* no,
@@ -2280,6 +2878,16 @@ class AnalisadorSemanticoBR {
         if (no->nome.empty() || no->nome == "__propriedade__" || no->nome == "__indice__")
             return;
         const NoAST* valor = no->filhos.empty() ? nullptr : no->filhos[0].get();
+        if ((no->tipo == NO_DECLARACAO || no->tipo == NO_CONSTANTE) &&
+            !no->operador.empty()) {
+            tipos[no->nome] = normalizarTipoNativoBR(no->operador);
+            return;
+        }
+        auto declarado = tiposDeclarados.find(no->nome);
+        if (declarado != tiposDeclarados.end()) {
+            tipos[no->nome] = normalizarTipoNativoBR(declarado->second);
+            return;
+        }
         const std::string tipo = inferirTipoExpressaoBR(valor, tipos);
         if (tipo.empty() || tipo == "qualquer") tipos.erase(no->nome);
         else tipos[no->nome] = tipo;
@@ -2371,15 +2979,149 @@ class AnalisadorSemanticoBR {
         return classe == classesConhecidas.end() ? nullptr : &classe->second;
     }
 
+    bool tipoImplementaContratoBR(const std::string& contratoEsperado,
+                                  const std::string& tipoRecebido) const {
+        auto contrato = classesConhecidas.find(contratoEsperado);
+        if (contrato == classesConhecidas.end() || !contrato->second.ehContrato) return false;
+        std::string atual = tipoRecebido;
+        std::set<std::string> visitadas;
+        while (!atual.empty() && visitadas.insert(atual).second) {
+            const auto* classe = buscarClasse(atual);
+            if (!classe) return false;
+            std::string escopo;
+            const auto separador = atual.rfind("::");
+            if (separador != std::string::npos) escopo = atual.substr(0, separador + 2);
+            for (const auto& nomeContrato : classe->contratosImplementados)
+                if (nomeContrato == contratoEsperado ||
+                    (!escopo.empty() && escopo + nomeContrato == contratoEsperado)) return true;
+            if (classe->classeMae.empty()) break;
+            atual = escopo.empty() ? classe->classeMae : escopo + classe->classeMae;
+        }
+        return false;
+    }
+
+    bool expressaoCompativelTipoBR(const std::string& esperadoOriginal,
+                                   const std::string& recebido,
+                                   const NoAST* expressao,
+                                   const std::map<std::string, std::string>& tipos) const {
+        const std::string esperado = normalizarTipoNativoBR(
+            esperadoOriginal.empty() ? "qualquer" : esperadoOriginal);
+        const std::string tipoNumericoRestrito = esperado;
+        long double minimo = 0.0L;
+        long double maximo = 0.0L;
+        bool possuiFaixaInteira = true;
+        const long double limiteInt64 = static_cast<long double>(std::numeric_limits<int64_t>::max());
+        switch (tipoNumericoRestrito == "inteiro8" ? 1 :
+                tipoNumericoRestrito == "inteiro16" ? 2 :
+                tipoNumericoRestrito == "inteiro32" ? 3 :
+                tipoNumericoRestrito == "inteiro64" ? 4 :
+                tipoNumericoRestrito == "natural8" ? 5 :
+                tipoNumericoRestrito == "natural16" ? 6 :
+                tipoNumericoRestrito == "natural32" ? 7 :
+                tipoNumericoRestrito == "natural64" ? 8 : 0) {
+            case 1: minimo = -128.0L; maximo = 127.0L; break;
+            case 2: minimo = -32768.0L; maximo = 32767.0L; break;
+            case 3: minimo = -2147483648.0L; maximo = 2147483647.0L; break;
+            case 4: minimo = static_cast<long double>(std::numeric_limits<int64_t>::min());
+                    maximo = limiteInt64; break;
+            case 5: minimo = 0.0L; maximo = 255.0L; break;
+            case 6: minimo = 0.0L; maximo = 65535.0L; break;
+            case 7: minimo = 0.0L; maximo = 4294967295.0L; break;
+            case 8: minimo = 0.0L; maximo = limiteInt64; break;
+            default: possuiFaixaInteira = false; break;
+        }
+        if (possuiFaixaInteira) {
+            if (recebido == "qualquer" ||
+                normalizarTipoNativoBR(recebido) == tipoNumericoRestrito) return true;
+            if (recebido != "inteiro" || !expressao) return false;
+
+            long double valor = 0.0L;
+            bool literalConhecido = false;
+            if (expressao->tipo == NO_NUMERO_INT) {
+                valor = static_cast<long double>(expressao->valInteiro);
+                literalConhecido = true;
+            } else if (expressao->tipo == NO_OPERACAO_UNARIA &&
+                       expressao->operador == "-" && !expressao->filhos.empty() &&
+                       expressao->filhos[0] && expressao->filhos[0]->tipo == NO_NUMERO_INT) {
+                valor = -static_cast<long double>(expressao->filhos[0]->valInteiro);
+                literalConhecido = true;
+            } else if (expressao->tipo == NO_IDENTIFICADOR) {
+                auto conhecido = tipos.find(expressao->nome);
+                return conhecido != tipos.end() &&
+                       normalizarTipoNativoBR(conhecido->second) == tipoNumericoRestrito;
+            }
+            return literalConhecido && valor >= minimo && valor <= maximo;
+        }
+        if (esperado != "caractere" &&
+            tipoCompativelComContratosBR(esperado, recebido)) return true;
+        const auto alternativas = dividirTipoCompostoBR(esperado, '|');
+        if (alternativas.size() > 1) {
+            for (const auto& alternativa : alternativas)
+                if (expressaoCompativelTipoBR(alternativa, recebido, expressao, tipos)) return true;
+            return false;
+        }
+        if (!esperado.empty() && esperado.back() == '?')
+            return recebido == "nulo" || expressaoCompativelTipoBR(
+                esperado.substr(0, esperado.size() - 1), recebido, expressao, tipos);
+        if (esperado == "caractere") {
+            if (recebido == "caractere") return true;
+            if (expressao && expressao->tipo == NO_TEXTO_LITERAL)
+                return quantidadeGrafemasUTF8BR(expressao->valTexto, expressao->linha) == 1;
+            if (expressao && expressao->tipo == NO_IDENTIFICADOR) {
+                auto tipo = tipos.find(expressao->nome);
+                return tipo != tipos.end() && tipo->second == "caractere";
+            }
+            return false;
+        }
+        return tipoCompativelComContratosBR(esperado, recebido);
+    }
+
+    bool tipoCompativelComContratosBR(const std::string& esperadoOriginal,
+                                      const std::string& recebidoOriginal) const {
+        const std::string esperado = normalizarTipoNativoBR(esperadoOriginal);
+        const std::string recebido = normalizarTipoNativoBR(recebidoOriginal);
+        if (tipoCompativelBR(esperado, recebido)) return true;
+        if (esperado == "instancia") {
+            auto classe = classesConhecidas.find(recebido);
+            if (classe != classesConhecidas.end() && !classe->second.ehContrato) return true;
+        }
+        const auto alternativasEsperadas = dividirTipoCompostoBR(esperado, '|');
+        const auto alternativasRecebidas = dividirTipoCompostoBR(recebido, '|');
+        if (alternativasEsperadas.size() > 1) {
+            for (const auto& alternativaRecebida : alternativasRecebidas) {
+                bool compativel = false;
+                for (const auto& alternativaEsperada : alternativasEsperadas)
+                    if (tipoCompativelComContratosBR(alternativaEsperada, alternativaRecebida)) {
+                        compativel = true;
+                        break;
+                    }
+                if (!compativel) return false;
+            }
+            return true;
+        }
+        if (alternativasRecebidas.size() > 1) {
+            for (const auto& alternativaRecebida : alternativasRecebidas)
+                if (!tipoCompativelComContratosBR(esperado, alternativaRecebida)) return false;
+            return true;
+        }
+        if (!esperado.empty() && esperado.back() == '?')
+            return recebido == "nulo" || tipoCompativelComContratosBR(
+                esperado.substr(0, esperado.size() - 1), recebido);
+        return tipoImplementaContratoBR(esperado, recebido);
+    }
+
     void validarArgumentosContratadosBR(const NoAST* chamada, const std::string& nome,
         const ContratoFuncaoSemanticoBR& contrato, const std::vector<const NoAST*>& argumentos,
         const std::map<std::string, std::string>& tipos) {
         const size_t limite = std::min(argumentos.size(), contrato.tiposParametros.size());
+        std::map<std::string, std::string> bindings;
         for (size_t i = 0; i < limite; ++i) {
             const std::string& esperado = contrato.tiposParametros[i];
             if (esperado.empty()) continue;
             const std::string recebido = inferirTipoExpressaoBR(argumentos[i], tipos);
-            if (!tipoCompativelBR(esperado, recebido))
+            if (!unificarTipoGenericoBR(esperado, recebido, bindings) &&
+                (tipoContemVariavelGenericaBR(esperado) ||
+                 !expressaoCompativelTipoBR(esperado, recebido, argumentos[i], tipos)))
                 erros.push_back("Erro semântico [Linha " + std::to_string(argumentos[i] ? argumentos[i]->linha : chamada->linha) +
                     ", Coluna " + std::to_string(argumentos[i] ? argumentos[i]->coluna : chamada->coluna) +
                     "]: argumento " + std::to_string(i + 1) + " de '" + nome +
@@ -2531,6 +3273,13 @@ class AnalisadorSemanticoBR {
 
     void validarDeclaracoesRec(const NoAST* no) {
         if (!no) return;
+        if ((no->tipo == NO_DECLARACAO || no->tipo == NO_CONSTANTE) &&
+            !no->operador.empty() && !tipoAnotadoValidoBR(no->operador)) {
+            erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                ", Coluna " + std::to_string(no->coluna) +
+                "]: tipo de variável desconhecido '" + no->operador +
+                "' em '" + no->nome + "'");
+        }
         if (no->tipo == NO_FUNCAO || no->tipo == NO_TAREFA) {
             validarParametros(no);
             if (!no->valTexto.empty() && !tipoAnotadoValidoBR(no->valTexto))
@@ -2538,6 +3287,18 @@ class AnalisadorSemanticoBR {
                     ", Coluna " + std::to_string(no->coluna) +
                     "]: tipo de retorno desconhecido '" + no->valTexto +
                     "' em '" + no->nome + "'");
+        }
+        if (no->tipo == NO_CONTRATO) {
+            std::set<std::string> metodos;
+            for (const auto& membro : no->filhos) {
+                if (!membro || membro->tipo != NO_FUNCAO) continue;
+                validarParametros(membro.get());
+                if (!metodos.insert(membro->nome).second)
+                    erros.push_back("Erro semântico [Linha " + std::to_string(membro->linha) +
+                        ", Coluna " + std::to_string(membro->coluna) +
+                        "]: método duplicado '" + membro->nome +
+                        "' no contrato '" + no->nome + "'");
+            }
         }
         if (no->tipo == NO_CLASSE) {
             std::set<std::string> metodos;
@@ -2581,6 +3342,12 @@ class AnalisadorSemanticoBR {
 
         auto classe = classesConhecidas.find(nome);
         if (classe != classesConhecidas.end()) {
+            if (classe->second.ehContrato) {
+                erros.push_back("Erro semântico [Linha " + std::to_string(chamada->linha) +
+                    ", Coluna " + std::to_string(chamada->coluna) +
+                    "]: contrato '" + nome + "' é uma interface de compilação e não pode ser instanciado");
+                return;
+            }
             auto construtor = classe->second.metodos.find("construtor");
             if (construtor != classe->second.metodos.end() &&
                 construtor->second != quantidade) {
@@ -2605,6 +3372,82 @@ class AnalisadorSemanticoBR {
         }
     }
 
+    void validarImplementacoesContratosBR(const NoAST* programa) {
+        if (!programa) return;
+        for (const auto& declaracao : programa->filhos) {
+            if (!declaracao || declaracao->tipo != NO_CLASSE) continue;
+            std::set<std::string> contratosVistos;
+            for (const auto& nomeContrato : dividirTipoCompostoBR(declaracao->operador, ',')) {
+                if (nomeContrato.empty()) continue;
+                if (!contratosVistos.insert(nomeContrato).second) {
+                    erros.push_back("Erro semântico [Linha " + std::to_string(declaracao->linha) +
+                        ", Coluna " + std::to_string(declaracao->coluna) +
+                        "]: contrato '" + nomeContrato + "' repetido na classe '" + declaracao->nome + "'");
+                    continue;
+                }
+                auto contrato = classesConhecidas.find(nomeContrato);
+                if (contrato == classesConhecidas.end() || !contrato->second.ehContrato) {
+                    erros.push_back("Erro semântico [Linha " + std::to_string(declaracao->linha) +
+                        ", Coluna " + std::to_string(declaracao->coluna) +
+                        "]: contrato '" + nomeContrato + "' não declarado ou não é um contrato");
+                    continue;
+                }
+                for (const auto& requisito : contrato->second.contratosMetodos) {
+                    const ContratoFuncaoSemanticoBR* implementacao = nullptr;
+                    std::string classeAtual = declaracao->nome;
+                    std::set<std::string> classesVisitadas;
+                    while (!classeAtual.empty() && classesVisitadas.insert(classeAtual).second) {
+                        auto classe = classesConhecidas.find(classeAtual);
+                        if (classe == classesConhecidas.end() || classe->second.ehContrato) break;
+                        auto metodo = classe->second.contratosMetodos.find(requisito.first);
+                        if (metodo != classe->second.contratosMetodos.end()) {
+                            implementacao = &metodo->second;
+                            break;
+                        }
+                        if (classe->second.classeMae.empty()) break;
+                        const auto separador = classeAtual.rfind("::");
+                        classeAtual = separador == std::string::npos
+                            ? classe->second.classeMae
+                            : classeAtual.substr(0, separador + 2) + classe->second.classeMae;
+                    }
+                    if (!implementacao) {
+                        erros.push_back("Erro semântico [Linha " + std::to_string(declaracao->linha) +
+                            ", Coluna " + std::to_string(declaracao->coluna) +
+                            "]: classe '" + declaracao->nome + "' não implementa o método obrigatório '" +
+                            requisito.first + "' do contrato '" + nomeContrato + "'");
+                        continue;
+                    }
+                    const auto& esperado = requisito.second;
+                    if (implementacao->aridade != esperado.aridade) {
+                        erros.push_back("Erro semântico [Linha " + std::to_string(implementacao->linha) +
+                            ", Coluna " + std::to_string(implementacao->coluna) +
+                            "]: método '" + requisito.first + "' da classe '" + declaracao->nome +
+                            "' deve receber " + std::to_string(esperado.aridade) +
+                            " argumento(s) conforme o contrato '" + nomeContrato + "'");
+                        continue;
+                    }
+                    for (size_t i = 0; i < esperado.tiposParametros.size(); ++i) {
+                        if (!esperado.tiposParametros[i].empty() &&
+                            esperado.tiposParametros[i] != implementacao->tiposParametros[i]) {
+                            erros.push_back("Erro semântico [Linha " + std::to_string(implementacao->linha) +
+                                ", Coluna " + std::to_string(implementacao->coluna) +
+                                "]: parâmetro " + std::to_string(i + 1) + " do método '" + requisito.first +
+                                "' deve ter tipo '" + esperado.tiposParametros[i] +
+                                "' conforme o contrato '" + nomeContrato + "'");
+                        }
+                    }
+                    if (!esperado.tipoRetorno.empty() &&
+                        esperado.tipoRetorno != implementacao->tipoRetorno) {
+                        erros.push_back("Erro semântico [Linha " + std::to_string(implementacao->linha) +
+                            ", Coluna " + std::to_string(implementacao->coluna) +
+                            "]: retorno do método '" + requisito.first + "' deve ser '" +
+                            esperado.tipoRetorno + "' conforme o contrato '" + nomeContrato + "'");
+                    }
+                }
+            }
+        }
+    }
+
     std::string inferirRetornoFuncao(const NoAST* funcao) const {
         if (!funcao || (funcao->tipo != NO_FUNCAO && funcao->tipo != NO_TAREFA))
             return {};
@@ -2612,6 +3455,36 @@ class AnalisadorSemanticoBR {
         for (const auto& item : funcao->propriedades)
             if (item.second) comandos.push_back(item.second.get());
         if (!blocoSempreRetornaBR(comandos)) return {};
+
+        auto tiposLocais = tiposGlobais;
+        for (const auto& parametro : funcao->filhos) {
+            if (!parametro || parametro->tipo != NO_IDENTIFICADOR) continue;
+            tiposLocais.erase(parametro->nome);
+            if (!parametro->operador.empty()) tiposLocais[parametro->nome] = parametro->operador;
+        }
+        std::set<std::string> ambiguos;
+        // Apenas escritas sequenciais e simples entram na inferência. Escritas
+        // em ramos/laços não estabelecem um tipo garantido para todos os retornos.
+        for (const auto& comando : comandos) {
+            if (!comando || (comando->tipo != NO_DECLARACAO && comando->tipo != NO_CONSTANTE &&
+                             comando->tipo != NO_ATRIBUICAO) || comando->nome.empty() ||
+                comando->nome == "__propriedade__" || comando->nome == "__indice__" ||
+                comando->filhos.empty()) continue;
+            if (ambiguos.count(comando->nome)) continue;
+            const std::string recebido = inferirTipoExpressaoBR(comando->filhos[0].get(), tiposLocais);
+            const std::string tipoDeclarado = comando->operador.empty()
+                ? recebido : normalizarTipoNativoBR(comando->operador);
+            auto existente = tiposLocais.find(comando->nome);
+            if (recebido == "qualquer" && comando->operador.empty()) {
+                tiposLocais.erase(comando->nome);
+                ambiguos.insert(comando->nome);
+            } else if (existente == tiposLocais.end()) {
+                tiposLocais[comando->nome] = tipoDeclarado;
+            } else if (existente->second != tipoDeclarado) {
+                tiposLocais.erase(existente);
+                ambiguos.insert(comando->nome);
+            }
+        }
 
         std::vector<const NoAST*> retornos;
         for (const auto& item : funcao->propriedades)
@@ -2621,10 +3494,9 @@ class AnalisadorSemanticoBR {
         std::string tipoComum;
         for (const NoAST* retorno : retornos) {
             if (!retorno || retorno->filhos.size() != 1) return {};
-            const std::string tipo = inferirTipoInstancia(retorno->filhos[0].get());
-            if (tipo.empty()) return {};
-            if (tipoComum.empty()) tipoComum = tipo;
-            else if (tipoComum != tipo) return {};
+            const std::string tipo = inferirTipoExpressaoBR(retorno->filhos[0].get(), tiposLocais);
+            if (tipo.empty() || tipo == "qualquer") return {};
+            tipoComum = unirTiposBR(tipoComum, tipo);
         }
         return tipoComum;
     }
@@ -2642,6 +3514,7 @@ public:
         modulosPorAlias = modulosImportados;
         classesConhecidas = classesImportadas;
         tiposGlobais.clear();
+        tiposDeclarados.clear();
         retornosFuncoes = retornosImportados;
         retornosDeclarados.clear();
         retornoDeclaradoAtual.clear();
@@ -2687,15 +3560,31 @@ public:
                     assinaturas[item->nome] = assinatura;
                     if (!item->valTexto.empty()) retornosDeclarados[item->nome] = item->valTexto;
                 }
+            } else if (item->tipo == NO_CONTRATO) {
+                if (!classesVistas.insert(item->nome).second) {
+                    erros.push_back("Erro semântico [Linha " + std::to_string(item->linha) +
+                        ", Coluna " + std::to_string(item->coluna) +
+                        "]: declaração de classe/contrato duplicada '" + item->nome + "'");
+                    continue;
+                }
+                MetadadosClasseSemanticosBR metadados;
+                metadados.ehContrato = true;
+                for (const auto& membro : item->filhos) {
+                    if (!membro || membro->tipo != NO_FUNCAO) continue;
+                    metadados.metodos[membro->nome] = membro->filhos.size();
+                    metadados.contratosMetodos[membro->nome] = contratoDeFuncaoBR(membro.get());
+                }
+                classesConhecidas[item->nome] = std::move(metadados);
             } else if (item->tipo == NO_CLASSE) {
                 if (!classesVistas.insert(item->nome).second) {
                     erros.push_back("Erro semântico [Linha " + std::to_string(item->linha) +
                         ", Coluna " + std::to_string(item->coluna) +
-                        "]: classe duplicada '" + item->nome + "'");
+                        "]: declaração de classe/contrato duplicada '" + item->nome + "'");
                     continue;
                 }
                 MetadadosClasseSemanticosBR metadados;
                 metadados.classeMae = item->valTexto;
+                metadados.contratosImplementados = dividirTipoCompostoBR(item->operador, ',');
                 for (const auto& membro : item->filhos) {
                     if (!membro || (membro->tipo != NO_FUNCAO && membro->tipo != NO_TAREFA))
                         continue;
@@ -2716,6 +3605,8 @@ public:
             }
         }
 
+        validarImplementacoesContratosBR(programa);
+
         // Resolve retornos de fábricas locais em passes sucessivos, permitindo
         // que uma função retorne outra fábrica declarada adiante no arquivo.
         size_t quantidadeFuncoes = 0;
@@ -2725,11 +3616,13 @@ public:
         for (size_t passo = 0; passo <= quantidadeFuncoes; ++passo) {
             bool alterou = false;
             for (const auto& item : programa->filhos) {
-                if (!item || (item->tipo != NO_FUNCAO && item->tipo != NO_TAREFA) ||
-                    retornosFuncoes.count(item->nome)) continue;
+                if (!item || (item->tipo != NO_FUNCAO && item->tipo != NO_TAREFA)) continue;
+                auto assinatura = assinaturas.find(item->nome);
+                if (assinatura == assinaturas.end() || !assinatura->second.tipoRetorno.empty()) continue;
                 const std::string retorno = inferirRetornoFuncao(item.get());
                 if (!retorno.empty()) {
-                    retornosFuncoes[item->nome] = retorno;
+                    assinatura->second.tipoRetorno = retorno;
+                    if (classesConhecidas.count(retorno)) retornosFuncoes[item->nome] = retorno;
                     alterou = true;
                 }
             }
@@ -2740,7 +3633,7 @@ public:
         // funções chamadas depois da inicialização reconheçam globais tipadas.
         for (const auto& item : programa->filhos) {
             if (!item || item->tipo == NO_FUNCAO || item->tipo == NO_TAREFA ||
-                item->tipo == NO_CLASSE) continue;
+                item->tipo == NO_CLASSE || item->tipo == NO_CONTRATO) continue;
             calcularTiposFluxoNo(item.get(), tiposGlobais);
         }
 
@@ -2748,7 +3641,7 @@ public:
         std::set<std::string> globaisDinamicos;
         for (const auto& item : programa->filhos) {
             if (!item || item->tipo == NO_FUNCAO || item->tipo == NO_TAREFA ||
-                item->tipo == NO_CLASSE) continue;
+                item->tipo == NO_CLASSE || item->tipo == NO_CONTRATO) continue;
             if (ehDeclaracaoDeValor(item.get()) || item->tipo == NO_IMPORTAR)
                 coletarEscritas(item.get(), globaisDinamicos);
             else {
@@ -2770,11 +3663,40 @@ void AnalisadorSemanticoBR::analisarNo(
     const NoAST* no, const std::set<std::string>& bloqueados,
     std::map<std::string, std::string>& tipos, const std::string& classeAtual) {
     if (!no) return;
+    if (no->tipo == NO_BLOCO) {
+        analisarBlocoFluxo(no, bloqueados, tipos, classeAtual);
+        return;
+    }
+
+    if (no->tipo == NO_DECLARACAO || no->tipo == NO_CONSTANTE) {
+        if (!no->operador.empty() && !no->filhos.empty()) {
+            const std::string recebido = inferirTipoExpressaoBR(no->filhos[0].get(), tipos);
+            if (tipoAnotadoValidoBR(no->operador) &&
+                !expressaoCompativelTipoBR(no->operador, recebido, no->filhos[0].get(), tipos))
+                erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                    ", Coluna " + std::to_string(no->coluna) + "]: variável '" + no->nome +
+                    "' declara tipo '" + no->operador + "', mas recebe '" + recebido + "'");
+            tiposDeclarados[no->nome] = no->operador;
+        } else {
+            tiposDeclarados.erase(no->nome);
+        }
+    } else if (no->tipo == NO_ATRIBUICAO && !no->nome.empty() &&
+               no->nome != "__propriedade__" && no->nome != "__indice__" &&
+               !no->filhos.empty()) {
+        auto declarado = tiposDeclarados.find(no->nome);
+        if (declarado != tiposDeclarados.end()) {
+            const std::string recebido = inferirTipoExpressaoBR(no->filhos[0].get(), tipos);
+            if (!expressaoCompativelTipoBR(declarado->second, recebido, no->filhos[0].get(), tipos))
+                erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                    ", Coluna " + std::to_string(no->coluna) + "]: atribuição à variável '" +
+                    no->nome + "' espera '" + declarado->second + "', mas recebeu '" + recebido + "'");
+        }
+    }
 
     if (no->tipo == NO_DEVOLVA && !retornoDeclaradoAtual.empty()) {
         const NoAST* valorRetornado = no->filhos.empty() ? nullptr : no->filhos[0].get();
         const std::string tipoRecebido = inferirTipoExpressaoBR(valorRetornado, tipos);
-        if (!tipoCompativelBR(retornoDeclaradoAtual, tipoRecebido))
+        if (!expressaoCompativelTipoBR(retornoDeclaradoAtual, tipoRecebido, valorRetornado, tipos))
             erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
                 ", Coluna " + std::to_string(no->coluna) + "]: retorno de '" +
                 funcaoRetornoAtual + "' espera '" + retornoDeclaradoAtual +
@@ -2798,10 +3720,16 @@ void AnalisadorSemanticoBR::analisarNo(
         // Corpos de função partem dos tipos globais estáveis; variáveis locais
         // começam sem tipo e são inferidas na ordem real das instruções.
         auto tiposLocais = tiposGlobais;
-        for (const auto& nome : sombrasLocais) tiposLocais.erase(nome);
+        auto tiposDeclaradosAnteriores = tiposDeclarados;
+        for (const auto& nome : sombrasLocais) {
+            tiposLocais.erase(nome);
+            tiposDeclarados.erase(nome);
+        }
         for (const auto& parametro : no->filhos)
-            if (parametro && parametro->tipo == NO_IDENTIFICADOR && !parametro->operador.empty())
+            if (parametro && parametro->tipo == NO_IDENTIFICADOR && !parametro->operador.empty()) {
                 tiposLocais[parametro->nome] = parametro->operador;
+                tiposDeclarados[parametro->nome] = parametro->operador;
+            }
         if (!classeAtual.empty()) tiposLocais["isto"] = classeAtual;
 
         std::vector<const NoAST*> comandosFuncao;
@@ -2836,10 +3764,13 @@ void AnalisadorSemanticoBR::analisarNo(
         classesConhecidas.swap(classesAnteriores);
         retornosFuncoes.swap(retornosAnteriores);
         retornosDeclarados.swap(retornosDeclaradosAnteriores);
+        tiposDeclarados.swap(tiposDeclaradosAnteriores);
         retornoDeclaradoAtual = retornoAnterior;
         funcaoRetornoAtual = funcaoAnterior;
         return;
     }
+
+    if (no->tipo == NO_CONTRATO) return;
 
     if (no->tipo == NO_CLASSE) {
         for (const auto& membro : no->filhos)
@@ -2950,6 +3881,67 @@ void AnalisadorSemanticoBR::analisarNo(
                     std::vector<const NoAST*> argumentos;
                     for (size_t i = 1; i < no->filhos.size(); ++i) argumentos.push_back(no->filhos[i].get());
                     validarChamadaDePropriedade(no, chamado, argumentos, bloqueados, tipos);
+                    if (!chamado->filhos.empty() && chamado->filhos[0]) {
+                        const std::string receptor = normalizarTipoNativoBR(
+                            inferirTipoExpressaoBR(chamado->filhos[0].get(), tipos));
+                        const std::string metodo = chamado->valTexto;
+                        if (receptor.rfind("mapa<", 0) == 0 && receptor.back() == '>') {
+                            const auto tiposMapa = dividirTipoCompostoBR(receptor.substr(5, receptor.size() - 6), ',');
+                            if (tiposMapa.size() == 2) {
+                                const std::string tipoChave = tiposMapa[0], tipoValor = tiposMapa[1];
+                                if ((metodo == "obter" || metodo == "remover" || metodo == "contem") &&
+                                    argumentos.size() == 1) {
+                                    const std::string recebido = inferirTipoExpressaoBR(argumentos[0], tipos);
+                                    if (!expressaoCompativelTipoBR(tipoChave, recebido, argumentos[0], tipos))
+                                        erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                                            ", Coluna " + std::to_string(no->coluna) +
+                                            "]: mapa espera chave '" + tipoChave + "', mas recebeu '" + recebido + "'");
+                                }
+                                if (metodo == "definir" && argumentos.size() == 2) {
+                                    const std::string recebidoChave = inferirTipoExpressaoBR(argumentos[0], tipos);
+                                    const std::string recebidoValor = inferirTipoExpressaoBR(argumentos[1], tipos);
+                                    if (!expressaoCompativelTipoBR(tipoChave, recebidoChave, argumentos[0], tipos))
+                                        erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                                            ", Coluna " + std::to_string(no->coluna) + "]: chave do mapa espera '" +
+                                            tipoChave + "', mas recebeu '" + recebidoChave + "'");
+                                    if (!expressaoCompativelTipoBR(tipoValor, recebidoValor, argumentos[1], tipos))
+                                        erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                                            ", Coluna " + std::to_string(no->coluna) + "]: valor do mapa espera '" +
+                                            tipoValor + "', mas recebeu '" + recebidoValor + "'");
+                                }
+                            }
+                        }
+                        if (receptor.rfind("tupla<", 0) == 0 &&
+                            (metodo == "adicionar" || metodo == "adicione" ||
+                             metodo == "definir" || metodo == "inserir" ||
+                             metodo == "remover" || metodo == "limpar"))
+                            erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                                ", Coluna " + std::to_string(no->coluna) +
+                                "]: tuplas são imutáveis; método '" + metodo + "' não é permitido");
+                        if (receptor.rfind("conjunto<", 0) == 0) {
+                            const std::string elemento = receptor.substr(9, receptor.size() - 10);
+                            const bool metodoUnario = metodo == "adicionar" || metodo == "adicione" ||
+                                metodo == "remover" || metodo == "contem";
+                            if (metodoUnario && argumentos.size() == 1) {
+                                const std::string recebido = inferirTipoExpressaoBR(argumentos[0], tipos);
+                                if (!expressaoCompativelTipoBR(elemento, recebido, argumentos[0], tipos))
+                                    erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                                        ", Coluna " + std::to_string(no->coluna) +
+                                        "]: conjunto<" + elemento + "> não aceita elemento do tipo '" + recebido + "'");
+                            }
+                            if ((metodo == "uniao" || metodo == "intersecao" || metodo == "diferenca") &&
+                                argumentos.size() == 1) {
+                                const std::string recebido = normalizarTipoNativoBR(
+                                    inferirTipoExpressaoBR(argumentos[0], tipos));
+                                if (recebido.rfind("conjunto<", 0) != 0 ||
+                                    recebido.substr(9, recebido.size() - 10) != elemento)
+                                    erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                                        ", Coluna " + std::to_string(no->coluna) +
+                                        "]: operação entre conjuntos exige conjunto<" + elemento +
+                                        ">, mas recebeu '" + recebido + "'");
+                            }
+                        }
+                    }
                 }
             }
         } else {
@@ -2963,9 +3955,96 @@ void AnalisadorSemanticoBR::analisarNo(
             for (size_t i = 1; i < no->filhos.size(); ++i) argumentos.push_back(no->filhos[i].get());
             validarChamadaDeMetodo(no, no->filhos[0].get(), no->nome,
                 argumentos, bloqueados, tipos);
+
+            const std::string receptorOriginal = inferirTipoExpressaoBR(no->filhos[0].get(), tipos);
+            const std::string receptor = normalizarTipoNativoBR(receptorOriginal);
+            if (receptor.rfind("mapa<", 0) == 0 && receptor.back() == '>') {
+                const auto tiposMapa = dividirTipoCompostoBR(receptor.substr(5, receptor.size() - 6), ',');
+                if (tiposMapa.size() == 2) {
+                    const std::string tipoChave = tiposMapa[0], tipoValor = tiposMapa[1];
+                    if ((no->nome == "obter" || no->nome == "remover" || no->nome == "contem") &&
+                        argumentos.size() == 1) {
+                        const std::string recebido = inferirTipoExpressaoBR(argumentos[0], tipos);
+                        if (!expressaoCompativelTipoBR(tipoChave, recebido, argumentos[0], tipos))
+                            erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                                ", Coluna " + std::to_string(no->coluna) +
+                                "]: mapa espera chave '" + tipoChave + "', mas recebeu '" + recebido + "'");
+                    }
+                    if (no->nome == "definir" && argumentos.size() == 2) {
+                        const std::string recebidoChave = inferirTipoExpressaoBR(argumentos[0], tipos);
+                        const std::string recebidoValor = inferirTipoExpressaoBR(argumentos[1], tipos);
+                        if (!expressaoCompativelTipoBR(tipoChave, recebidoChave, argumentos[0], tipos))
+                            erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                                ", Coluna " + std::to_string(no->coluna) + "]: chave do mapa espera '" +
+                                tipoChave + "', mas recebeu '" + recebidoChave + "'");
+                        if (!expressaoCompativelTipoBR(tipoValor, recebidoValor, argumentos[1], tipos))
+                            erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                                ", Coluna " + std::to_string(no->coluna) + "]: valor do mapa espera '" +
+                                tipoValor + "', mas recebeu '" + recebidoValor + "'");
+                    }
+                }
+            }
+            if (receptor.rfind("tupla<", 0) == 0 &&
+                (no->nome == "adicionar" || no->nome == "adicione" ||
+                 no->nome == "definir" || no->nome == "inserir" ||
+                 no->nome == "remover" || no->nome == "limpar")) {
+                erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                    ", Coluna " + std::to_string(no->coluna) +
+                    "]: tuplas são imutáveis; método '" + no->nome + "' não é permitido");
+            }
+            if (receptor.rfind("conjunto<", 0) == 0) {
+                const std::string elemento = receptor.substr(9, receptor.size() - 10);
+                const bool metodoUnario = no->nome == "adicionar" || no->nome == "adicione" ||
+                    no->nome == "remover" || no->nome == "contem";
+                if (metodoUnario && argumentos.size() == 1) {
+                    const std::string recebido = inferirTipoExpressaoBR(argumentos[0], tipos);
+                    if (!expressaoCompativelTipoBR(elemento, recebido, argumentos[0], tipos))
+                        erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                            ", Coluna " + std::to_string(no->coluna) + "]: conjunto<" +
+                            elemento + "> não aceita elemento do tipo '" + recebido + "'");
+                }
+                const bool operacaoEntreConjuntos = no->nome == "uniao" ||
+                    no->nome == "intersecao" || no->nome == "diferenca";
+                if (operacaoEntreConjuntos && argumentos.size() == 1) {
+                    const std::string recebido = normalizarTipoNativoBR(
+                        inferirTipoExpressaoBR(argumentos[0], tipos));
+                    if (recebido.rfind("conjunto<", 0) != 0 ||
+                        recebido.substr(9, recebido.size() - 10) != elemento)
+                        erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                            ", Coluna " + std::to_string(no->coluna) +
+                            "]: operação entre conjuntos exige conjunto<" + elemento +
+                            ">, mas recebeu '" + recebido + "'");
+                }
+            }
         }
     } else if (no->tipo == NO_ACESSO_PROPRIEDADE) {
         validarAcessoPropriedade(no, bloqueados, tipos);
+    } else if (no->tipo == NO_ATRIBUICAO && no->nome == "__indice__" && no->filhos.size() >= 2) {
+        const NoAST* alvo = no->filhos[0].get();
+        if (alvo && alvo->tipo == NO_ACESSO_INDICE && !alvo->filhos.empty()) {
+            const std::string tipoReceptor = normalizarTipoNativoBR(
+                inferirTipoExpressaoBR(alvo->filhos[0].get(), tipos));
+            if (tipoReceptor.rfind("tupla<", 0) == 0)
+                erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                    ", Coluna " + std::to_string(no->coluna) +
+                    "]: tuplas são imutáveis; atribuição por índice não é permitida");
+            if (tipoReceptor.rfind("mapa<", 0) == 0 && tipoReceptor.back() == '>' &&
+                alvo->filhos.size() == 2 && no->filhos.size() >= 2) {
+                const auto partes = dividirTipoCompostoBR(tipoReceptor.substr(5, tipoReceptor.size() - 6), ',');
+                if (partes.size() == 2) {
+                    const std::string chaveRecebida = inferirTipoExpressaoBR(alvo->filhos[1].get(), tipos);
+                    const std::string valorRecebido = inferirTipoExpressaoBR(no->filhos[1].get(), tipos);
+                    if (!expressaoCompativelTipoBR(partes[0], chaveRecebida, alvo->filhos[1].get(), tipos))
+                        erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                            ", Coluna " + std::to_string(no->coluna) +
+                            "]: chave do mapa espera '" + partes[0] + "', mas recebeu '" + chaveRecebida + "'");
+                    if (!expressaoCompativelTipoBR(partes[1], valorRecebido, no->filhos[1].get(), tipos))
+                        erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
+                            ", Coluna " + std::to_string(no->coluna) +
+                            "]: valor do mapa espera '" + partes[1] + "', mas recebeu '" + valorRecebido + "'");
+                }
+            }
+        }
     } else if (no->tipo == NO_ATRIBUICAO && no->nome == "__propriedade__" && no->filhos.size() >= 2) {
         const NoAST* alvo = no->filhos[0].get();
         if (alvo && alvo->tipo == NO_ACESSO_PROPRIEDADE && !alvo->filhos.empty() && alvo->filhos[0]) {
@@ -2973,7 +4052,7 @@ void AnalisadorSemanticoBR::analisarNo(
             const std::string esperado = inferirPropriedadeClasseBR(tipoReceptor, alvo->valTexto);
             if (esperado != "qualquer") {
                 const std::string recebido = inferirTipoExpressaoBR(no->filhos[1].get(), tipos);
-                if (!tipoCompativelBR(esperado, recebido))
+                if (!tipoCompativelComContratosBR(esperado, recebido))
                     erros.push_back("Erro semântico [Linha " + std::to_string(no->linha) +
                         ", Coluna " + std::to_string(no->coluna) + "]: propriedade '" +
                         alvo->valTexto + "' espera '" + esperado + "', mas recebeu '" + recebido + "'");
@@ -3028,7 +4107,7 @@ private:
         {"objetivo", "objetivo"}, {"ia", "ia"},
         {"crie", "crie"}, {"especialidade", "especialidade"},
         {"importar", "importar"}, {"importe", "importe"},
-        {"classe", "classe"}, {"contrato", "contrato"},
+        {"classe", "classe"}, {"contrato", "contrato"}, {"implementa", "implementa"},
         {"constante", "constante"}, {"é", "é"}, {"e", "e"}, {"ou", "ou"},
         {"contém", "contém"},
         {"lista", "lista"}, {"registro", "registro"},
@@ -3287,7 +4366,7 @@ public:
                 avancar(); avancar();
                 tokens.push_back(Token(OPERADOR, op, l, col)); continue;
             }
-            if (c == '+' || c == '-' || c == '*' || c == '/' || c == '=' || c == '>' || c == '<' || c == '!' || c == '?') {
+            if (c == '+' || c == '-' || c == '*' || c == '/' || c == '=' || c == '>' || c == '<' || c == '!' || c == '?' || c == '|') {
                 std::string op; op += c; avancar();
                 tokens.push_back(Token(OPERADOR, op, l, col)); continue;
             }
@@ -3379,6 +4458,7 @@ private:
     std::string parseAnotacaoTipo();
     std::unique_ptr<NoAST> parseFuncao();
     std::unique_ptr<NoAST> parseClasse();
+    std::unique_ptr<NoAST> parseContrato();
     std::unique_ptr<NoAST> parseImportacao();
     std::unique_ptr<NoAST> parseImportacaoSeletiva();
     std::unique_ptr<NoAST> parseConstante();
@@ -3855,14 +4935,35 @@ std::unique_ptr<NoAST> ParserBR::parseBloco() {
 
 std::unique_ptr<NoAST> ParserBR::declaracao() {
     pularNovasLinhas();
-    if (atual().valor == "variavel") {
-        avancarToken();
-        const std::string nome = consumirNomeFlexivel("Esperava nome após 'variavel'").valor;
-        if (verificar(OPERADOR) && atual().valor == "=") avancarToken();
-        else if (verificarPalavra("é")) avancarToken();
-        else ErroSintaxe("Esperava '=' ou 'é' após o nome da variável");
+    const bool declaracaoCrie = atual().valor == "crie" &&
+        pos + 1 < tokens.size() && tokens[pos + 1].valor != "agente" &&
+        tokens[pos + 1].valor != "site" && tokens[pos + 1].valor != "janela";
+    if (atual().valor == "variavel" || atual().valor == "vari\u00e1vel" ||
+        atual().valor == "seja" || atual().valor == "defina" ||
+        atual().valor == "declare" || atual().valor == "declarar" ||
+        atual().valor == "var" || atual().valor == "let" ||
+        atual().valor == "definir" || atual().valor == "inicie" ||
+        atual().valor == "inicialize" || atual().valor == "estabeleca" ||
+        atual().valor == "estabele\u00e7a" || atual().valor == "mutavel" ||
+        atual().valor == "mut\u00e1vel" || atual().valor == "criar" ||
+        atual().valor == "armazene" || atual().valor == "guarde" ||
+        declaracaoCrie) {
+        const std::string forma = avancarToken().valor;
+        const std::string nome = consumirNomeFlexivel("Esperava nome após '" + forma + "'").valor;
         auto no = criarNo(NO_DECLARACAO);
         no->nome = nome;
+        if (verificar(DOIS_PONTOS)) {
+            avancarToken();
+            no->operador = parseAnotacaoTipo();
+        } else if (verificarPalavra("como")) {
+            avancarToken();
+            no->operador = parseAnotacaoTipo();
+        } else if (forma == "declare") {
+            ErroSintaxe("A forma 'declare' exige um tipo após 'como' ou ':'");
+        }
+        if (verificar(OPERADOR) && atual().valor == "=") avancarToken();
+        else if (verificarPalavra("é")) avancarToken();
+        else ErroSintaxe("Esperava '=' ou 'é' após a declaração da variável");
         no->filhos.push_back(expressao());
         return no;
     }
@@ -3891,6 +4992,7 @@ std::unique_ptr<NoAST> ParserBR::declaracao() {
         return no;
     }
     if (verificarPalavra("classe")) return parseClasse();
+    if (verificarPalavra("contrato")) return parseContrato();
     if (verificarPalavra("importar")) return parseImportacao();
     if (verificarPalavra("de")) return parseImportacaoSeletiva();
     if (verificarPalavra("constante")) return parseConstante();
@@ -3934,7 +5036,8 @@ std::string ParserBR::parseAnotacaoTipo() {
     int profundidadeGenerica = 0, profundidadeRegistro = 0;
     while (!fimInstrucao()) {
         if (profundidadeGenerica == 0 && profundidadeRegistro == 0 &&
-            (verificar(VIRGULA) || verificarPalavra("e") || verificarPalavra("retorna"))) break;
+            (verificar(VIRGULA) || verificarPalavra("e") || verificarPalavra("retorna") ||
+             verificarPalavra("é") || (verificar(OPERADOR) && atual().valor == "="))) break;
         Token token = avancarToken();
         if (token.valor == "<") ++profundidadeGenerica;
         else if (token.valor == ">") --profundidadeGenerica;
@@ -3975,9 +5078,61 @@ std::unique_ptr<NoAST> ParserBR::parseFuncao() {
 std::unique_ptr<NoAST> ParserBR::parseClasse() {
     avancarToken(); auto no = criarNo(NO_CLASSE);
     no->nome = consumir(IDENTIFICADOR, "Esperava nome da classe").valor;
-    if (verificarPalavra("herda")) { avancarToken(); no->valTexto = consumir(IDENTIFICADOR, "Esperava nome da classe base").valor; }
+    if (verificarPalavra("herda")) {
+        avancarToken();
+        no->valTexto = consumir(IDENTIFICADOR, "Esperava nome da classe base").valor;
+    }
+    if (verificarPalavra("implementa")) {
+        avancarToken();
+        while (true) {
+            const std::string contrato = consumir(IDENTIFICADOR,
+                "Esperava nome do contrato após 'implementa'").valor;
+            if (!no->operador.empty()) no->operador += ",";
+            no->operador += contrato;
+            if (verificar(VIRGULA) || verificarPalavra("e")) avancarToken();
+            else break;
+        }
+    }
     auto bloco = parseBloco();
     for (auto& f : bloco->filhos) no->filhos.push_back(std::move(f));
+    return no;
+}
+
+std::unique_ptr<NoAST> ParserBR::parseContrato() {
+    avancarToken();
+    auto no = criarNo(NO_CONTRATO);
+    no->nome = consumir(IDENTIFICADOR, "Esperava nome do contrato").valor;
+    pularNovasLinhas();
+    consumir(INDENTAR, "Esperava indentação após a declaração do contrato");
+    while (!verificar(DESINDENTAR) && !verificar(FIM_DE_ARQUIVO)) {
+        pularNovasLinhas();
+        if (verificar(DESINDENTAR) || verificar(FIM_DE_ARQUIVO)) break;
+        if (!verificarPalavra("funcao"))
+            ErroSintaxe("Contratos aceitam apenas assinaturas declaradas com 'funcao'");
+        avancarToken();
+        auto metodo = criarNo(NO_FUNCAO);
+        metodo->nome = consumirNomeFlexivel("Esperava nome do método no contrato").valor;
+        if (verificarPalavra("recebendo")) {
+            avancarToken();
+            if (ehNomeFlexivel()) {
+                auto parametro = primario();
+                if (verificar(DOIS_PONTOS)) { avancarToken(); parametro->operador = parseAnotacaoTipo(); }
+                metodo->filhos.push_back(std::move(parametro));
+                while (verificar(VIRGULA) || verificarPalavra("e")) {
+                    avancarToken();
+                    auto proximo = primario();
+                    if (verificar(DOIS_PONTOS)) { avancarToken(); proximo->operador = parseAnotacaoTipo(); }
+                    metodo->filhos.push_back(std::move(proximo));
+                }
+            }
+        }
+        if (verificarPalavra("retorna")) { avancarToken(); metodo->valTexto = parseAnotacaoTipo(); }
+        no->filhos.push_back(std::move(metodo));
+        pularNovasLinhas();
+    }
+    consumir(DESINDENTAR, "Esperava fim das assinaturas do contrato");
+    if (verificarPalavra("fim")) avancarToken();
+    if (no->filhos.empty()) ErroSintaxe("Um contrato precisa declarar ao menos um método");
     return no;
 }
 
@@ -4024,10 +5179,21 @@ std::unique_ptr<NoAST> ParserBR::parseImportacaoSeletiva() {
 }
 
 std::unique_ptr<NoAST> ParserBR::parseConstante() {
-    avancarToken(); auto nome = consumir(IDENTIFICADOR, "Esperava nome da constante").valor;
-    if (verificarPalavra("é")) avancarToken(); else if (verificar(OPERADOR) && atual().valor == "=") avancarToken();
+    avancarToken();
+    auto nome = consumirNomeFlexivel("Esperava nome da constante").valor;
+    auto no = criarNo(NO_CONSTANTE);
+    no->nome = nome;
+    if (verificar(DOIS_PONTOS)) {
+        avancarToken();
+        no->operador = parseAnotacaoTipo();
+    } else if (verificarPalavra("como")) {
+        avancarToken();
+        no->operador = parseAnotacaoTipo();
+    }
+    if (verificarPalavra("é")) avancarToken();
+    else if (verificar(OPERADOR) && atual().valor == "=") avancarToken();
     else ErroSintaxe("Esperava 'é' ou '='");
-    auto no = criarNo(NO_CONSTANTE); no->nome = nome; no->filhos.push_back(expressao());
+    no->filhos.push_back(expressao());
     return no;
 }
 
@@ -4252,13 +5418,23 @@ std::unique_ptr<NoAST> ParserBR::parseIAAgente() {
 }
 
 std::unique_ptr<NoAST> ParserBR::parseAtribuicaoOuDeclaracao() {
-    if ((ehNomeFlexivel() && pos + 2 < tokens.size() &&
-         tokens[pos + 1].tipo == DOIS_PONTOS && 
-         (tokens[pos + 2].tipo == PALAVRA_RESERVADA || tokens[pos + 2].tipo == IDENTIFICADOR))) {
-        auto nome = avancarToken().valor; avancarToken(); avancarToken();
-        auto no = criarNo(NO_DECLARACAO); no->nome = nome;
-        if (verificarPalavra("é")) avancarToken(); else if (verificar(OPERADOR) && atual().valor == "=") avancarToken();
-        no->filhos.push_back(expressao()); return no;
+    const bool anotacaoComDoisPontos = ehNomeFlexivel() && pos + 2 < tokens.size() &&
+        tokens[pos + 1].tipo == DOIS_PONTOS &&
+        (tokens[pos + 2].tipo == PALAVRA_RESERVADA || tokens[pos + 2].tipo == IDENTIFICADOR);
+    const bool anotacaoComComo = ehNomeFlexivel() && pos + 2 < tokens.size() &&
+        tokens[pos + 1].valor == "como" &&
+        (tokens[pos + 2].tipo == PALAVRA_RESERVADA || tokens[pos + 2].tipo == IDENTIFICADOR);
+    if (anotacaoComDoisPontos || anotacaoComComo) {
+        auto nome = avancarToken().valor;
+        avancarToken();
+        auto no = criarNo(NO_DECLARACAO);
+        no->nome = nome;
+        no->operador = parseAnotacaoTipo();
+        if (verificarPalavra("é")) avancarToken();
+        else if (verificar(OPERADOR) && atual().valor == "=") avancarToken();
+        else ErroSintaxe("Esperava '=' ou 'é' após a anotação do tipo");
+        no->filhos.push_back(expressao());
+        return no;
     }
     if (ehNomeFlexivel() && pos + 1 < tokens.size()) {
         Token prox = tokens[pos + 1];
@@ -4289,6 +5465,9 @@ std::unique_ptr<NoAST> ParserBR::parseAtribuicaoOuDeclaracao() {
 }
 
 // ===================== VM (Máquina Virtual) =====================
+static std::vector<std::string> verificarProjetoModulosBR(
+    const NoAST* raiz, const std::string& caminhoRaiz);
+
 class VMBR {
 private:
     std::vector<std::map<std::string, Valor>> escopos;
@@ -4385,14 +5564,22 @@ private:
                     if (no->nome=="__indice__" && acesso->tipo==NO_ACESSO_INDICE &&
                         acesso->filhos.size()==2) {
                         Valor alvo=executarNo(acesso->filhos[0].get());
-                        int indice=static_cast<int>(executarNo(acesso->filhos[1].get()).paraNumero());
-                        if(alvo.tipo!=VAL_LISTA)throw ErroRuntime("Atribuição por índice exige lista",no->linha,no->coluna);
-                        if(indice<0||indice>=static_cast<int>(alvo.lista.size()))
-                            throw ErroRuntime("Índice fora da lista",no->linha,no->coluna);
-                        alvo.lista.definir(static_cast<size_t>(indice), valor);
-                        if(acesso->filhos[0]->tipo==NO_IDENTIFICADOR)
-                            atribuirVariavel(acesso->filhos[0]->nome,alvo);
-                        else throw ErroRuntime("Atribuição por índice exige variável de lista",no->linha,no->coluna);
+                        Valor indiceValor=executarNo(acesso->filhos[1].get());
+                        if(alvo.tipo==VAL_MAPA) {
+                            definirMapaBR(alvo, indiceValor, valor);
+                            if(acesso->filhos[0]->tipo==NO_IDENTIFICADOR)
+                                atribuirVariavel(acesso->filhos[0]->nome,alvo);
+                            else throw ErroRuntime("Atribuição por chave exige uma variável de mapa",no->linha,no->coluna);
+                        } else {
+                            const int indice=static_cast<int>(indiceValor.paraNumero());
+                            if(alvo.tipo!=VAL_LISTA)throw ErroRuntime("Atribuição por índice exige lista ou mapa",no->linha,no->coluna);
+                            if(indice<0||indice>=static_cast<int>(alvo.lista.size()))
+                                throw ErroRuntime("Índice fora da lista",no->linha,no->coluna);
+                            alvo.lista.definir(static_cast<size_t>(indice), valor);
+                            if(acesso->filhos[0]->tipo==NO_IDENTIFICADOR)
+                                atribuirVariavel(acesso->filhos[0]->nome,alvo);
+                            else throw ErroRuntime("Atribuição por índice exige variável de lista",no->linha,no->coluna);
+                        }
                     } else if (acesso->tipo == NO_ACESSO_PROPRIEDADE && !acesso->filhos.empty()) {
                         auto alvo = executarNo(acesso->filhos[0].get());
                         const std::string& prop = acesso->valTexto;
@@ -4432,7 +5619,8 @@ private:
             case NO_LISTA_COMPREHENSION: {
                 auto lista = Valor::criarLista();
                 auto colecao = executarNo(no->filhos[1].get());
-                if (colecao.tipo == VAL_LISTA) {
+                if (colecao.tipo == VAL_LISTA || colecao.tipo == VAL_TUPLA ||
+                    colecao.tipo == VAL_CONJUNTO) {
                     for (const auto& item : colecao.lista) {
                         escopos.emplace_back();
                         struct GuardaEscopoComprehensionBR {
@@ -4475,10 +5663,22 @@ private:
                     if (obj.classe && obj.classe->metodos.count(prop)) return Valor::criarFuncao(obj.classe->metodos.at(prop));
                     return Valor::criarNulo();
                 }
-                if (obj.tipo == VAL_LISTA) {
+                if (obj.tipo == VAL_LISTA || obj.tipo == VAL_TUPLA) {
                     if (prop == "tamanho" || prop == "comprimento")
                         return Valor::criarInteiro(static_cast<int64_t>(obj.lista.size()));
+                    if (obj.tipo == VAL_TUPLA && prop == "vazio")
+                        return Valor::criarBooleano(obj.lista.empty());
                     try { return obj.lista[std::stoi(prop)]; } catch (...) { return Valor::criarNulo(); }
+                }
+                if (obj.tipo == VAL_CONJUNTO) {
+                    if (prop == "tamanho" || prop == "comprimento")
+                        return Valor::criarInteiro(static_cast<int64_t>(obj.lista.size()));
+                    if (prop == "vazio") return Valor::criarBooleano(obj.lista.empty());
+                }
+                if (obj.tipo == VAL_MAPA) {
+                    if (prop == "tamanho" || prop == "comprimento")
+                        return Valor::criarInteiro(static_cast<int64_t>(obj.lista.size() / 2));
+                    if (prop == "vazio") return Valor::criarBooleano(obj.lista.empty());
                 }
                 if (obj.tipo == VAL_TEXTO) {
                     if (prop == "tamanho" || prop == "comprimento")
@@ -4499,10 +5699,12 @@ private:
             case NO_ACESSO_INDICE: {
                 auto obj = executarNo(no->filhos[0].get());
                 auto idx = executarNo(no->filhos[1].get());
+                if (obj.tipo == VAL_MAPA) return obterMapaBR(obj, idx);
                 int i = (int)idx.paraNumero();
-                if (obj.tipo == VAL_LISTA) {
-                    if (i < 0 || i >= (int)obj.lista.size()) throw ErroRuntime("Índice fora da lista", no->linha, no->coluna);
-                    return obj.lista[i];
+                if (obj.tipo == VAL_LISTA || obj.tipo == VAL_TUPLA) {
+                    if (i < 0 || i >= (int)obj.lista.size())
+                        throw ErroRuntime(obj.tipo == VAL_TUPLA ? "Índice fora da tupla" : "Índice fora da lista", no->linha, no->coluna);
+                    return obj.lista[static_cast<size_t>(i)];
                 }
                 if (obj.tipo == VAL_TEXTO)
                     return acessarIndiceTextoUTF8BR(obj, idx, no->linha);
@@ -4525,7 +5727,8 @@ private:
                     if (callee->tipo == NO_ACESSO_PROPRIEDADE && !callee->filhos.empty()) {
                         auto receptor = executarNo(callee->filhos[0].get());
                         Valor resultado=chamarMetodoObjeto(receptor, callee->valTexto, args, no->linha);
-                        if(callee->filhos[0]->tipo==NO_IDENTIFICADOR&&receptor.tipo==VAL_LISTA)
+                        if(callee->filhos[0]->tipo==NO_IDENTIFICADOR&&
+                           (receptor.tipo==VAL_LISTA || receptor.tipo==VAL_CONJUNTO || receptor.tipo==VAL_MAPA))
                             atribuirVariavel(callee->filhos[0]->nome,receptor);
                         return resultado;
                     }
@@ -4558,7 +5761,8 @@ private:
                 std::vector<Valor> args;
                 for (size_t i = 1; i < no->filhos.size(); i++) args.push_back(executarNo(no->filhos[i].get()));
                 Valor resultado=chamarMetodoObjeto(obj, no->nome, args, no->linha);
-                if(no->filhos[0]->tipo==NO_IDENTIFICADOR&&obj.tipo==VAL_LISTA)
+                if(no->filhos[0]->tipo==NO_IDENTIFICADOR&&
+                   (obj.tipo==VAL_LISTA||obj.tipo==VAL_CONJUNTO||obj.tipo==VAL_MAPA))
                     atribuirVariavel(no->filhos[0]->nome,obj);
                 return resultado;
             }
@@ -4642,9 +5846,13 @@ private:
                     } catch (const ProsseguirBR&) { return 1; }
                       catch (const InterromperBR&) { return 2; }
                 };
-                if (colecao.tipo == VAL_LISTA) {
+                if (colecao.tipo == VAL_LISTA || colecao.tipo == VAL_TUPLA ||
+                    colecao.tipo == VAL_CONJUNTO) {
                     for (const auto& item : colecao.lista)
                         if (executarItem(item) == 2) break;
+                } else if (colecao.tipo == VAL_MAPA) {
+                    for (size_t i = 0; i + 1 < colecao.lista.size(); i += 2)
+                        if (executarItem(colecao.lista[i]) == 2) break;
                 } else if (colecao.tipo == VAL_TEXTO) {
                     const auto limites = limitesGrafemasUTF8BR(colecao.texto, no->linha);
                     for (size_t i = 0; i + 1 < limites.size(); ++i) {
@@ -4801,6 +6009,8 @@ private:
                 GerenciadorMemoriaBR::registrar(fn);
                 return Valor::criarNulo();
             }
+            case NO_CONTRATO:
+                return Valor::criarNulo();
             case NO_CLASSE: {
                 auto cls = std::make_shared<ClasseBR>(no->nome);
                 cls->classeMae = no->valTexto;
@@ -4841,8 +6051,20 @@ private:
                 if(!modulo)throw ErroRuntime("Não foi possível carregar módulo seletivo '"+no->valTexto+"'",no->linha,no->coluna);
                 for(const auto& simbolo:no->filhos)if(simbolo) {
                     auto exportado=modulo->exportacoes.find(simbolo->nome);
-                    if(exportado==modulo->exportacoes.end())
+                    if(exportado==modulo->exportacoes.end()) {
+                        // Contratos são símbolos apenas de compilação. Eles são
+                        // exportados pelo grafo semântico, mas não criam valores
+                        // nem bindings no ambiente da VM.
+                        bool contratoCompilacao=false;
+                        if(modulo->arvore) for(const auto& declaracao:modulo->arvore->filhos)
+                            if(declaracao && declaracao->tipo==NO_CONTRATO &&
+                               declaracao->nome==simbolo->nome) {
+                                contratoCompilacao=true;
+                                break;
+                            }
+                        if(contratoCompilacao) continue;
                         throw ErroRuntime("Símbolo '"+simbolo->nome+"' não exportado pelo módulo '"+no->valTexto+"'",simbolo->linha,simbolo->coluna);
+                    }
                     definirVariavel(simbolo->valTexto.empty()?simbolo->nome:simbolo->valTexto,exportado->second);
                 }
                 return Valor::criarNulo();
@@ -5082,6 +6304,67 @@ private:
         Valor resultadoSQLite;
         if(chamarBuiltinSQLite(nome,args,resultadoSQLite)) return resultadoSQLite;
 
+        auto comoSequencia = [&](const Valor& valor, const std::string& nomeTipo) -> std::vector<Valor> {
+            if (valor.tipo == VAL_LISTA || valor.tipo == VAL_TUPLA || valor.tipo == VAL_CONJUNTO)
+                return std::vector<Valor>(valor.lista.begin(), valor.lista.end());
+            if (valor.tipo == VAL_MAPA) {
+                std::vector<Valor> chaves;
+                for (size_t i = 0; i + 1 < valor.lista.size(); i += 2) chaves.push_back(valor.lista[i]);
+                return chaves;
+            }
+            throw ErroRuntime("'" + nomeTipo + "' exige uma lista, tupla, conjunto ou mapa", linha);
+        };
+        if (nome == "tupla" || nome == "criar_tupla" || nome == "para_tupla") {
+            std::vector<Valor> valores;
+            if (args.size() == 1 && (nome == "para_tupla" ||
+                args[0].tipo == VAL_LISTA || args[0].tipo == VAL_TUPLA || args[0].tipo == VAL_CONJUNTO))
+                valores = comoSequencia(args[0], nome);
+            else valores = args;
+            return criarTuplaDeValoresBR(valores);
+        }
+        if (nome == "conjunto" || nome == "criar_conjunto" || nome == "para_conjunto") {
+            std::vector<Valor> valores;
+            if (args.size() == 1 && (nome == "para_conjunto" ||
+                args[0].tipo == VAL_LISTA || args[0].tipo == VAL_TUPLA || args[0].tipo == VAL_CONJUNTO))
+                valores = comoSequencia(args[0], nome);
+            else valores = args;
+            return criarConjuntoDeValoresBR(valores);
+        }
+        if (nome == "mapa" || nome == "criar_mapa") {
+            if (args.size() % 2 != 0)
+                throw ErroRuntime("'mapa' exige pares de chave e valor", linha);
+            if (args.size() > 200000) throw ErroRuntime("Mapa excede o limite de entradas", linha);
+            Valor mapa = Valor::criarMapa();
+            for (size_t i = 0; i < args.size(); i += 2)
+                definirMapaBR(mapa, args[i], args[i + 1]);
+            return mapa;
+        }
+        if (nome == "para_mapa" && args.size() == 1) {
+            if (args[0].tipo == VAL_MAPA) return args[0];
+            if (args[0].tipo == VAL_REGISTRO) {
+                Valor mapa = Valor::criarMapa();
+                for (const auto& item : args[0].registro)
+                    definirMapaBR(mapa, Valor::criarTexto(item.first), item.second);
+                return mapa;
+            }
+            throw ErroRuntime("'para_mapa' exige um registro ou mapa", linha);
+        }
+        if (nome == "para_lista" && args.size() == 1) {
+            if (args[0].tipo == VAL_LISTA) return args[0];
+            if (args[0].tipo == VAL_TUPLA || args[0].tipo == VAL_CONJUNTO) {
+                Valor lista = Valor::criarLista();
+                for (const auto& item : args[0].lista) lista.lista.push_back(item);
+                return lista;
+            }
+            if (args[0].tipo == VAL_MAPA) {
+                Valor lista = Valor::criarLista();
+                for (size_t i = 0; i + 1 < args[0].lista.size(); i += 2)
+                    lista.lista.push_back(args[0].lista[i]);
+                return lista;
+            }
+            throw ErroRuntime("'para_lista' exige uma lista, tupla, conjunto ou mapa", linha);
+        }
+
         // ==== GUI nativa ====
         if (nome == "gui_criar_janela" && args.size() == 3)
             return Valor::criarBooleano(obterServicoGUIBR().criarJanela(
@@ -5151,8 +6434,10 @@ private:
         if (nome == "tipo_de" && args.size() >= 1) {
             static const std::map<TipoValor, std::string> nomes = {
                 {VAL_INTEIRO, "inteiro"}, {VAL_DECIMAL, "decimal"}, {VAL_TEXTO, "texto"},
-                {VAL_BOOLEANO, "booleano"}, {VAL_NULO, "nulo"}, {VAL_LISTA, "lista"}, {VAL_REGISTRO, "registro"},
-                {VAL_INSTANCIA, "instancia"}, {VAL_TAREFA, "tarefa"}, {VAL_GERADOR, "gerador"}
+                {VAL_BOOLEANO, "booleano"}, {VAL_NULO, "nulo"}, {VAL_LISTA, "lista"},
+                {VAL_TUPLA, "tupla"}, {VAL_CONJUNTO, "conjunto"}, {VAL_MAPA, "mapa"}, {VAL_REGISTRO, "registro"}, {VAL_FUNCAO, "funcao"}, {VAL_CLASSE, "classe"},
+                {VAL_MODULO, "modulo"}, {VAL_INSTANCIA, "instancia"}, {VAL_TAREFA, "tarefa"},
+                {VAL_GERADOR, "gerador"}, {VAL_CLOSURE_BC, "funcao"}
             };
             auto it = nomes.find(args[0].tipo);
             return Valor::criarTexto(it != nomes.end() ? it->second : "desconhecido");
@@ -5427,6 +6712,120 @@ private:
             if (metodo == "primeiro") return obj.lista.empty() ? Valor::criarNulo() : obj.lista[0];
             if (metodo == "ultimo") return obj.lista.empty() ? Valor::criarNulo() : obj.lista.back();
         }
+        if (obj.tipo == VAL_TUPLA) {
+            if (metodo == "tamanho" || metodo == "comprimento")
+                return Valor::criarInteiro(static_cast<int64_t>(obj.lista.size()));
+            if (metodo == "obter" && args.size() == 1) {
+                const int64_t indice = static_cast<int64_t>(args[0].paraNumero());
+                if (indice < 0 || static_cast<size_t>(indice) >= obj.lista.size())
+                    throw ErroRuntime("Índice fora da tupla", linha);
+                return obj.lista[static_cast<size_t>(indice)];
+            }
+            if (metodo == "primeiro" && args.empty())
+                return obj.lista.empty() ? Valor::criarNulo() : obj.lista.front();
+            if (metodo == "ultimo" && args.empty())
+                return obj.lista.empty() ? Valor::criarNulo() : obj.lista.back();
+            if (metodo == "para_lista" && args.empty()) {
+                Valor lista = Valor::criarLista();
+                for (const auto& item : obj.lista) lista.lista.push_back(item);
+                return lista;
+            }
+            if (metodo == "definir" || metodo == "adicionar" || metodo == "inserir" ||
+                metodo == "remover" || metodo == "limpar")
+                throw ErroRuntime("Tuplas são imutáveis", linha);
+        }
+        if (obj.tipo == VAL_CONJUNTO) {
+            if ((metodo == "tamanho" || metodo == "comprimento") && args.empty())
+                return Valor::criarInteiro(static_cast<int64_t>(obj.lista.size()));
+            if (metodo == "vazio" && args.empty())
+                return Valor::criarBooleano(obj.lista.empty());
+            if (metodo == "contem" && args.size() == 1)
+                return Valor::criarBooleano(valorContemBR(obj, args[0]));
+            if (metodo == "adicionar" || metodo == "adicione") {
+                if (args.size() != 1) throw ErroRuntime("'adicionar' exige um elemento", linha);
+                inserirElementoConjuntoBR(obj, args[0]);
+                return obj;
+            }
+            if (metodo == "remover" && args.size() == 1) {
+                for (size_t i = 0; i < obj.lista.size(); ++i) {
+                    if (mesmoElementoConjuntoBR(obj.lista[i], args[0])) {
+                        obj.lista.erase(obj.lista.begin() + static_cast<std::ptrdiff_t>(i));
+                        return Valor::criarBooleano(true);
+                    }
+                }
+                return Valor::criarBooleano(false);
+            }
+            if (metodo == "limpar" && args.empty()) {
+                obj.lista.clear();
+                return obj;
+            }
+            if ((metodo == "uniao" || metodo == "intersecao" || metodo == "diferenca") && args.size() == 1) {
+                if (args[0].tipo != VAL_CONJUNTO)
+                    throw ErroRuntime("Operação entre conjuntos exige outro conjunto", linha);
+                Valor resultado = Valor::criarConjunto();
+                for (const auto& item : obj.lista) {
+                    const bool existe = valorContemBR(args[0], item);
+                    if (metodo == "uniao" || (metodo == "intersecao" && existe) ||
+                        (metodo == "diferenca" && !existe))
+                        inserirElementoConjuntoBR(resultado, item);
+                }
+                if (metodo == "uniao")
+                    for (const auto& item : args[0].lista) inserirElementoConjuntoBR(resultado, item);
+                return resultado;
+            }
+            if (metodo == "para_lista" && args.empty()) {
+                Valor lista = Valor::criarLista();
+                for (const auto& item : obj.lista) lista.lista.push_back(item);
+                return lista;
+            }
+            if (metodo == "para_tupla" && args.empty())
+                return criarTuplaDeValoresBR(std::vector<Valor>(obj.lista.begin(), obj.lista.end()));
+        }
+        if (obj.tipo == VAL_MAPA) {
+            if ((metodo == "tamanho" || metodo == "comprimento") && args.empty())
+                return Valor::criarInteiro(static_cast<int64_t>(obj.lista.size() / 2));
+            if (metodo == "vazio" && args.empty())
+                return Valor::criarBooleano(obj.lista.empty());
+            if ((metodo == "obter" || metodo == "get") && args.size() == 1)
+                return obterMapaBR(obj, args[0]);
+            if (metodo == "definir" && args.size() == 2) {
+                definirMapaBR(obj, args[0], args[1]);
+                return args[1];
+            }
+            if ((metodo == "contem" || metodo == "contem_chave") && args.size() == 1)
+                return Valor::criarBooleano(localizarChaveMapaBR(obj, args[0]) != static_cast<size_t>(-1));
+            if (metodo == "remover" && args.size() == 1)
+                return Valor::criarBooleano(removerMapaBR(obj, args[0]));
+            if (metodo == "limpar" && args.empty()) {
+                obj.lista.clear();
+                return obj;
+            }
+            if (metodo == "chaves" && args.empty()) {
+                Valor lista = Valor::criarLista();
+                for (size_t i = 0; i + 1 < obj.lista.size(); i += 2) lista.lista.push_back(obj.lista[i]);
+                return lista;
+            }
+            if (metodo == "valores" && args.empty()) {
+                Valor lista = Valor::criarLista();
+                for (size_t i = 1; i + 1 < obj.lista.size(); i += 2) lista.lista.push_back(obj.lista[i]);
+                return lista;
+            }
+            if (metodo == "entradas" && args.empty()) {
+                Valor lista = Valor::criarLista();
+                for (size_t i = 0; i + 1 < obj.lista.size(); i += 2)
+                    lista.lista.push_back(criarTuplaDeValoresBR({obj.lista[i], obj.lista[i + 1]}));
+                return lista;
+            }
+            if (metodo == "para_registro" && args.empty()) {
+                Valor registro = Valor::criarRegistro();
+                for (size_t i = 0; i + 1 < obj.lista.size(); i += 2) {
+                    if (obj.lista[i].tipo != VAL_TEXTO)
+                        throw ErroRuntime("para_registro exige chaves textuais", linha);
+                    registro.registro.definir(obj.lista[i].texto, obj.lista[i + 1]);
+                }
+                return registro;
+            }
+        }
         if (obj.tipo == VAL_REGISTRO) {
             if (metodo == "obter" && !args.empty()) { auto it = obj.registro.find(args[0].paraTexto()); return it != obj.registro.end() ? it->second : Valor::criarNulo(); }
             if (metodo == "definir" && args.size() >= 2) { obj.registro[args[0].paraTexto()] = args[1]; return obj; }
@@ -5526,9 +6925,10 @@ private:
         auto arvoreUnica = parser.parse();
         if (parser.temErros())
             throw ErroRuntime("O módulo '" + nomeReal + "' contém erros de sintaxe");
-        const auto errosSemanticos = verificarSemanticaBR(arvoreUnica.get());
-        if (!errosSemanticos.empty())
-            throw ErroRuntime("O módulo '" + nomeReal + "': " + errosSemanticos.front());
+        const auto errosProjetoModulo = verificarProjetoModulosBR(
+            arvoreUnica.get(), caminhoEncontrado);
+        if (!errosProjetoModulo.empty())
+            throw ErroRuntime("O módulo '" + nomeReal + "': " + errosProjetoModulo.front());
 
         auto mod = std::make_shared<ModuloBR>(nomeReal);
         mod->caminho = caminhoEncontrado;
@@ -5787,7 +7187,7 @@ class CompiladorBRC1 {
     }
     static void coletarGlobais(NoAST* ast,std::set<std::string>& saida) {
         if(!ast)return;
-        for(const auto& n:ast->filhos)if(n && (n->tipo==NO_DECLARACAO||n->tipo==NO_CONSTANTE||n->tipo==NO_FUNCAO||n->tipo==NO_TAREFA||n->tipo==NO_CLASSE))
+        for(const auto& n:ast->filhos)if(n && (n->tipo==NO_DECLARACAO||n->tipo==NO_CONSTANTE||n->tipo==NO_FUNCAO||n->tipo==NO_TAREFA||n->tipo==NO_CLASSE||n->tipo==NO_CONTRATO))
             saida.insert(n->nome);
     }
     static void coletarLocaisRec(NoAST* no,std::set<std::string>& saida) {
@@ -5851,9 +7251,6 @@ class CompiladorBRC1 {
         if(fonte.empty())throw std::runtime_error("BRC1: módulo vazio: "+chave);
         LexerBR lexer(fonte);auto tokens=lexer.tokenizar();ParserBR parser(tokens);auto arvore=parser.parse();
         if(parser.temErros())throw std::runtime_error("BRC1: módulo '"+chave+"' contém erros de sintaxe");
-        const auto errosSemanticos = verificarSemanticaBR(arvore.get());
-        if(!errosSemanticos.empty())
-            throw std::runtime_error("BRC1: módulo '"+chave+"': "+errosSemanticos.front());
         modulos[id].ast=std::shared_ptr<NoAST>(arvore.release());
         coletarGlobais(modulos[id].ast.get(),modulos[id].globais);
         const std::string dir=path.parent_path().generic_string();
@@ -5937,8 +7334,8 @@ public:
         constantes.clear();funcoes.clear();nomes.clear();funcoesCompiladas.clear();classes.clear();modulos.clear();indiceModulos.clear();principal.clear();lacos.clear();desenrolamentos.clear();
         out=&principal;emFuncao=false;temp=0;diretorioRaiz=caminhoFonte;
         if(!ast||ast->tipo!=NO_PROGRAMA)throw std::runtime_error("AST inválida para BRC1");
-        const auto errosSemanticos = verificarSemanticaBR(ast);
-        if(!errosSemanticos.empty())throw std::runtime_error(errosSemanticos.front());
+        // A validação semântica completa do projeto é executada pelo CLI
+        // antes desta etapa, com os contratos e tipos importados já resolvidos.
         prepararImportsRaiz(ast,diretorioRaiz);
         auto importsRaiz=importsAtuais;auto aliasesRaiz=aliasesAtuais;auto simbolosRaiz=simbolosAtuais;
         auto globaisRaiz=globaisAtuais;
@@ -6272,6 +7669,7 @@ void CompiladorBRC1::stmt(const NoAST*n){
         case NO_MOSTRE:if(n->filhos.empty())falha(n,"mostre sem expressão");expr(n->filhos[0].get());op(BC_PRINT);return;
         case NO_EXPRESSAO_STMT:if(!n->filhos.empty()){expr(n->filhos[0].get());op(BC_POP);}return;
         case NO_DEVOLVA:if(!emFuncao)falha(n,"devolva fora de função");if(n->filhos.empty())opArg(BC_CONST,static_cast<uint32_t>(constante(Valor::criarNulo())));else expr(n->filhos[0].get());op(BC_RETURN);return;
+        case NO_CONTRATO:return;
         case NO_CLASSE:opArg(BC_CLASS,static_cast<uint32_t>(texto(nomeGlobal(n->nome))));return;
         case NO_IMPORTAR: {
             auto it=importsAtuais.find(n->valTexto);
@@ -6596,6 +7994,87 @@ class VMBRC1 {
             if(nome=="primeiro"&&args.empty())return obj.lista.empty()?Valor::criarNulo():obj.lista.front();
             if(nome=="ultimo"&&args.empty())return obj.lista.empty()?Valor::criarNulo():obj.lista.back();
         }
+        if(obj.tipo==VAL_TUPLA) {
+            if((nome=="tamanho"||nome=="comprimento")&&args.empty())
+                return Valor::criarInteiro(static_cast<int64_t>(obj.lista.size()));
+            if(nome=="obter"&&args.size()==1) {
+                const int64_t i=static_cast<int64_t>(args[0].paraNumero());
+                if(i<0||static_cast<size_t>(i)>=obj.lista.size())throw ErroRuntime("Índice fora da tupla");
+                return obj.lista[static_cast<size_t>(i)];
+            }
+            if(nome=="primeiro"&&args.empty())return obj.lista.empty()?Valor::criarNulo():obj.lista.front();
+            if(nome=="ultimo"&&args.empty())return obj.lista.empty()?Valor::criarNulo():obj.lista.back();
+            if(nome=="para_lista"&&args.empty()) {
+                Valor lista=Valor::criarLista();for(const auto& item:obj.lista)lista.lista.push_back(item);return lista;
+            }
+            if(nome=="definir"||nome=="adicionar"||nome=="inserir"||nome=="remover"||nome=="limpar")
+                throw ErroRuntime("Tuplas são imutáveis");
+        }
+        if(obj.tipo==VAL_CONJUNTO) {
+            if((nome=="tamanho"||nome=="comprimento")&&args.empty())
+                return Valor::criarInteiro(static_cast<int64_t>(obj.lista.size()));
+            if(nome=="vazio"&&args.empty())return Valor::criarBooleano(obj.lista.empty());
+            if(nome=="contem"&&args.size()==1)return Valor::criarBooleano(valorContemBR(obj,args[0]));
+            if((nome=="adicionar"||nome=="adicione")&&args.size()==1){inserirElementoConjuntoBR(obj,args[0]);return obj;}
+            if(nome=="remover"&&args.size()==1) {
+                for(size_t i=0;i<obj.lista.size();++i)if(mesmoElementoConjuntoBR(obj.lista[i],args[0])) {
+                    obj.lista.erase(obj.lista.begin()+static_cast<std::ptrdiff_t>(i));return Valor::criarBooleano(true);
+                }
+                return Valor::criarBooleano(false);
+            }
+            if(nome=="limpar"&&args.empty()){obj.lista.clear();return obj;}
+            if((nome=="uniao"||nome=="intersecao"||nome=="diferenca")&&args.size()==1) {
+                if(args[0].tipo!=VAL_CONJUNTO)throw ErroRuntime("Operação entre conjuntos exige outro conjunto");
+                Valor resultado=Valor::criarConjunto();
+                for(const auto& item:obj.lista) {
+                    const bool existe=valorContemBR(args[0],item);
+                    if(nome=="uniao"||(nome=="intersecao"&&existe)||(nome=="diferenca"&&!existe))
+                        inserirElementoConjuntoBR(resultado,item);
+                }
+                if(nome=="uniao")for(const auto& item:args[0].lista)inserirElementoConjuntoBR(resultado,item);
+                return resultado;
+            }
+            if(nome=="para_lista"&&args.empty()) {
+                Valor lista=Valor::criarLista();for(const auto& item:obj.lista)lista.lista.push_back(item);return lista;
+            }
+            if(nome=="para_tupla"&&args.empty())
+                return criarTuplaDeValoresBR(std::vector<Valor>(obj.lista.begin(),obj.lista.end()));
+        }
+        if(obj.tipo==VAL_MAPA) {
+            if((nome=="tamanho"||nome=="comprimento")&&args.empty())
+                return Valor::criarInteiro(static_cast<int64_t>(obj.lista.size()/2));
+            if(nome=="vazio"&&args.empty())return Valor::criarBooleano(obj.lista.empty());
+            if((nome=="obter"||nome=="get")&&args.size()==1)return obterMapaBR(obj,args[0]);
+            if(nome=="definir"&&args.size()==2){definirMapaBR(obj,args[0],args[1]);return args[1];}
+            if((nome=="contem"||nome=="contem_chave")&&args.size()==1)
+                return Valor::criarBooleano(localizarChaveMapaBR(obj,args[0])!=static_cast<size_t>(-1));
+            if(nome=="remover"&&args.size()==1)return Valor::criarBooleano(removerMapaBR(obj,args[0]));
+            if(nome=="limpar"&&args.empty()){obj.lista.clear();return obj;}
+            if(nome=="chaves"&&args.empty()) {
+                Valor lista=Valor::criarLista();
+                for(size_t i=0;i+1<obj.lista.size();i+=2)lista.lista.push_back(obj.lista[i]);
+                return lista;
+            }
+            if(nome=="valores"&&args.empty()) {
+                Valor lista=Valor::criarLista();
+                for(size_t i=1;i+1<obj.lista.size();i+=2)lista.lista.push_back(obj.lista[i]);
+                return lista;
+            }
+            if(nome=="entradas"&&args.empty()) {
+                Valor lista=Valor::criarLista();
+                for(size_t i=0;i+1<obj.lista.size();i+=2)
+                    lista.lista.push_back(criarTuplaDeValoresBR({obj.lista[i],obj.lista[i+1]}));
+                return lista;
+            }
+            if(nome=="para_registro"&&args.empty()) {
+                Valor registro=Valor::criarRegistro();
+                for(size_t i=0;i+1<obj.lista.size();i+=2) {
+                    if(obj.lista[i].tipo!=VAL_TEXTO)throw ErroRuntime("para_registro exige chaves textuais");
+                    registro.registro.definir(obj.lista[i].texto,obj.lista[i+1]);
+                }
+                return registro;
+            }
+        }
         if(obj.tipo==VAL_REGISTRO) {
             if((nome=="tamanho"||nome=="comprimento")&&args.empty())return Valor::criarInteiro(static_cast<int64_t>(obj.registro.size()));
             if(nome=="obter"&&args.size()==1){auto i=obj.registro.find(args[0].paraTexto());return i==obj.registro.end()?Valor::criarNulo():i->second;}
@@ -6825,16 +8304,72 @@ class VMBRC1 {
         if(name=="websocket_fechar"&&args.size()==1)
             return Valor::criarBooleano(ServicoRede::websocket_fechar(static_cast<int>(args[0].paraNumero())));
 
+        auto sequenciaBRC1 = [&](const Valor& valor, const std::string& nome) -> std::vector<Valor> {
+            if(valor.tipo==VAL_LISTA||valor.tipo==VAL_TUPLA||valor.tipo==VAL_CONJUNTO)
+                return std::vector<Valor>(valor.lista.begin(),valor.lista.end());
+            if(valor.tipo==VAL_MAPA) {
+                std::vector<Valor> chaves;
+                for(size_t i=0;i+1<valor.lista.size();i+=2)chaves.push_back(valor.lista[i]);
+                return chaves;
+            }
+            throw ErroRuntime("'"+nome+"' exige uma lista, tupla, conjunto ou mapa");
+        };
+        if(name=="tupla"||name=="criar_tupla"||name=="para_tupla") {
+            std::vector<Valor> valores;
+            if(args.size()==1&&(name=="para_tupla"||args[0].tipo==VAL_LISTA||args[0].tipo==VAL_TUPLA||args[0].tipo==VAL_CONJUNTO))
+                valores=sequenciaBRC1(args[0],name);
+            else valores=args;
+            return criarTuplaDeValoresBR(valores);
+        }
+        if(name=="conjunto"||name=="criar_conjunto"||name=="para_conjunto") {
+            std::vector<Valor> valores;
+            if(args.size()==1&&(name=="para_conjunto"||args[0].tipo==VAL_LISTA||args[0].tipo==VAL_TUPLA||args[0].tipo==VAL_CONJUNTO))
+                valores=sequenciaBRC1(args[0],name);
+            else valores=args;
+            return criarConjuntoDeValoresBR(valores);
+        }
+        if(name=="mapa"||name=="criar_mapa") {
+            if(args.size()%2!=0)throw ErroRuntime("'mapa' exige pares de chave e valor");
+            if(args.size()>200000)throw ErroRuntime("Mapa excede o limite de entradas");
+            Valor mapa=Valor::criarMapa();
+            for(size_t i=0;i<args.size();i+=2)definirMapaBR(mapa,args[i],args[i+1]);
+            return mapa;
+        }
+        if(name=="para_mapa"&&args.size()==1) {
+            if(args[0].tipo==VAL_MAPA)return args[0];
+            if(args[0].tipo==VAL_REGISTRO) {
+                Valor mapa=Valor::criarMapa();
+                for(const auto& item:args[0].registro)
+                    definirMapaBR(mapa,Valor::criarTexto(item.first),item.second);
+                return mapa;
+            }
+            throw ErroRuntime("'para_mapa' exige um registro ou mapa");
+        }
+        if(name=="para_lista"&&args.size()==1) {
+            if(args[0].tipo==VAL_LISTA)return args[0];
+            if(args[0].tipo==VAL_TUPLA||args[0].tipo==VAL_CONJUNTO) {
+                Valor lista=Valor::criarLista();
+                for(const auto& item:args[0].lista)lista.lista.push_back(item);
+                return lista;
+            }
+            if(args[0].tipo==VAL_MAPA) {
+                Valor lista=Valor::criarLista();
+                for(size_t i=0;i+1<args[0].lista.size();i+=2)lista.lista.push_back(args[0].lista[i]);
+                return lista;
+            }
+            throw ErroRuntime("'para_lista' exige uma lista, tupla, conjunto ou mapa");
+        }
         if(name=="para_inteiro"&&args.size()==1)return Valor::criarInteiro(static_cast<int64_t>(args[0].paraNumero()));
         if(name=="para_decimal"&&args.size()==1)return Valor::criarDecimal(args[0].paraNumero());
-        if(name=="tipo_de"&&args.size()==1){static const std::map<TipoValor,std::string>m={{VAL_INTEIRO,"inteiro"},{VAL_DECIMAL,"decimal"},{VAL_TEXTO,"texto"},{VAL_BOOLEANO,"booleano"},{VAL_NULO,"nulo"},{VAL_LISTA,"lista"},{VAL_REGISTRO,"registro"},{VAL_INSTANCIA,"instancia"},{VAL_GERADOR,"gerador"},{VAL_CLOSURE_BC,"funcao"}};auto i=m.find(args[0].tipo);return Valor::criarTexto(i==m.end()?"desconhecido":i->second);}
+        if(name=="tipo_de"&&args.size()==1){static const std::map<TipoValor,std::string>m={{VAL_INTEIRO,"inteiro"},{VAL_DECIMAL,"decimal"},{VAL_TEXTO,"texto"},{VAL_BOOLEANO,"booleano"},{VAL_NULO,"nulo"},{VAL_LISTA,"lista"},{VAL_TUPLA,"tupla"},{VAL_CONJUNTO,"conjunto"},{VAL_MAPA,"mapa"},{VAL_REGISTRO,"registro"},{VAL_FUNCAO,"funcao"},{VAL_CLASSE,"classe"},{VAL_MODULO,"modulo"},{VAL_INSTANCIA,"instancia"},{VAL_TAREFA,"tarefa"},{VAL_GERADOR,"gerador"},{VAL_CLOSURE_BC,"funcao"}};auto i=m.find(args[0].tipo);return Valor::criarTexto(i==m.end()?"desconhecido":i->second);}
         if(name=="texto_contem"&&args.size()==2)return Valor::criarBooleano(args[0].paraTexto().find(args[1].paraTexto())!=std::string::npos);
         if(name=="texto_substituir"&&args.size()==3){
             std::string texto=args[0].paraTexto(),antigo=args[1].paraTexto(),novo=args[2].paraTexto();
             if(!antigo.empty()){size_t pos=0;while((pos=texto.find(antigo,pos))!=std::string::npos){texto.replace(pos,antigo.size(),novo);pos+=novo.size();}}
             return Valor::criarTexto(texto);
         }
-        if(name=="tamanho_lista"&&args.size()==1&&args[0].tipo==VAL_LISTA)
+        if(name=="tamanho_lista"&&args.size()==1&&
+           (args[0].tipo==VAL_LISTA||args[0].tipo==VAL_TUPLA||args[0].tipo==VAL_CONJUNTO))
             return Valor::criarInteiro(static_cast<int64_t>(args[0].lista.size()));
         throw ErroRuntime("Função '"+name+"' não encontrada no BRC1");
     }
@@ -6846,7 +8381,24 @@ class VMBRC1 {
         if(locals)scopes.push_back(std::make_shared<std::map<std::string,Valor>>(*locals));
         size_t ip=0;int line=0;
         auto push=[&](Valor v){if(s.size()>=MAX_PILHA)throw ErroRuntime("Pilha BRC1 excedida",line);s.push_back(std::move(v));};
-        auto get=[&](const std::string&n)->Valor{for(auto i=scopes.rbegin();i!=scopes.rend();++i){auto x=(*i)->find(n);if(x!=(*i)->end())return x->second;}auto g=globals.find(n);if(g!=globals.end())return g->second;throw ErroRuntime("Variável '"+n+"' não definida no BRC1",line);};
+        auto get=[&](const std::string&n)->Valor{
+            for(auto i=scopes.rbegin();i!=scopes.rend();++i) {
+                auto x=(*i)->find(n);
+                if(x!=(*i)->end())return x->second;
+            }
+            auto g=globals.find(n);
+            if(g!=globals.end())return g->second;
+            // Funções globais são resolvidas como valores sob demanda. Assim
+            // handlers registrados por nome continuam visíveis na tabela de
+            // código, sem impedir que uma função seja atribuída a uma variável.
+            auto fn=funcoes.find(n);
+            if(fn!=funcoes.end()) {
+                auto closure=std::make_shared<ClosureBRC1>();
+                closure->nomeCodigo=n;
+                return Valor::criarClosureBC(std::move(closure));
+            }
+            throw ErroRuntime("Variável '"+n+"' não definida no BRC1",line);
+        };
         auto chamarValor=[&](const Valor& destino,const std::vector<Valor>& args)->Valor {
             if(destino.tipo==VAL_CLOSURE_BC&&destino.closureBC) {
                 auto f=funcoes.find(destino.closureBC->nomeCodigo);
@@ -6912,14 +8464,10 @@ class VMBRC1 {
                 else if(o==BC_GT)push(Valor::criarBooleano(a.paraNumero()>b.paraNumero()));
                 else if(o==BC_LT)push(Valor::criarBooleano(a.paraNumero()<b.paraNumero()));
                 else if(o==BC_GE)push(Valor::criarBooleano(a.paraNumero()>=b.paraNumero()));
-<<<<<<< Updated upstream
                 else if(o==BC_CONTAINS)push(Valor::criarBooleano(valorContemBR(a,b)));
-                else push(Valor::criarBooleano(a.paraNumero()<=b.paraNumero()));break;}
-=======
                 else push(Valor::criarBooleano(a.paraNumero()<=b.paraNumero()));
                 break;
             }
->>>>>>> Stashed changes
             case BC_NEG:{Valor v=pop(s);push(v.tipo==VAL_INTEIRO?Valor::criarInteiro(-v.inteiro):Valor::criarDecimal(-v.paraNumero()));break;}
             case BC_NOT:push(Valor::criarBooleano(!pop(s).paraBooleano()));break;
             case BC_PRINT:std::cout<<pop(s).paraTexto()<<std::endl;break;
@@ -6995,10 +8543,16 @@ class VMBRC1 {
             case BC_ITER_NEXT: {
                 Valor indice=pop(s),colecao=pop(s),item=Valor::criarNulo();
                 bool disponivel=false;
-                if(colecao.tipo==VAL_LISTA) {
+                if(colecao.tipo==VAL_LISTA||colecao.tipo==VAL_TUPLA||colecao.tipo==VAL_CONJUNTO) {
                     const int64_t i=static_cast<int64_t>(indice.paraNumero());
                     if(i>=0&&static_cast<size_t>(i)<colecao.lista.size()) {
                         item=colecao.lista[static_cast<size_t>(i)];
+                        disponivel=true;
+                    }
+                } else if(colecao.tipo==VAL_MAPA) {
+                    const int64_t i=static_cast<int64_t>(indice.paraNumero());
+                    if(i>=0&&static_cast<uint64_t>(i)<colecao.lista.size()/2) {
+                        item=colecao.lista[static_cast<size_t>(i)*2];
                         disponivel=true;
                     }
                 } else if(colecao.tipo==VAL_TEXTO) {
@@ -7084,18 +8638,15 @@ class VMBRC1 {
                 const Valor&name=cst(read32(code,ip));Valor obj=pop(s);if(name.tipo!=VAL_TEXTO)throw ErroRuntime("Propriedade inválida",line);
                 if(obj.tipo==VAL_REGISTRO){auto i=obj.registro.find(name.texto);push(i==obj.registro.end()?Valor::criarNulo():i->second);}
                 else if(obj.tipo==VAL_INSTANCIA&&obj.camposInstancia){auto i=obj.camposInstancia->find(name.texto);push(i==obj.camposInstancia->end()?Valor::criarNulo():i->second);}
-                else if(obj.tipo==VAL_LISTA&&(name.texto=="tamanho"||name.texto=="comprimento"))push(Valor::criarInteiro(static_cast<int64_t>(obj.lista.size())));
-<<<<<<< Updated upstream
+                else if((obj.tipo==VAL_LISTA||obj.tipo==VAL_TUPLA||obj.tipo==VAL_CONJUNTO)&&(name.texto=="tamanho"||name.texto=="comprimento"))push(Valor::criarInteiro(static_cast<int64_t>(obj.lista.size())));
+                else if(obj.tipo==VAL_MAPA&&(name.texto=="tamanho"||name.texto=="comprimento"))push(Valor::criarInteiro(static_cast<int64_t>(obj.lista.size()/2)));
+                else if((obj.tipo==VAL_TUPLA||obj.tipo==VAL_CONJUNTO||obj.tipo==VAL_MAPA)&&name.texto=="vazio")push(Valor::criarBooleano(obj.lista.empty()));
                 else if(obj.tipo==VAL_TEXTO&&(name.texto=="tamanho"||name.texto=="comprimento"))push(Valor::criarInteiro(quantidadeGrafemasUTF8BR(obj.texto,line)));
                 else if(obj.tipo==VAL_TEXTO&&name.texto=="pontos_codigo")push(Valor::criarInteiro(quantidadePontosCodigoUTF8BR(obj.texto,line)));
                 else if(obj.tipo==VAL_TEXTO&&name.texto=="bytes")push(Valor::criarInteiro(static_cast<int64_t>(obj.texto.size())));
                 else if(obj.tipo==VAL_TEXTO&&name.texto=="vazio")push(Valor::criarBooleano(obj.texto.empty()));
-                else throw ErroRuntime("Propriedade '"+name.texto+"' não encontrada",line);break;
-=======
-                else if(obj.tipo==VAL_TEXTO&&(name.texto=="tamanho"||name.texto=="comprimento"))push(Valor::criarInteiro(static_cast<int64_t>(obj.texto.size())));
                 else throw ErroRuntime("Propriedade '"+name.texto+"' não encontrada",line);
                 break;
->>>>>>> Stashed changes
             }
             case BC_SET_PROPERTY: {
                 const Valor&name=cst(read32(code,ip));Valor value=pop(s),obj=pop(s);
@@ -7123,10 +8674,14 @@ class VMBRC1 {
                 const Valor&root=cst(read32(code,ip));
                 if(root.tipo!=VAL_TEXTO)throw ErroRuntime("Variável de lista inválida",line);
                 Valor value=pop(s),index=pop(s),obj=pop(s);
-                if(obj.tipo!=VAL_LISTA)throw ErroRuntime("Atribuição por índice exige lista",line);
-                int i=static_cast<int>(index.paraNumero());
-                if(i<0||i>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista",line);
-                obj.lista.definir(static_cast<size_t>(i), value);
+                if(obj.tipo==VAL_MAPA) {
+                    definirMapaBR(obj,index,value);
+                } else {
+                    if(obj.tipo!=VAL_LISTA)throw ErroRuntime("Atribuição por índice exige lista ou mapa",line);
+                    int i=static_cast<int>(index.paraNumero());
+                    if(i<0||i>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista",line);
+                    obj.lista.definir(static_cast<size_t>(i), value);
+                }
                 bool atualizado=false;
                 for(auto it=scopes.rbegin();it!=scopes.rend();++it) {
                     auto local=(*it)->find(root.texto);
@@ -7142,15 +8697,11 @@ class VMBRC1 {
             }
             case BC_INDEX: {
                 Valor index=pop(s),obj=pop(s);int i=static_cast<int>(index.paraNumero());
-                if(obj.tipo==VAL_LISTA){if(i<0||i>=static_cast<int>(obj.lista.size()))throw ErroRuntime("Índice fora da lista",line);push(obj.lista[static_cast<size_t>(i)]);}
-<<<<<<< Updated upstream
+                if(obj.tipo==VAL_MAPA)push(obterMapaBR(obj,index));
+                else if(obj.tipo==VAL_LISTA||obj.tipo==VAL_TUPLA){if(i<0||i>=static_cast<int>(obj.lista.size()))throw ErroRuntime(obj.tipo==VAL_TUPLA?"Índice fora da tupla":"Índice fora da lista",line);push(obj.lista[static_cast<size_t>(i)]);}
                 else if(obj.tipo==VAL_TEXTO){push(acessarIndiceTextoUTF8BR(obj,index,line));}
-                else throw ErroRuntime("Valor não indexável",line);break;
-=======
-                else if(obj.tipo==VAL_TEXTO){if(i<0||i>=static_cast<int>(obj.texto.size()))throw ErroRuntime("Índice fora do texto",line);push(Valor::criarTexto(std::string(1,obj.texto[static_cast<size_t>(i)])));}
                 else throw ErroRuntime("Valor não indexável",line);
                 break;
->>>>>>> Stashed changes
             }
             case BC_SLICE: {
                 Valor fim=pop(s),inicio=pop(s),obj=pop(s);
@@ -7519,7 +9070,8 @@ class VerificadorProjetoModulosBR {
         for (const auto& no : unidade.ast->filhos) {
             if (!no) continue;
             if (no->tipo == NO_DECLARACAO || no->tipo == NO_CONSTANTE ||
-                no->tipo == NO_FUNCAO || no->tipo == NO_TAREFA || no->tipo == NO_CLASSE) {
+                no->tipo == NO_FUNCAO || no->tipo == NO_TAREFA ||
+                no->tipo == NO_CLASSE || no->tipo == NO_CONTRATO) {
                 if (!no->nome.empty()) {
                     unidade.globais.insert(no->nome);
                     unidade.metadados.exportacoes.insert(no->nome);
@@ -7528,9 +9080,19 @@ class VerificadorProjetoModulosBR {
                     unidade.assinaturas[no->nome] = no->filhos.size();
                     unidade.metadados.funcoes[no->nome] = no->filhos.size();
                     unidade.metadados.contratosFuncoes[no->nome] = contratoDeFuncaoBR(no.get());
-                } else if (no->tipo == NO_CLASSE) {
+                } else if (no->tipo == NO_CLASSE || no->tipo == NO_CONTRATO) {
                     MetadadosClasseSemanticosBR classe;
                     classe.classeMae = no->valTexto;
+                    classe.ehContrato = no->tipo == NO_CONTRATO;
+                    size_t inicioContrato = 0;
+                    while (inicioContrato < no->operador.size()) {
+                        const size_t fimContrato = no->operador.find(',', inicioContrato);
+                        classe.contratosImplementados.push_back(no->operador.substr(
+                            inicioContrato, fimContrato == std::string::npos
+                                ? std::string::npos : fimContrato - inicioContrato));
+                        if (fimContrato == std::string::npos) break;
+                        inicioContrato = fimContrato + 1;
+                    }
                     for (const auto& membro : no->filhos) {
                         if (!membro || (membro->tipo != NO_FUNCAO && membro->tipo != NO_TAREFA))
                             continue;
@@ -7855,11 +9417,6 @@ int main(int argc, char* argv[]) {
                 for (const auto& erro : parserCheck.getErros()) std::cerr << erro << std::endl;
                 return 1;
             }
-            const auto errosSemanticos = verificarSemanticaBR(astCheck.get());
-            if (!errosSemanticos.empty()) {
-                for (const auto& erro : errosSemanticos) std::cerr << erro << std::endl;
-                return 1;
-            }
             const auto errosProjeto = verificarProjetoModulosBR(astCheck.get(), caminhoCheck);
             if (!errosProjeto.empty()) {
                 for (const auto& erro : errosProjeto) std::cerr << erro << std::endl;
@@ -7879,6 +9436,11 @@ int main(int argc, char* argv[]) {
             if(parser.temErros()){for(const auto&e:parser.getErros())std::cerr<<e<<std::endl;return 1;}
             std::filesystem::path fontePath(origem);
             std::string diretorioFonte=fontePath.parent_path().empty()?std::string("."):fontePath.parent_path().generic_string();
+            const auto errosProjeto = verificarProjetoModulosBR(ast.get(), origem);
+            if (!errosProjeto.empty()) {
+                for (const auto& erro : errosProjeto) std::cerr << erro << std::endl;
+                return 1;
+            }
             CompiladorBRC1 c;c.compilar(ast.get(),diretorioFonte);c.salvar(destino);
             std::cout<<"BRC1 criado: "<<destino<<" | constantes "<<c.constantesCount()<<" | funções "<<c.funcoesCount()<<" | classes "<<c.classesCount()<<" | módulos "<<c.modulosCount()<<" | código "<<c.bytesCount()<<" bytes"<<std::endl;return 0;
         }
@@ -7913,9 +9475,9 @@ int main(int argc, char* argv[]) {
         LexerBR lexer(codigo); auto tokens = lexer.tokenizar();
         ParserBR parser(tokens); auto ast = parser.parse();
         if (parser.temErros()) { for (auto& e : parser.getErros()) std::cerr << e << std::endl; return 1; }
-        const auto errosSemanticos = verificarSemanticaBR(ast.get());
-        if (!errosSemanticos.empty()) {
-            for (const auto& e : errosSemanticos) std::cerr << e << std::endl;
+        const auto errosProjeto = verificarProjetoModulosBR(ast.get(), caminho);
+        if (!errosProjeto.empty()) {
+            for (const auto& erro : errosProjeto) std::cerr << erro << std::endl;
             return 1;
         }
 

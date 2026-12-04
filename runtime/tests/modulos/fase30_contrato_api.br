@@ -1,0 +1,8 @@
+contrato NomeavelAPI
+    funcao nome retorna texto
+
+classe RegistroAPI implementa NomeavelAPI
+    funcao nome retorna texto
+        devolva "API"
+    fim
+fim

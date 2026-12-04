@@ -1,0 +1,15 @@
+contrato Exportavel
+    funcao exportar retorna texto
+
+classe Documento
+    funcao exportar retorna texto
+        devolva "documento"
+    fim
+fim
+
+funcao enviar recebendo valor: Exportavel
+    valor.exportar()
+fim
+
+documento é Documento()
+enviar(documento)

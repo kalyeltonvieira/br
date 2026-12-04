@@ -1,0 +1,5 @@
+classe Nativa implementa ContratoAusente
+    funcao executar
+        devolva nulo
+    fim
+fim

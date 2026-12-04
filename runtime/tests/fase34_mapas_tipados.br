@@ -1,0 +1,61 @@
+# Fase 34: mapas nativos com chaves e valores tipados.
+variavel inventario: mapa<texto, inteiro> = mapa("limao", 3, "pera", 5)
+variavel vazio: mapa<texto, inteiro> = mapa()
+
+# Inserção por chave e atualização sem criar duplicatas.
+inventario["maca"] = 7
+inventario.definir("pera", 8)
+inventario.definir("pera", 9)
+
+variavel tamanhoInicial: inteiro = inventario.tamanho
+variavel temPera: booleano = inventario.contem("pera")
+variavel valorPera: inteiro = inventario.obter("pera")
+variavel valorLimao: inteiro = inventario["limao"]
+variavel removido: booleano = inventario.remover("limao")
+
+variavel chaves: lista<texto> = inventario.chaves()
+variavel valores: lista<inteiro> = inventario.valores()
+variavel entradas: lista<tupla<qualquer>> = inventario.entradas()
+variavel chavesLista: lista<texto> = para_lista(inventario)
+variavel chavesTupla: tupla<texto> = para_tupla(inventario)
+variavel chavesConjunto: conjunto<texto> = para_conjunto(inventario)
+variavel tipoMapa: texto = tipo_de(inventario)
+
+variavel total: inteiro = 0
+para cada chave em inventario
+    total = total + inventario[chave]
+fim
+
+# Chaves inteiras e booleanas são distintas e aceitas.
+variavel codigos: map<inteiro, texto> = mapa(1, "um", 2, "dois")
+variavel sinais: dicionário<booleano, texto> = mapa(verdadeiro, "sim", falso, "nao")
+
+# Conversão entre mapa e registro quando todas as chaves forem texto.
+variavel configuracaoMapa: mapa<texto, texto> = mapa("host", "localhost", "modo", "teste")
+variavel configuracao: registro = configuracaoMapa.para_registro()
+variavel mapaNovamente: mapa<texto, qualquer> = para_mapa(configuracao)
+
+espere tamanhoInicial igual a 3
+espere temPera igual a verdadeiro
+espere valorPera igual a 9
+espere valorLimao igual a 3
+espere removido igual a verdadeiro
+espere inventario.tamanho igual a 2
+espere chaves.tamanho igual a 2
+espere valores[0] igual a 9
+espere entradas.tamanho igual a 2
+espere chavesLista[0] igual a "pera"
+espere chavesTupla[1] igual a "maca"
+espere chavesConjunto.tamanho igual a 2
+espere tipoMapa igual a "mapa"
+espere total igual a 16
+espere codigos[1] igual a "um"
+espere sinais[verdadeiro] igual a "sim"
+espere vazio.vazio igual a verdadeiro
+espere configuracao.host igual a "localhost"
+espere mapaNovamente["modo"] igual a "teste"
+espere mapaNovamente.tamanho igual a 2
+
+inventario.limpar()
+espere inventario.vazio igual a verdadeiro
+mostre "Fase 34: mapas tipados aprovados"

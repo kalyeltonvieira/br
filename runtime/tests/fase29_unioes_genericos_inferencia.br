@@ -1,0 +1,101 @@
+# Fase 29: uniões, genéricos e inferência interprocedural.
+funcao identidade recebendo valor: T retorna T
+    devolva valor
+fim
+
+funcao primeiro recebendo valores: lista<T> retorna T
+    devolva valores[0]
+fim
+
+funcao primeiraMatriz recebendo valores: lista<lista<T>> retorna T
+    devolva valores[0][0]
+fim
+
+funcao repetir recebendo primeiro: T, segundo: T retorna T
+    devolva segundo
+fim
+
+funcao listaOpcional recebendo valores: lista<T>|nulo retorna lista<T>|nulo
+    devolva valores
+fim
+
+funcao aceitarOpcional recebendo valor: inteiro? retorna inteiro?
+    devolva valor
+fim
+
+funcao receberUniao recebendo valor: inteiro|texto retorna inteiro|texto
+    devolva valor
+fim
+
+funcao escolher recebendo texto: booleano retorna inteiro|texto
+    se texto entao
+        devolva "vinte"
+    senao
+        devolva 20
+    fim
+fim
+
+funcao inferirEscolha recebendo texto: booleano
+    se texto entao
+        devolva "trinta"
+    senao
+        devolva 30
+    fim
+fim
+
+funcao produzirNumero
+    devolva 41
+fim
+
+funcao encaminharNumero
+    devolva produzirNumero()
+fim
+
+funcao encaminharNovamente
+    devolva encaminharNumero()
+fim
+
+funcao validarInteiro recebendo valor: inteiro retorna inteiro
+    devolva valor + 1
+fim
+
+classe CaixaGenerica
+    funcao eco recebendo valor: T retorna T
+        devolva valor
+    fim
+fim
+
+numero é identidade(7)
+texto é identidade("BR")
+primeiroTexto é primeiro(["um", "dois"])
+numeroMatriz é primeiraMatriz([[9, 8], [7, 6]])
+repetido é repetir(5, 6)
+listaAnotadaOpcional é listaOpcional(["genérico"])
+valorNuloOpcional é aceitarOpcional(nulo)
+uniaoEncadeada é receberUniao(inferirEscolha(falso))
+uniaoTexto é escolher(verdadeiro)
+uniaoInteiro é escolher(falso)
+inferidoTexto é inferirEscolha(verdadeiro)
+inferidoInteiro é inferirEscolha(falso)
+encaminhado é encaminharNovamente()
+validado é validarInteiro(encaminhado)
+caixa é CaixaGenerica()
+ecoGenerico é caixa.eco("tipo")
+
+espere numero igual a 7
+espere texto igual a "BR"
+espere primeiroTexto igual a "um"
+espere numeroMatriz igual a 9
+espere repetido igual a 6
+espere listaAnotadaOpcional[0] igual a "genérico"
+espere valorNuloOpcional igual a nulo
+espere uniaoEncadeada igual a 30
+espere uniaoTexto igual a "vinte"
+espere uniaoInteiro igual a 20
+espere inferidoTexto igual a "trinta"
+espere inferidoInteiro igual a 30
+espere encaminhado igual a 41
+espere validado igual a 42
+espere ecoGenerico igual a "tipo"
+
+mostre "Fase 29: uniões, genéricos e inferência aprovados"

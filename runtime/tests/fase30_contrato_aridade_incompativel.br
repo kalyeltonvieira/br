@@ -1,0 +1,8 @@
+contrato Conversor
+    funcao converter recebendo origem: texto e base: inteiro retorna texto
+
+classe ConversorTexto implementa Conversor
+    funcao converter recebendo origem: texto retorna texto
+        devolva origem
+    fim
+fim

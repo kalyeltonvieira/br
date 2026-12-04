@@ -1,0 +1,8 @@
+contrato Persistivel
+    funcao salvar recebendo destino: texto retorna booleano
+
+classe Arquivo implementa Persistivel
+    funcao nome retorna texto
+        devolva "arquivo"
+    fim
+fim

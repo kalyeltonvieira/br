@@ -1,0 +1,8 @@
+contrato Fabrica
+    funcao criar retorna texto
+
+classe FabricaNumero implementa Fabrica
+    funcao criar retorna inteiro
+        devolva 42
+    fim
+fim

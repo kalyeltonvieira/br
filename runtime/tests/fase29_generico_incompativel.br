@@ -1,0 +1,5 @@
+funcao repetir recebendo primeiro: T, segundo: T retorna T
+    devolva primeiro
+fim
+
+resultado é repetir("texto", 10)

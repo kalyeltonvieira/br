@@ -1,0 +1,50 @@
+# Fase 30: interfaces estáticas e polimorfismo estrutural nominal.
+contrato Nomeavel
+    funcao nome retorna texto
+
+contrato Mensuravel
+    funcao medir recebendo fator: inteiro retorna inteiro
+
+classe RegistroBase
+    funcao nome retorna texto
+        devolva "Registro"
+    fim
+fim
+
+classe Produto herda RegistroBase implementa Nomeavel e Mensuravel
+    funcao medir recebendo fator: inteiro retorna inteiro
+        devolva fator * 2
+    fim
+fim
+
+funcao descrever recebendo item: Nomeavel retorna texto
+    devolva item.nome()
+fim
+
+funcao calcular recebendo item: Mensuravel retorna inteiro
+    devolva item.medir(3)
+fim
+
+funcao aceitarUniao recebendo item: Nomeavel|texto retorna texto
+    devolva "uniao"
+fim
+
+funcao criarNomeavel retorna Nomeavel
+    devolva Produto()
+fim
+
+produto é Produto()
+descricao é descrever(produto)
+medida é calcular(produto)
+uniaoContrato é aceitarUniao(produto)
+uniaoTexto é aceitarUniao("texto")
+retornado é criarNomeavel()
+descricaoRetorno é retornado.nome()
+
+espere descricao igual a "Registro"
+espere medida igual a 6
+espere descricaoRetorno igual a "Registro"
+espere uniaoContrato igual a "uniao"
+espere uniaoTexto igual a "uniao"
+
+mostre "Fase 30: contratos, herança e polimorfismo aprovados"

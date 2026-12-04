@@ -1,0 +1,1 @@
+variavel numeros: conjunto<inteiro> = conjunto(["um", "dois"])

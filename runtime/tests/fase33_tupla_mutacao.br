@@ -1,0 +1,2 @@
+variavel coordenadas: tupla<inteiro> = tupla(1, 2)
+coordenadas[0] = 9

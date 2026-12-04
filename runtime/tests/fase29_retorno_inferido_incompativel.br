@@ -1,0 +1,9 @@
+funcao produzirTexto
+    devolva "texto"
+fim
+
+funcao aceitarInteiro recebendo valor: inteiro retorna inteiro
+    devolva valor
+fim
+
+resultado é aceitarInteiro(produzirTexto())

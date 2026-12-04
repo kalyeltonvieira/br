@@ -1,0 +1,1 @@
+variavel estoque: mapa<texto, inteiro> = mapa("produto", 1, 2, "valor")

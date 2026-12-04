@@ -1,0 +1,2 @@
+variavel dinamica: qualquer = tupla(1, 2)
+dinamica.adicionar(3)

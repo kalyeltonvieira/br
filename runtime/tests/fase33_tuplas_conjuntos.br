@@ -1,0 +1,70 @@
+# Fase 33: tuplas imutáveis e conjuntos nativos.
+variavel coordenadas: tupla<inteiro> = tupla(10, 20, 30)
+seja par: tuple<texto> = tupla("norte", "sul")
+defina numeros: conjunto<inteiro> = conjunto([1, 2, 2, 3, 3, 3])
+declare letras como set<texto> = conjunto("a", "b", "a")
+variavel conjuntoVazio: conjunto<inteiro> = conjunto()
+
+funcao primeiro recebendo valores: tupla<inteiro> retorna inteiro
+    devolva valores[0]
+fim
+
+funcao somarConjunto recebendo valores: conjunto<inteiro> retorna inteiro
+    variavel soma: inteiro = 0
+    para cada valor em valores
+        soma = soma + valor
+    fim
+    devolva soma
+fim
+
+variavel inicial: inteiro = primeiro(coordenadas)
+variavel somaInicial: inteiro = somarConjunto(numeros)
+variavel tamanhoTupla: inteiro = coordenadas.tamanho
+variavel tamanhoConjunto: inteiro = numeros.tamanho
+variavel tinhaDois: booleano = numeros.contem(2)
+variavel removido: booleano = numeros.remover(1)
+numeros.adicionar(4)
+numeros.adicionar(4)
+
+variavel outro: conjunto<inteiro> = conjunto([3, 4, 5])
+variavel unido: conjunto<inteiro> = numeros.uniao(outro)
+variavel comum: conjunto<inteiro> = numeros.intersecao(outro)
+variavel exclusivo: conjunto<inteiro> = numeros.diferenca(outro)
+
+variavel comoLista: lista<inteiro> = para_lista(coordenadas)
+variavel comoTupla: tupla<inteiro> = para_tupla(numeros)
+variavel conjuntoDeTupla: conjunto<inteiro> = para_conjunto(coordenadas)
+variavel tipoTupla: texto = tipo_de(coordenadas)
+variavel tipoConjunto: texto = tipo_de(numeros)
+variavel iteracaoTupla: inteiro = 0
+variavel iteracaoConjunto: inteiro = 0
+
+para cada item em coordenadas
+    iteracaoTupla = iteracaoTupla + item
+fim
+
+para cada item em numeros
+    iteracaoConjunto = iteracaoConjunto + item
+fim
+
+espere inicial igual a 10
+espere somaInicial igual a 6
+espere tamanhoTupla igual a 3
+espere tamanhoConjunto igual a 3
+espere tinhaDois igual a verdadeiro
+espere removido igual a verdadeiro
+espere numeros.tamanho igual a 3
+espere unido.tamanho igual a 4
+espere comum.tamanho igual a 2
+espere exclusivo.tamanho igual a 1
+espere comoLista[1] igual a 20
+espere comoTupla.tamanho igual a 3
+espere conjuntoDeTupla.tamanho igual a 3
+espere tipoTupla igual a "tupla"
+espere tipoConjunto igual a "conjunto"
+espere coordenadas.vazio igual a falso
+espere conjuntoVazio.vazio igual a verdadeiro
+espere iteracaoTupla igual a 60
+espere iteracaoConjunto igual a 9
+
+mostre "Fase 33: tuplas e conjuntos nativos aprovados"

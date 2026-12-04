@@ -1,0 +1,2 @@
+variavel numeros: conjunto<inteiro> = conjunto([1, 2])
+numeros.adicionar("texto")

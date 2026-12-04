@@ -1,0 +1,2 @@
+variavel estoque: mapa<texto, inteiro> = mapa("produto", 1)
+variavel resultado: inteiro = estoque.obter(7)

@@ -1,0 +1,3 @@
+variavel numeros: conjunto<inteiro> = conjunto([1, 2])
+variavel textos: conjunto<texto> = conjunto(["a", "b"])
+variavel invalido: conjunto<inteiro> = numeros.uniao(textos)

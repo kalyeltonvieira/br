@@ -1,0 +1,5 @@
+funcao aceitar recebendo valor: inteiro|texto retorna inteiro|texto
+    devolva valor
+fim
+
+resultado é aceitar(verdadeiro)

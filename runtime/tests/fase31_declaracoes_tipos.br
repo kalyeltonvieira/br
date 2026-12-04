@@ -1,0 +1,74 @@
+# Fase 31: declarações alternativas e tipos primitivos/compostos.
+variavel saldo: numero = 120.5
+seja idade: inteiro = 21
+defina nomes: vetor<texto> = ["Ana", "Bia"]
+declare pontos como sequencia<inteiro> = [10, 20, 30]
+seja valoresAcentuados: sequência<inteiro> = [4, 5, 6]
+rotulo: texto = "BR nativa"
+constante LIMITE: numérico = 99
+variavel letra: caractere = "é"
+seja emoji: caractere = "👩‍💻"
+defina livre: objeto = [1, "texto", verdadeiro]
+
+classe CaixaDeTipos
+    funcao rotulo retorna texto
+        devolva "caixa"
+    fim
+fim
+
+funcao dobrar recebendo valor: inteiro retorna inteiro
+    devolva valor * 2
+fim
+
+variavel acao: funcao = dobrar
+seja instanciaCaixa: instancia = CaixaDeTipos()
+seja instanciaAcentuada: instância = CaixaDeTipos()
+
+funcao descreverNumero recebendo valor: numero retorna texto
+    devolva "número"
+fim
+
+funcao ecoarCaractere recebendo valor: caractere retorna caractere
+    devolva valor
+fim
+
+funcao incrementar recebendo valor: inteiro retorna inteiro
+    valor = valor + 1
+    devolva valor
+fim
+
+saldo = 150
+idade = incrementar(idade)
+pontos = [1, 2, 3, 4]
+letra = "A"
+resultadoAcao é acao(4)
+nomeCaixa é instanciaCaixa.rotulo()
+nomeInstanciaAcentuada é instanciaAcentuada.rotulo()
+tipoDaAcao é tipo_de(acao)
+tipoDaInstancia é tipo_de(instanciaCaixa)
+
+esperaNumero é descreverNumero(2)
+esperaDecimal é descreverNumero(2.5)
+esperaLetra é ecoarCaractere("ç")
+esperaEmoji é ecoarCaractere("🧑🏽‍🚀")
+
+espere saldo igual a 150
+espere idade igual a 22
+espere tamanho_lista(nomes) igual a 2
+espere tamanho_lista(pontos) igual a 4
+espere tamanho_lista(valoresAcentuados) igual a 3
+espere rotulo igual a "BR nativa"
+espere LIMITE igual a 99
+espere resultadoAcao igual a 8
+espere nomeCaixa igual a "caixa"
+espere nomeInstanciaAcentuada igual a "caixa"
+espere tipoDaAcao igual a "funcao"
+espere tipoDaInstancia igual a "instancia"
+espere letra igual a "A"
+espere emoji igual a "👩‍💻"
+espere esperaNumero igual a "número"
+espere esperaDecimal igual a "número"
+espere esperaLetra igual a "ç"
+espere esperaEmoji igual a "🧑🏽‍🚀"
+
+mostre "Fase 31: declarações e novos tipos aprovados"

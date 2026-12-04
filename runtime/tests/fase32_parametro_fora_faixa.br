@@ -1,0 +1,4 @@
+funcao usar recebendo valor: int16 retorna inteiro
+    devolva valor
+fim
+resultado = usar(32768)

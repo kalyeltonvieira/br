@@ -1,0 +1,1 @@
+variavel invalido: mapa<lista<inteiro>, texto> = mapa()

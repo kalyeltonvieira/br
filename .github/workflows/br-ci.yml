@@ -184,11 +184,7 @@ jobs:
           grep -F "Fase 17: coleta de ciclos aprovada" source-fase17.out
           grep -F "Fase 17: coleta de ciclos aprovada" bytecode-fase17.out
 
-<<<<<<< Updated upstream
           for fase in 18 19 20 21 22 23 24 25 26 27 28 29; do
-=======
-          for fase in 18 19 20 21; do
->>>>>>> Stashed changes
             case "$fase" in
               18) arquivo="fase18_semantica_valor.br"; marcador="Fase 18: semantica de valor preservada" ;;
               19) arquivo="fase19_cow_closure_roots.br"; marcador="Fase 19: raiz externa de buffer COW preservada" ;;
@@ -211,7 +207,6 @@ jobs:
             grep -F "$marcador" "bytecode-fase$fase.out"
           done
 
-<<<<<<< Updated upstream
       - name: Executar corpora oficiais de conformidade Unicode 18
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra runtime/tests/unicode18_conformance.cpp -o build/unicode18_conformance
@@ -223,7 +218,6 @@ jobs:
           g++ -std=c++17 -O2 -Wall -Wextra runtime/tests/linebreak_conformance.cpp -o build/linebreak_conformance
           ./build/linebreak_conformance runtime/tests/unicode18/LineBreakTest.txt
 
-=======
           # Fase 22: análise semântica estática e rejeição consistente em source/BRC1.
           ./bin/br --check runtime/tests/fase22_semantica_estatica.br
           ./bin/br --quiet runtime/tests/fase22_semantica_estatica.br > source-fase22.out
@@ -354,7 +348,118 @@ jobs:
               exit 1
             fi
           done
->>>>>>> Stashed changes
+
+          # Fase 29: uniões, genéricos e inferência interprocedural.
+          ./bin/br --check runtime/tests/fase29_unioes_genericos_inferencia.br
+          ./bin/br --quiet runtime/tests/fase29_unioes_genericos_inferencia.br > source-fase29.out
+          ./bin/br compilar runtime/tests/fase29_unioes_genericos_inferencia.br -o build/fase29_unioes_genericos_inferencia.brc
+          ./bin/br --quiet build/fase29_unioes_genericos_inferencia.brc > bytecode-fase29.out
+          diff -u source-fase29.out bytecode-fase29.out
+          grep -F "Fase 29: uniões, genéricos e inferência aprovados" source-fase29.out
+          for arquivo in fase29_generico_incompativel.br fase29_uniao_incompativel.br fase29_generico_lista_incompativel.br fase29_retorno_inferido_incompativel.br fase29_retorno_uniao_incompativel.br fase29_tipo_generico_desconhecido.br; do
+            if ./bin/br --check "runtime/tests/$arquivo" > "tipagem-$arquivo.out" 2>&1; then
+              echo "O --check aceitou tipos incompatíveis na Fase 29: $arquivo" >&2
+              exit 1
+            fi
+          done
+
+          # Fase 30: contratos de interface, herança, polimorfismo e imports.
+          ./bin/br --check runtime/tests/fase30_contratos_polimorfismo.br
+          ./bin/br --check runtime/tests/fase30_contrato_modulo_importacao.br
+          ./bin/br --quiet runtime/tests/fase30_contratos_polimorfismo.br > source-fase30.out
+          ./bin/br compilar runtime/tests/fase30_contratos_polimorfismo.br -o build/fase30_contratos_polimorfismo.brc
+          ./bin/br --quiet build/fase30_contratos_polimorfismo.brc > bytecode-fase30.out
+          diff -u source-fase30.out bytecode-fase30.out
+          grep -F "Fase 30: contratos, herança e polimorfismo aprovados" source-fase30.out
+          ./bin/br --quiet runtime/tests/fase30_contrato_modulo_importacao.br > source-fase30-modulo.out
+          ./bin/br compilar runtime/tests/fase30_contrato_modulo_importacao.br -o build/fase30_contrato_modulo_importacao.brc
+          ./bin/br --quiet build/fase30_contrato_modulo_importacao.brc > bytecode-fase30-modulo.out
+          diff -u source-fase30-modulo.out bytecode-fase30-modulo.out
+          grep -F "Fase 30: contratos importados e exportados aprovados" source-fase30-modulo.out
+          for arquivo in fase30_contrato_metodo_ausente.br fase30_contrato_aridade_incompativel.br fase30_contrato_parametro_incompativel.br fase30_contrato_retorno_incompativel.br fase30_tipo_sem_implementacao.br fase30_contrato_desconhecido.br fase30_contrato_nao_instanciavel.br; do
+            if ./bin/br --check "runtime/tests/$arquivo" > "contrato-fase30-$arquivo.out" 2>&1; then
+              echo "O --check aceitou contrato inválido na Fase 30: $arquivo" >&2
+              exit 1
+            fi
+          done
+
+          # Fase 31: formas de declaração, anotações, escalares e coleções.
+          ./bin/br --check runtime/tests/fase31_declaracoes_tipos.br
+          ./bin/br --quiet runtime/tests/fase31_declaracoes_tipos.br > source-fase31.out
+          ./bin/br compilar runtime/tests/fase31_declaracoes_tipos.br -o build/fase31_declaracoes_tipos.brc
+          ./bin/br --quiet build/fase31_declaracoes_tipos.brc > bytecode-fase31.out
+          diff -u source-fase31.out bytecode-fase31.out
+          grep -F "Fase 31: declarações e novos tipos aprovados" source-fase31.out
+          for arquivo in fase31_variavel_tipo_incompativel.br fase31_reatribuicao_tipo_incompativel.br fase31_caractere_multigrafema.br fase31_parametro_caractere_invalido.br fase31_tipo_desconhecido.br; do
+            if ./bin/br --check "runtime/tests/$arquivo" > "tipos-fase31-$arquivo.out" 2>&1; then
+              echo "O --check aceitou tipo incompatível na Fase 31: $arquivo" >&2
+              exit 1
+            fi
+          done
+
+          # Fase 32: sintaxes adicionais e famílias numéricas com verificação de faixa.
+          ./bin/br --check runtime/tests/fase32_ampliacao_escrita_tipos.br
+          ./bin/br --quiet runtime/tests/fase32_ampliacao_escrita_tipos.br > source-fase32.out
+          ./bin/br compilar runtime/tests/fase32_ampliacao_escrita_tipos.br -o build/fase32_ampliacao_escrita_tipos.brc
+          ./bin/br --quiet build/fase32_ampliacao_escrita_tipos.brc > bytecode-fase32.out
+          diff -u source-fase32.out bytecode-fase32.out
+          grep -F "Fase 32: mais formas de escrita e famílias de tipos aprovadas" source-fase32.out
+          for arquivo in fase32_byte_fora_faixa.br fase32_inteiro8_fora_faixa.br fase32_natural_negativo.br fase32_reatribuicao_fora_faixa.br fase32_parametro_fora_faixa.br fase32_decimal_em_inteiro.br; do
+            if ./bin/br --check "runtime/tests/$arquivo" > "tipos-fase32-$arquivo.out" 2>&1; then
+              echo "O --check aceitou tipo fora de faixa na Fase 32: $arquivo" >&2
+              exit 1
+            fi
+          done
+
+          # Fase 33: tuplas imutáveis e conjuntos nativos.
+          ./bin/br --check runtime/tests/fase33_tuplas_conjuntos.br
+          ./bin/br --quiet runtime/tests/fase33_tuplas_conjuntos.br > source-fase33.out
+          ./bin/br compilar runtime/tests/fase33_tuplas_conjuntos.br -o build/fase33_tuplas_conjuntos.brc
+          ./bin/br --quiet build/fase33_tuplas_conjuntos.brc > bytecode-fase33.out
+          diff -u source-fase33.out bytecode-fase33.out
+          grep -F "Fase 33: tuplas e conjuntos nativos aprovados" source-fase33.out
+          for arquivo in fase33_conjunto_tipo_incompativel.br fase33_conjunto_elemento_incompativel.br fase33_tupla_tipo_incompativel.br fase33_uniao_incompativel.br fase33_tupla_mutacao.br fase33_tupla_metodo_mutacao.br; do
+            if ./bin/br --check "runtime/tests/$arquivo" > "tipos-fase33-$arquivo.out" 2>&1; then
+              echo "O --check aceitou operação/tipo inválido na Fase 33: $arquivo" >&2
+              exit 1
+            fi
+          done
+          for arquivo in fase33_tupla_mutacao_dinamica.br fase33_tupla_metodo_mutacao_dinamica.br; do
+            if ./bin/br --quiet "runtime/tests/$arquivo" > "runtime-fase33-$arquivo.out" 2>&1; then
+              echo "O interpretador permitiu mutação dinâmica de tupla: $arquivo" >&2
+              exit 1
+            fi
+            ./bin/br compilar "runtime/tests/$arquivo" -o "build/$arquivo.brc"
+            if ./bin/br --quiet "build/$arquivo.brc" > "bytecode-fase33-$arquivo.out" 2>&1; then
+              echo "A VM BRC1 permitiu mutação dinâmica de tupla: $arquivo" >&2
+              exit 1
+            fi
+          done
+
+          # Fase 34: mapas nativos com chaves e valores tipados.
+          ./bin/br --check runtime/tests/fase34_mapas_tipados.br
+          ./bin/br --quiet runtime/tests/fase34_mapas_tipados.br > source-fase34.out
+          ./bin/br compilar runtime/tests/fase34_mapas_tipados.br -o build/fase34_mapas_tipados.brc
+          ./bin/br --quiet build/fase34_mapas_tipados.brc > bytecode-fase34.out
+          diff -u source-fase34.out bytecode-fase34.out
+          grep -F "Fase 34: mapas tipados aprovados" source-fase34.out
+          for arquivo in fase34_mapa_inicializador_incompativel.br fase34_mapa_chave_tipo_incompativel.br fase34_mapa_definir_chave_incompativel.br fase34_mapa_definir_valor_incompativel.br fase34_mapa_indice_valor_incompativel.br fase34_mapa_chave_nao_primitiva.br; do
+            if ./bin/br --check "runtime/tests/$arquivo" > "tipos-fase34-$arquivo.out" 2>&1; then
+              echo "O --check aceitou mapa/tipo inválido na Fase 34: $arquivo" >&2
+              exit 1
+            fi
+          done
+          for arquivo in fase34_mapa_chave_dinamica_invalida.br fase34_mapa_construtor_impar.br; do
+            if ./bin/br --quiet "runtime/tests/$arquivo" > "runtime-fase34-$arquivo.out" 2>&1; then
+              echo "O interpretador aceitou chave/constructor inválido no mapa: $arquivo" >&2
+              exit 1
+            fi
+            ./bin/br compilar "runtime/tests/$arquivo" -o "build/$arquivo.brc"
+            if ./bin/br --quiet "build/$arquivo.brc" > "bytecode-fase34-$arquivo.out" 2>&1; then
+              echo "A VM BRC1 aceitou chave/construtor inválido no mapa: $arquivo" >&2
+              exit 1
+            fi
+          done
   runtime-nativo-windows:
     runs-on: windows-latest
     steps:
@@ -643,7 +748,6 @@ jobs:
             if ($sourceCOWTexto -notmatch [regex]::Escape($fase.Marcador)) { throw "O teste interpretado da Fase $numero não concluiu" }
             if ($bytecodeCOWTexto -notmatch [regex]::Escape($fase.Marcador)) { throw "O teste BRC1 da Fase $numero não concluiu" }
           }
-<<<<<<< Updated upstream
       - name: Executar corpora oficiais de conformidade Unicode 18
         shell: pwsh
         run: |
@@ -663,7 +767,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar o harness Line Break Unicode 18" }
           & .\build\linebreak_conformance.exe runtime\tests\unicode18\LineBreakTest.txt
           if ($LASTEXITCODE -ne 0) { throw "O corpus oficial Line Break Unicode 18 falhou" }
-=======
 
           # Fase 22: análise semântica estática.
           $checkFase22 = & .\bin\br.exe --check runtime\tests\fase22_semantica_estatica.br
@@ -905,4 +1008,196 @@ jobs:
             & .\bin\br.exe --check "runtime\tests\$arquivoFase28" > $null 2> $null
             if ($LASTEXITCODE -eq 0) { throw "O --check aceitou contrato inválido na Fase 28: $arquivoFase28" }
           }
->>>>>>> Stashed changes
+
+
+          # Fase 29: uniões, genéricos e inferência interprocedural.
+          & .\bin\br.exe --check runtime\tests\fase29_unioes_genericos_inferencia.br
+          if ($LASTEXITCODE -ne 0) { throw "Teste positivo da Fase 29 falhou" }
+          $sourceFase29 = & .\bin\br.exe --quiet runtime\tests\fase29_unioes_genericos_inferencia.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 29 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase29_unioes_genericos_inferencia.br -o build\fase29_unioes_genericos_inferencia.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 29 falhou" }
+          $bytecodeFase29 = & .\bin\br.exe --quiet build\fase29_unioes_genericos_inferencia.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 29 falhou" }
+          $sourceFase29Texto = [string]::Join([Environment]::NewLine, @($sourceFase29 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase29Texto = [string]::Join([Environment]::NewLine, @($bytecodeFase29 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase29Texto -cne $bytecodeFase29Texto) { throw "A saída BR e BRC1 da Fase 29 divergiu" }
+          if ($sourceFase29Texto -notmatch "Fase 29: uniões, genéricos e inferência aprovados") { throw "O teste positivo da Fase 29 não concluiu" }
+          $invalidosFase29 = @(
+            "fase29_generico_incompativel.br",
+            "fase29_uniao_incompativel.br",
+            "fase29_generico_lista_incompativel.br",
+            "fase29_retorno_inferido_incompativel.br",
+            "fase29_retorno_uniao_incompativel.br",
+            "fase29_tipo_generico_desconhecido.br"
+          )
+          foreach ($arquivoFase29 in $invalidosFase29) {
+            & .\bin\br.exe --check "runtime\tests\$arquivoFase29" > $null 2> $null
+            if ($LASTEXITCODE -eq 0) { throw "O --check aceitou tipo incompatível na Fase 29: $arquivoFase29" }
+          }
+
+          # Fase 30: contratos de interface, herança, polimorfismo e imports.
+          & .\bin\br.exe --check runtime\tests\fase30_contratos_polimorfismo.br
+          if ($LASTEXITCODE -ne 0) { throw "Teste positivo local da Fase 30 falhou" }
+          & .\bin\br.exe --check runtime\tests\fase30_contrato_modulo_importacao.br
+          if ($LASTEXITCODE -ne 0) { throw "Teste de contrato importado da Fase 30 falhou" }
+          $sourceFase30 = & .\bin\br.exe --quiet runtime\tests\fase30_contratos_polimorfismo.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 30 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase30_contratos_polimorfismo.br -o build\fase30_contratos_polimorfismo.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 30 falhou" }
+          $bytecodeFase30 = & .\bin\br.exe --quiet build\fase30_contratos_polimorfismo.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 30 falhou" }
+          $sourceFase30Texto = [string]::Join([Environment]::NewLine, @($sourceFase30 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase30Texto = [string]::Join([Environment]::NewLine, @($bytecodeFase30 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase30Texto -cne $bytecodeFase30Texto) { throw "A saída BR e BRC1 da Fase 30 divergiu" }
+          if ($sourceFase30Texto -notmatch "Fase 30: contratos, herança e polimorfismo aprovados") { throw "O teste positivo da Fase 30 não concluiu" }
+          $sourceFase30Modulo = & .\bin\br.exe --quiet runtime\tests\fase30_contrato_modulo_importacao.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada de contrato importado falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase30_contrato_modulo_importacao.br -o build\fase30_contrato_modulo_importacao.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 de contrato importado falhou" }
+          $bytecodeFase30Modulo = & .\bin\br.exe --quiet build\fase30_contrato_modulo_importacao.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 de contrato importado falhou" }
+          $sourceFase30ModuloTexto = [string]::Join([Environment]::NewLine, @($sourceFase30Modulo | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase30ModuloTexto = [string]::Join([Environment]::NewLine, @($bytecodeFase30Modulo | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase30ModuloTexto -cne $bytecodeFase30ModuloTexto) { throw "A saída BR/BRC1 do contrato importado divergiu" }
+          if ($sourceFase30ModuloTexto -notmatch "Fase 30: contratos importados e exportados aprovados") { throw "O teste de importação de contrato não concluiu" }
+          $invalidosFase30 = @(
+            "fase30_contrato_metodo_ausente.br",
+            "fase30_contrato_aridade_incompativel.br",
+            "fase30_contrato_parametro_incompativel.br",
+            "fase30_contrato_retorno_incompativel.br",
+            "fase30_tipo_sem_implementacao.br",
+            "fase30_contrato_desconhecido.br",
+            "fase30_contrato_nao_instanciavel.br"
+          )
+          foreach ($arquivoFase30 in $invalidosFase30) {
+            & .\bin\br.exe --check "runtime\tests\$arquivoFase30" > $null 2> $null
+            if ($LASTEXITCODE -eq 0) { throw "O --check aceitou contrato inválido na Fase 30: $arquivoFase30" }
+          }
+
+          # Fase 31: formas de declaração, anotações, escalares e coleções.
+          & .\bin\br.exe --check runtime\tests\fase31_declaracoes_tipos.br
+          if ($LASTEXITCODE -ne 0) { throw "Teste positivo da Fase 31 falhou" }
+          $sourceFase31 = & .\bin\br.exe --quiet runtime\tests\fase31_declaracoes_tipos.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 31 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase31_declaracoes_tipos.br -o build\fase31_declaracoes_tipos.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 31 falhou" }
+          $bytecodeFase31 = & .\bin\br.exe --quiet build\fase31_declaracoes_tipos.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 31 falhou" }
+          $sourceFase31Texto = [string]::Join([Environment]::NewLine, @($sourceFase31 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase31Texto = [string]::Join([Environment]::NewLine, @($bytecodeFase31 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase31Texto -cne $bytecodeFase31Texto) { throw "A saída BR e BRC1 da Fase 31 divergiu" }
+          if ($sourceFase31Texto -notmatch "Fase 31: declarações e novos tipos aprovados") { throw "O teste positivo da Fase 31 não concluiu" }
+          $invalidosFase31 = @(
+            "fase31_variavel_tipo_incompativel.br",
+            "fase31_reatribuicao_tipo_incompativel.br",
+            "fase31_caractere_multigrafema.br",
+            "fase31_parametro_caractere_invalido.br",
+            "fase31_tipo_desconhecido.br"
+          )
+          foreach ($arquivoFase31 in $invalidosFase31) {
+            & .\bin\br.exe --check "runtime\tests\$arquivoFase31" > $null 2> $null
+            if ($LASTEXITCODE -eq 0) { throw "O --check aceitou tipo inválido na Fase 31: $arquivoFase31" }
+          }
+
+          # Fase 32: novas grafias e verificações de faixas numéricas.
+          & .\bin\br.exe --check runtime\tests\fase32_ampliacao_escrita_tipos.br
+          if ($LASTEXITCODE -ne 0) { throw "Teste positivo da Fase 32 falhou" }
+          $sourceFase32 = & .\bin\br.exe --quiet runtime\tests\fase32_ampliacao_escrita_tipos.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 32 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase32_ampliacao_escrita_tipos.br -o build\fase32_ampliacao_escrita_tipos.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 32 falhou" }
+          $bytecodeFase32 = & .\bin\br.exe --quiet build\fase32_ampliacao_escrita_tipos.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 32 falhou" }
+          $sourceFase32Texto = [string]::Join([Environment]::NewLine, @($sourceFase32 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase32Texto = [string]::Join([Environment]::NewLine, @($bytecodeFase32 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase32Texto -cne $bytecodeFase32Texto) { throw "A saída BR e BRC1 da Fase 32 divergiu" }
+          if ($sourceFase32Texto -notmatch "Fase 32: mais formas de escrita e famílias de tipos aprovadas") { throw "O teste positivo da Fase 32 não concluiu" }
+          $invalidosFase32 = @(
+            "fase32_byte_fora_faixa.br",
+            "fase32_inteiro8_fora_faixa.br",
+            "fase32_natural_negativo.br",
+            "fase32_reatribuicao_fora_faixa.br",
+            "fase32_parametro_fora_faixa.br",
+            "fase32_decimal_em_inteiro.br"
+          )
+          foreach ($arquivoFase32 in $invalidosFase32) {
+            & .\bin\br.exe --check "runtime\tests\$arquivoFase32" > $null 2> $null
+            if ($LASTEXITCODE -eq 0) { throw "O --check aceitou tipo fora de faixa na Fase 32: $arquivoFase32" }
+          }
+
+          # Fase 33: tuplas imutáveis e conjuntos nativos.
+          & .\bin\br.exe --check runtime\tests\fase33_tuplas_conjuntos.br
+          if ($LASTEXITCODE -ne 0) { throw "Teste positivo da Fase 33 falhou" }
+          $sourceFase33 = & .\bin\br.exe --quiet runtime\tests\fase33_tuplas_conjuntos.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 33 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase33_tuplas_conjuntos.br -o build\fase33_tuplas_conjuntos.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 33 falhou" }
+          $bytecodeFase33 = & .\bin\br.exe --quiet build\fase33_tuplas_conjuntos.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 33 falhou" }
+          $sourceFase33Texto = [string]::Join([Environment]::NewLine, @($sourceFase33 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase33Texto = [string]::Join([Environment]::NewLine, @($bytecodeFase33 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase33Texto -cne $bytecodeFase33Texto) { throw "A saída BR e BRC1 da Fase 33 divergiu" }
+          if ($sourceFase33Texto -notmatch "Fase 33: tuplas e conjuntos nativos aprovados") { throw "O teste positivo da Fase 33 não concluiu" }
+          $invalidosFase33 = @(
+            "fase33_conjunto_tipo_incompativel.br",
+            "fase33_conjunto_elemento_incompativel.br",
+            "fase33_tupla_tipo_incompativel.br",
+            "fase33_uniao_incompativel.br",
+            "fase33_tupla_mutacao.br",
+            "fase33_tupla_metodo_mutacao.br"
+          )
+          foreach ($arquivoFase33 in $invalidosFase33) {
+            & .\bin\br.exe --check "runtime\tests\$arquivoFase33" > $null 2> $null
+            if ($LASTEXITCODE -eq 0) { throw "O --check aceitou operação/tipo inválido na Fase 33: $arquivoFase33" }
+          }
+          $mutacoesDinamicasFase33 = @(
+            "fase33_tupla_mutacao_dinamica.br",
+            "fase33_tupla_metodo_mutacao_dinamica.br"
+          )
+          foreach ($arquivoFase33 in $mutacoesDinamicasFase33) {
+            & .\bin\br.exe --quiet "runtime\tests\$arquivoFase33" > $null 2> $null
+            if ($LASTEXITCODE -eq 0) { throw "O interpretador permitiu mutação dinâmica de tupla: $arquivoFase33" }
+            & .\bin\br.exe compilar "runtime\tests\$arquivoFase33" -o "build\$arquivoFase33.brc"
+            if ($LASTEXITCODE -ne 0) { throw "A compilação BRC1 do caso dinâmico falhou: $arquivoFase33" }
+            & .\bin\br.exe --quiet "build\$arquivoFase33.brc" > $null 2> $null
+            if ($LASTEXITCODE -eq 0) { throw "A VM BRC1 permitiu mutação dinâmica de tupla: $arquivoFase33" }
+          }
+
+          # Fase 34: mapas nativos com chaves e valores tipados.
+          & .\bin\br.exe --check runtime\tests\fase34_mapas_tipados.br
+          if ($LASTEXITCODE -ne 0) { throw "Teste positivo da Fase 34 falhou" }
+          $sourceFase34 = & .\bin\br.exe --quiet runtime\tests\fase34_mapas_tipados.br
+          if ($LASTEXITCODE -ne 0) { throw "Execução interpretada da Fase 34 falhou" }
+          & .\bin\br.exe compilar runtime\tests\fase34_mapas_tipados.br -o build\fase34_mapas_tipados.brc
+          if ($LASTEXITCODE -ne 0) { throw "Compilação BRC1 da Fase 34 falhou" }
+          $bytecodeFase34 = & .\bin\br.exe --quiet build\fase34_mapas_tipados.brc
+          if ($LASTEXITCODE -ne 0) { throw "Execução BRC1 da Fase 34 falhou" }
+          $sourceFase34Texto = [string]::Join([Environment]::NewLine, @($sourceFase34 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          $bytecodeFase34Texto = [string]::Join([Environment]::NewLine, @($bytecodeFase34 | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+          if ($sourceFase34Texto -cne $bytecodeFase34Texto) { throw "A saída BR e BRC1 da Fase 34 divergiu" }
+          if ($sourceFase34Texto -notmatch "Fase 34: mapas tipados aprovados") { throw "O teste positivo da Fase 34 não concluiu" }
+          $invalidosFase34 = @(
+            "fase34_mapa_inicializador_incompativel.br",
+            "fase34_mapa_chave_tipo_incompativel.br",
+            "fase34_mapa_definir_chave_incompativel.br",
+            "fase34_mapa_definir_valor_incompativel.br",
+            "fase34_mapa_indice_valor_incompativel.br",
+            "fase34_mapa_chave_nao_primitiva.br"
+          )
+          foreach ($arquivoFase34 in $invalidosFase34) {
+            & .\bin\br.exe --check "runtime\tests\$arquivoFase34" > $null 2> $null
+            if ($LASTEXITCODE -eq 0) { throw "O --check aceitou mapa/tipo inválido na Fase 34: $arquivoFase34" }
+          }
+          $invalidosDinamicosFase34 = @(
+            "fase34_mapa_chave_dinamica_invalida.br",
+            "fase34_mapa_construtor_impar.br"
+          )
+          foreach ($arquivoFase34 in $invalidosDinamicosFase34) {
+            & .\bin\br.exe --quiet "runtime\tests\$arquivoFase34" > $null 2> $null
+            if ($LASTEXITCODE -eq 0) { throw "O interpretador aceitou chave/construtor inválido: $arquivoFase34" }
+            & .\bin\br.exe compilar "runtime\tests\$arquivoFase34" -o "build\$arquivoFase34.brc"
+            if ($LASTEXITCODE -ne 0) { throw "A compilação BRC1 do caso dinâmico falhou: $arquivoFase34" }
+            & .\bin\br.exe --quiet "build\$arquivoFase34.brc" > $null 2> $null
+            if ($LASTEXITCODE -eq 0) { throw "A VM BRC1 aceitou chave/construtor inválido: $arquivoFase34" }
+          }

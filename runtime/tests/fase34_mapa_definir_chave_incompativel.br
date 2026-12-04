@@ -1,0 +1,2 @@
+variavel estoque: mapa<texto, inteiro> = mapa("produto", 1)
+estoque.definir(7, 2)

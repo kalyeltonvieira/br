@@ -1,0 +1,5 @@
+funcao ecoar recebendo valor: caractere retorna caractere
+    devolva valor
+fim
+
+resultado é ecoar("AB")
